@@ -80,3 +80,40 @@ test('CHANGELOG: entries for #13 (Send to WhatsApp / by email) and the reminder 
   claimsHold(share, 'CHANGELOG #13');
   claimsHold(remind, 'CHANGELOG Send PDF');
 });
+
+test('Phone checklist: check 10 covers sending the PDF and the reminder Send PDF, each check with what you should see', () => {
+  const doc = read('docs/PHONE-TEST-CHECKLIST.md');
+  const H = "## 10. Sending the PDF, and the reminder's Send PDF";
+  const c10 = section(doc, H);
+  assert.ok(doc.indexOf('## 9. ') < doc.indexOf(H) && doc.indexOf(H) < doc.indexOf('## Results'), 'after check 9, before Results');
+  const t = flat(c10);
+  for (const re of [
+    /Send to WhatsApp/, /never tap Send/,                                   // WhatsApp, and nothing goes until Send
+    /Send by email/, /To = the address you saved/, /Subject/,               // the mail app with To, Subject, the PDF
+    /WhatsApp is not installed, so the share sheet opened instead\./,       // the fallbacks
+    /No mail app is set up on this phone, so the share sheet opened instead\./,
+    /[Aa]irplane mode/, /You're offline: WhatsApp will send it when you're back online\./,
+    /Time for today's report\./, /backup reminder/, /has no button/,        // which reminders have Send PDF
+    /Plannr open/, /swipe Plannr away/, /restart the phone/i,               // open, closed, after a restart
+    /plannr-overview-pie-/,                                                  // the right PDF
+    /Couldn't make the PDF, so nothing was sent\. Try again from Overview\./, // a failed PDF
+  ]) assert.match(t, re);
+  // Each check says what to do and what you should see.
+  const checks = c10.split(/\r?\n(?=- \[ \] )/).slice(1);
+  assert.ok(checks.length >= 10, `${checks.length} checks`);
+  for (const c of checks) assert.match(flat(c), /You should see/, `says what you should see: ${flat(c).slice(0, 60)}`);
+  claimsHold(c10, 'checklist check 10');
+  // The offline note can show on a phone only when the app holds Android's network-state permission
+  // (without it the WebView never reports offline). While this branch's manifest lacks it, check 10
+  // must say so; once it is there, the warning must go.
+  const netState = /android\.permission\.ACCESS_NETWORK_STATE/.test(read('android/app/src/main/AndroidManifest.xml'));
+  const warns = /not yet in `ws4-d-remind-send`/.test(t);
+  if (!netState) assert.ok(warns && /`ACCESS_NETWORK_STATE`/.test(t), 'check 10 says the offline note needs ACCESS_NETWORK_STATE, which this branch lacks');
+  else assert.ok(!warns, 'the manifest now has ACCESS_NETWORK_STATE: drop the "not yet in ws4-d-remind-send" warning from check 10');
+  // Its results table at the end, with a row per check.
+  const results = section(doc, '### Check 10: sending the PDF');
+  assert.ok(doc.indexOf('## Results') < doc.indexOf('### Check 10: sending the PDF'), 'the results table is under Results');
+  const rows = [...results.matchAll(/^\| (10\.\d+)\. /gm)].map((m) => m[1]);
+  assert.deepStrictEqual(rows, checks.map((c, i) => `10.${i + 1}`), 'a results row per check, in order');
+  claimsHold(results, 'checklist results for check 10');
+});
