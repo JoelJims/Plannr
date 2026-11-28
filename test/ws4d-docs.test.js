@@ -116,12 +116,38 @@ test('Phone checklist: check 10 covers sending the PDF and the reminder Send PDF
   for (const c of checks) assert.match(flat(c), /You should see/, `says what you should see: ${flat(c).slice(0, 60)}`);
   claimsHold(c10, 'checklist check 10');
   offlineNoteCaveatHolds(t, 'check 10');
+  // The real data (review, 2026-11-28): an APK built from a branch never goes on the phone that holds
+  // your real data. There check 10 waits until both are in main and runs with the APK under test of a
+  // normal round, after its gates (both backups copied off, the same certificate, `adb -d install -r`,
+  // stop on anything but Success, never uninstall, C1). C1 alone proves a different APK.
+  const GATE = '**Which device, with which APK.**';
+  assert.ok(c10.includes(GATE), 'check 10 says which device gets which APK');
+  const gate = flat(c10.slice(c10.indexOf(GATE)).split(/\r?\n\r?\n/)[0]);
+  for (const re of [/never goes on the phone that holds your real data/, /emulator or on a test device/,
+    /merged into `main`/, /APK under test/, /both backups/, /copied off the phone/, /certificate/,
+    /`adb -d install -r <APK under test>`/, /`Success`/, /stop and ask/, /never uninstall/, /C1/]) assert.match(gate, re);
+  assert.doesNotMatch(t, /only after C1 passes, as check 4\. Before you start/, 'the old gate (C1, which proves a different APK) is gone');
+  // A build with the per-reminder PDF saves the reminders in the new form, which older builds read as none.
+  assert.match(t, /reads that as no reminders/);
+  // One tap runs once, also when Android rebuilds Plannr's screen (MainActivity's guard).
+  const once = checks.find((c) => /Don't keep activities/.test(c));
+  assert.ok(once, 'a check with Don\'t keep activities');
+  assert.match(flat(once), /Send PDF/);
+  assert.match(flat(once), /recent apps/);
+  assert.match(flat(once), /does not open a second time/);
+  assert.match(flat(once), /off afterwards/);
   // Its results table at the end, with a row per check.
   const results = section(doc, '### Check 10: sending the PDF');
   assert.ok(doc.indexOf('## Results') < doc.indexOf('### Check 10: sending the PDF'), 'the results table is under Results');
   const rows = [...results.matchAll(/^\| (10\.\d+)\. /gm)].map((m) => m[1]);
   assert.deepStrictEqual(rows, checks.map((c, i) => `10.${i + 1}`), 'a results row per check, in order');
   claimsHold(results, 'checklist results for check 10');
+  // The results note says the same about the real data as the check.
+  const note = flat(results);
+  assert.match(note, /never install it on the phone that holds your real data/);
+  assert.doesNotMatch(note, /then the real phone, after C1 if it holds your real data/);
+  // And the round for the APK under test (a build from main without these features) leaves check 10 out.
+  assert.match(flat(section(doc, "### The owner's phone: the APK under test")), /Check 10 is not part of this round/);
 });
 
 test('Plan: the status, build steps 2 and 7 done, what is left, and the open question decided', () => {

@@ -36,6 +36,11 @@ still to do. The offline note needs `ACCESS_NETWORK_STATE`, committed on `ws2-c-
   starts Plannr is kept until Plannr listens for it, and Android's restore after a restart keeps
   the button. This was checked in the plugin's source code only; the emulator and phone checks are
   still to do.
+- One tap runs once. If Android later rebuilds Plannr's screen (Plannr was closed in the
+  background while WhatsApp or the mail app was open, the font size changed, or Plannr was
+  reopened from the recent apps), the tap that started it is not handled again, so the PDF is not
+  made or handed over a second time
+  (`android/app/src/main/java/com/plannr/app/MainActivity.java`).
 - **A PDF per reminder.** On Home, each daily report reminder has its own **PDF** (Whole overview,
   Pie chart, Transaction table, Spending by Ledger) and **Theme** (Light, Dark); Whole overview and
   Light by default. A change is saved at once ("Saved.") and the reminders are scheduled again
@@ -54,11 +59,13 @@ still to do. The offline note needs `ACCESS_NETWORK_STATE`, committed on `ws2-c-
   plain `"HH:MM"` (older settings and older JSON backups) reads as Whole overview and Light, with
   no migration. `GET /api/notification-times` answers `{ times, reminders }` (`times` as before);
   `PUT` takes `{ reminders }` or the older `{ times }`, and refuses an unknown part or theme with a
-  plain message and saves nothing.
+  plain message and saves nothing. A build without this change reads the new list as no
+  reminders, so once a reminder is saved with this build, do not go back to an older one.
 
 ### Tests
 - `test/ws4d-reminder-pdf.test.js` (both passes), `test/notifications.test.js` (the action type,
-  which reminders get it, where a tap goes), `npm run test:share-settings` (the PDF per reminder)
+  which reminders get it, where a tap goes, and the guard in `MainActivity` against running the
+  same tap again), `npm run test:share-settings` (the PDF per reminder)
   and `npm run test:remind-send` (new, `test-ui/ws4d-remind-send.js`: the Overview side, with
   recording stand-ins for the plugins). `test/ws4d-docs.test.js` checks that these notes, the
   README, the phone checklist and the plan quote only texts the app has.

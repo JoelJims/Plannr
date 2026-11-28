@@ -16,6 +16,10 @@ Left:
   merge `ws2-c-share` in again before the emulator run.
 - **The real phone**, by the owner (section 9 and check 10): WhatsApp and Gmail open with the PDF
   attached, and the reminder's Send PDF works with Plannr open, swiped away and after a restart.
+  An APK built from this branch never goes on the phone that holds the real data: there check 10
+  waits until both parts are merged into `main`, and runs with the APK under test of a normal phone
+  round, after its backups, certificate check, `adb -d install -r` and C1. Until then it runs on
+  the emulator or a test device with test data.
 - **The owner's confirmation** of the choices made in the build (section 10, under Decided in the
   build).
 - **Step 9, desktop**, later: only after Phase 4 step 4.2 exists (section 6).
@@ -78,6 +82,13 @@ Built on 2026-11-28 (build steps 2 and 7, and the per-reminder row of section 3)
   until Home's listener is added; after a restart, Android's restore keeps `actionTypeId`, `extra`
   and the stored action type. Both were checked in the plugins' Android source only (the files
   and lines are in the comments of `public/notifications.js`). Test: `test/notifications.test.js`.
+  One tap runs once (found in review, 2026-11-28): Capacitor hands the intent that started the app
+  to the plugins on every start of its screen, also when Android only rebuilds it (Plannr killed
+  in the background while WhatsApp or the mail app is open, a font-size change, the developer
+  option Don't keep activities) or reopens it from the recent apps, so the same Send PDF would run again.
+  `android/app/src/main/java/com/plannr/app/MainActivity.java` puts a plain launcher intent in its
+  place first; a new tap still arrives. Checked in the source and by `test/notifications.test.js`;
+  phone check 10.12 tries it.
 - **Overview (step 7).** It reads `?send`, `part` and `theme` and takes them out of the address
   before anything else, so a reload or Back sends nothing again. It builds that part and theme for
   all transactions (the range Overview opens with), with no Light or Dark question, and
@@ -253,7 +264,7 @@ and `setPackage("com.whatsapp")` (then `com.whatsapp.w4b`, WhatsApp Business). T
 | `core/routes/notification-times.js` | `/api/notification-times` accepts the `{ time, part, theme }` objects and still reads old strings |
 | `backup-format.js` | `share_email_to` joins `CONTACT_SETTINGS_KEYS` |
 | `android/app/src/main/AndroidManifest.xml` | `<queries>` for `com.whatsapp`, `com.whatsapp.w4b` |
-| `android/app/src/main/java/com/plannr/app/ShareToPlugin.java` (new) + `MainActivity` | the WhatsApp intent |
+| `android/app/src/main/java/com/plannr/app/ShareToPlugin.java` (new) + `MainActivity` | the WhatsApp intent; `MainActivity` also keeps a rebuilt screen from running the reminder's tap again |
 | `package.json`, `sync-public-modules.js`, the import maps in `public/*.html` | the pinned mail-composer plugin |
 | `docs/PHONE-TEST-CHECKLIST.md`, `CHANGELOG.md`, `HANDOFF.md` | new checks and notes |
 
