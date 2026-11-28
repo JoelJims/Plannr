@@ -10,10 +10,6 @@ the notification action support re-checked on 2026-11-22 against the installed p
 Left:
 - **Step 8, the emulator run** of the new checks (check 10 in `docs/PHONE-TEST-CHECKLIST.md`,
   written on 2026-11-28): run by the orchestrator after this build; not done yet.
-- **The offline note on a phone** needs Android's network-state permission (`ACCESS_NETWORK_STATE`):
-  without it the WebView never reports offline, so no note shows (found on the emulator on
-  2026-11-28). It is committed on `ws2-c-share` (`f417ab6`), but not yet in `ws4-d-remind-send`:
-  merge `ws2-c-share` in again before the emulator run.
 - **The real phone**, by the owner (section 9 and check 10): WhatsApp and Gmail open with the PDF
   attached, and the reminder's Send PDF works with Plannr open, swiped away and after a restart.
   An APK built from this branch never goes on the phone that holds the real data: there check 10
@@ -49,7 +45,12 @@ Built on 2026-11-25:
   - WhatsApp or a mail app missing, or its plugin failing: the share sheet opens and the page says
     why (for example "WhatsApp is not installed, so the share sheet opened instead.").
   - Offline: the PDF is still made and handed over, with a short note that the app will send it
-    when the phone is back online.
+    when the phone is back online (section 5). On a phone the note needs Android's network-state
+    permission (`ACCESS_NETWORK_STATE`): without it the WebView never reports offline, so no note
+    shows (found on the emulator on 2026-11-28). The app requests it since `f417ab6` (on
+    `ws2-c-share`, and in `ws4-d-remind-send` through its merge of `ws2-c-share`). An emulator
+    re-check on 2026-11-28, with the permission, showed the note in airplane mode and no note when
+    online.
   - Tests: `test/ws2c-share-pdf.test.js`, and `npm run test:share-pdf` (`test-ui/ws2c-share.js`,
     recording stand-ins for the plugins, on a 320 px phone profile and in a plain browser).
   - Emulator (debug build, 2026-11-25): no WhatsApp, so `ShareTo` answered "not-installed", the share
@@ -189,8 +190,14 @@ Reminder fires ── [Send PDF] ──► Plannr opens (Overview)
 - Opening WhatsApp or the mail app needs no network either. They hold the message until the phone
   is back online.
 - Following the "Offline first" rule in `CONTRIBUTING.md`, the button is optional and labelled, and
-  works only when tapped. When `navigator.onLine` is false Plannr shows a clear note: "You're
-  offline. WhatsApp/your mail app will send it when you're back online."
+  works only when tapped. When `navigator.onLine` is false Plannr adds a clear note to its message
+  (`OFFLINE_NOTES` in `public/share-pdf.js`):
+  - WhatsApp opened: "You're offline: WhatsApp will send it when you're back online."
+  - The mail app opened: "You're offline: your mail app will send it when you're back online."
+  - The share sheet opened (Ask each time, or a fallback): "You're offline: the app you pick will
+    send it when you're back online."
+- On a phone `navigator.onLine` follows the network only when the app holds Android's
+  `ACCESS_NETWORK_STATE` permission (in the manifest since `f417ab6`).
 - Logging data never depends on any of this.
 
 ## 6. Desktop (Electron, Phase 4 of `docs/cross-platform-plan.md`)
@@ -312,7 +319,8 @@ real-phone part is check 10 in `docs/PHONE-TEST-CHECKLIST.md`.
    101–105), and the `?send=` handling on Overview. **Done 2026-11-28.**
 8. Emulator run of the new checks; add them to `docs/PHONE-TEST-CHECKLIST.md`. The checks are
    written (check 10, 2026-11-28). **The emulator run is not done yet**: the orchestrator runs it
-   after this build, with an APK that has `ACCESS_NETWORK_STATE` (see the top).
+   after this build. An APK from this branch has `ACCESS_NETWORK_STATE` (`f417ab6`, through the
+   merge of `ws2-c-share`), so 10.4's offline note can show (see the top).
 9. Desktop equivalent: only after Phase 4 step 4.2 exists. Later.
 
 Decided:

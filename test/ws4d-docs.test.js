@@ -46,13 +46,17 @@ function claimsHold(part, label) {
 }
 // The offline note can show on a phone only when the app holds Android's network-state permission:
 // without it the WebView never reports offline (found on the emulator on 2026-11-28). The fix is a
-// ws2-c-share commit this branch does not have yet. While the manifest lacks it, a doc that promises
-// the note must say so; once the manifest has it, that warning must go.
+// ws2-c-share commit (f417ab6), merged into this branch. While the manifest lacks it, a doc that
+// promises the note must say so; once the manifest has it, that warning must go, and the doc still
+// names the permission the note depends on.
 const NOT_YET = /not yet in `ws4-d-remind-send`/;
 function offlineNoteCaveatHolds(text, label) {
   const netState = /android\.permission\.ACCESS_NETWORK_STATE/.test(read('android/app/src/main/AndroidManifest.xml'));
   if (!netState) assert.ok(NOT_YET.test(text) && /`ACCESS_NETWORK_STATE`/.test(text), `${label} says the offline note needs ACCESS_NETWORK_STATE, not yet in this branch`);
-  else assert.ok(!NOT_YET.test(text), `the manifest now has ACCESS_NETWORK_STATE: drop the "not yet in ws4-d-remind-send" warning from ${label}`);
+  else {
+    assert.ok(!NOT_YET.test(text), `the manifest now has ACCESS_NETWORK_STATE: drop the "not yet in ws4-d-remind-send" warning from ${label}`);
+    assert.ok(/`ACCESS_NETWORK_STATE`/.test(text), `${label} still names ACCESS_NETWORK_STATE, which the offline note needs`);
+  }
 }
 
 test('README: What it does lists Send to WhatsApp / Send by email and the reminder Send PDF', () => {
@@ -75,10 +79,18 @@ test('CHANGELOG: entries for #13 (Send to WhatsApp / by email) and the reminder 
   const REMIND = "## In review — the reminder's Send PDF";
   const share = section(log, SHARE);
   const remind = section(log, REMIND);
-  // The file's own place: after the 1.0.0 notes, the newest "In review" section first.
+  // The file's own place: after the 1.0.0 notes, the newest "In review" section first, then the
+  // sections already merged into main (ws3-c-release, pull request #18, and Phase 3, pull request #3).
   const at = (h) => log.indexOf(h);
-  assert.ok(at('## 1.0.0') < at(REMIND) && at(REMIND) < at(SHARE) && at(SHARE) < at('## In review — release docs'),
-    'order: 1.0.0, the reminder Send PDF, #13, then the older In review sections');
+  const RELEASE = '## Merged into `main` — release docs and key backups';
+  const PHASE3 = '## Merged into `main` — Phase 3';
+  assert.ok(at('## 1.0.0') < at(REMIND) && at(REMIND) < at(SHARE) && at(SHARE) < at(RELEASE) && at(RELEASE) < at(PHASE3),
+    'order: 1.0.0, the reminder Send PDF, #13, then the sections merged into main');
+  // Only the two open branches are "In review": ws3-c-release and Phase 3 are merged into main.
+  const inReview = log.split(/\r?\n/).filter((l) => l.startsWith('## In review'));
+  assert.ok(inReview.length === 2 && inReview[0].startsWith(REMIND) && inReview[1].startsWith(SHARE),
+    `no merged branch is still called In review: ${inReview.join(' | ')}`);
+  assert.doesNotMatch(flat(section(log, PHASE3)), /still open/, 'pull request #3 is merged');
   assert.match(share, /branch `ws2-c-share`, pull request #13/);
   assert.match(remind, /branch `ws4-d-remind-send`/);
   const s = flat(share);

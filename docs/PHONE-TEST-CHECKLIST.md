@@ -1135,8 +1135,9 @@ Where to run them:
 - **The offline note in 10.4 needs Android's network-state permission** (`ACCESS_NETWORK_STATE`,
   a normal permission: granted at install, no prompt). Without it the WebView never reports that
   the phone is offline, so the PDF is still handed over but no note shows (found on the emulator
-  on 2026-11-28). It is committed on `ws2-c-share` (`f417ab6`), but not yet in `ws4-d-remind-send`:
-  merge `ws2-c-share` in again before building the APK, or expect 10.4's note to be missing.
+  on 2026-11-28). The app requests it since `f417ab6` (on `ws2-c-share`, and in
+  `ws4-d-remind-send` through its merge of `ws2-c-share`). An emulator re-check on 2026-11-28, with
+  the permission, showed the note in airplane mode and no note when online.
 - **Once a reminder is saved with this build, stay on this build or a newer one.** Adding or
   removing a time, or changing a reminder's PDF, saves the reminders as `{ time, part, theme }`. A
   build without the PDF per reminder (`main` before the merge) reads that as no reminders: Home
@@ -1425,7 +1426,7 @@ device (emulator, test device or phone), the APK's commit and the date with each
 | 10.1. Send to WhatsApp | WhatsApp opens with the full PDF attached; nothing in the chat without Send | | | |
 | 10.2. Send by email | The mail app opens with To, Subject (today's date) and the PDF; nothing sent | | | |
 | 10.3. WhatsApp or a mail app missing | The share sheet opens instead, and the Overview says why | | | |
-| 10.4. Airplane mode | Both apps still open with the PDF; the offline note is shown (only with `ACCESS_NETWORK_STATE` in the APK) | | | |
+| 10.4. Airplane mode | Both apps still open with the PDF; the offline note is shown (it needs `ACCESS_NETWORK_STATE`, in the APK since `f417ab6`) | | | |
 | 10.5. Which reminders have Send PDF | The daily report reminder has **Send PDF**; the backup reminder has no button | | | |
 | 10.6. Send PDF, Plannr open | Overview, then WhatsApp with the pie chart PDF (dark) | | | |
 | 10.7. Tapping the reminder itself | Overview opens; no PDF, no other app | | | |

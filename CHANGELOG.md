@@ -20,8 +20,8 @@ next versionCode, when the owner builds the release. User notes: `docs/release-n
 Built on 2026-11-28 on top of pull request #13 (the next section). No pull request yet; not
 merged, not released. Plan: `docs/share-and-reminder-pdf-plan.md`, build steps 2 and 7. The
 emulator run (step 8) and the real-phone checks (`docs/PHONE-TEST-CHECKLIST.md`, check 10) are
-still to do. The offline note needs `ACCESS_NETWORK_STATE`, committed on `ws2-c-share`
-(`f417ab6`) but not yet in `ws4-d-remind-send`: merge `ws2-c-share` in again first (next section).
+still to do. The offline note needs `ACCESS_NETWORK_STATE`, which is in this branch: `f417ab6`
+on `ws2-c-share`, merged in again (next section).
 
 ### Added
 - **Send PDF on the daily report reminders.** Each daily report reminder (ids 101–105) has a
@@ -89,8 +89,10 @@ Built from 2026-11-25 to 2026-11-28. Not released. Plan: `docs/share-and-reminde
 - **Offline.** The PDF is still made and handed over, with a short note, for example "You're
   offline: WhatsApp will send it when you're back online." On a phone the note needs Android's
   network-state permission (`ACCESS_NETWORK_STATE`, granted at install, no prompt): without it the
-  WebView never reports offline, so no note shows (found on the emulator on 2026-11-28). It is
-  committed on `ws2-c-share` (`f417ab6`), not yet in `ws4-d-remind-send`.
+  WebView never reports offline, so no note shows (found on the emulator on 2026-11-28). The app
+  now requests it (`f417ab6`, also in `ws4-d-remind-send` through its merge of `ws2-c-share`). An
+  emulator re-check on 2026-11-28, with the permission, showed the note in airplane mode and no
+  note when online.
 
 ### Changed
 - The PDF's file name (`plannr-overview-<part>-<date>.pdf`, from Download PDF and both Send
@@ -117,7 +119,9 @@ Built from 2026-11-25 to 2026-11-28. Not released. Plan: `docs/share-and-reminde
   `test/ws2c-engines.test.js`; `npm run test:share-settings` and `npm run test:share-pdf` (both
   new).
 
-## In review — release docs and key backups (branch `ws3-c-release`)
+## Merged into `main` — release docs and key backups (branch `ws3-c-release`, pull request #18)
+
+Merged on 2026-11-27. Not released.
 
 ### Changed
 - **`.gitignore`: key backups and copies.** Names such as `plannr-release.keystore.bak`,
@@ -135,12 +139,12 @@ Built from 2026-11-25 to 2026-11-28. Not released. Plan: `docs/share-and-reminde
 - **The strict stop on password lines in `keystore.properties` stays** (owner's decision),
   recorded in `docs/release-plan.md` §6.
 
-## In review — Phase 3 (branch `plannr-phase3`, pull request #3 into `main`, open)
+## Merged into `main` — Phase 3 (branch `plannr-phase3`, pull request #3)
 
 Fixes from the security and quality review of 2026-11-21
 (`docs/security-quality-review-2026-11-21.md`; finding ids in brackets). Pull requests #4 to #8
-were merged into `plannr-phase3` on 2026-11-23. Pull request #3 (`plannr-phase3` into `main`) is
-still open. Not released.
+were merged into `plannr-phase3` on 2026-11-23. Pull request #3 (`plannr-phase3` into `main`) was
+merged on 2026-11-27. Not released.
 
 ### Changed
 - **Overview budget (F4, option (b), decided by the owner).** The budget bar, its "Spent" caption
