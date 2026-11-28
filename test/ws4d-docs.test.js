@@ -44,6 +44,16 @@ function claimsHold(part, label) {
   for (const q of quoted(part)) assert.ok(CODE.includes(q), `${label}: "${q}" is in the app's code`);
   for (const p of paths(part)) assert.ok(fs.existsSync(path.join(ROOT, p)), `${label}: ${p} exists`);
 }
+// The offline note can show on a phone only when the app holds Android's network-state permission:
+// without it the WebView never reports offline (found on the emulator on 2026-11-28). The fix is a
+// ws2-c-share commit this branch does not have yet. While the manifest lacks it, a doc that promises
+// the note must say so; once the manifest has it, that warning must go.
+const NOT_YET = /not yet in `ws4-d-remind-send`/;
+function offlineNoteCaveatHolds(text, label) {
+  const netState = /android\.permission\.ACCESS_NETWORK_STATE/.test(read('android/app/src/main/AndroidManifest.xml'));
+  if (!netState) assert.ok(NOT_YET.test(text) && /`ACCESS_NETWORK_STATE`/.test(text), `${label} says the offline note needs ACCESS_NETWORK_STATE, not yet in this branch`);
+  else assert.ok(!NOT_YET.test(text), `the manifest now has ACCESS_NETWORK_STATE: drop the "not yet in ws4-d-remind-send" warning from ${label}`);
+}
 
 test('README: What it does lists Send to WhatsApp / Send by email and the reminder Send PDF', () => {
   const what = section(read('README.md'), '## What it does');
@@ -79,6 +89,8 @@ test('CHANGELOG: entries for #13 (Send to WhatsApp / by email) and the reminder 
     /Couldn't make the PDF/, /[Nn]othing is sent until you tap Send/, /`\{ time, part, theme \}`/]) assert.match(r, re);
   claimsHold(share, 'CHANGELOG #13');
   claimsHold(remind, 'CHANGELOG Send PDF');
+  offlineNoteCaveatHolds(s, 'the CHANGELOG #13 entry');
+  offlineNoteCaveatHolds(r, 'the CHANGELOG Send PDF entry');
 });
 
 test('Phone checklist: check 10 covers sending the PDF and the reminder Send PDF, each check with what you should see', () => {
@@ -103,13 +115,7 @@ test('Phone checklist: check 10 covers sending the PDF and the reminder Send PDF
   assert.ok(checks.length >= 10, `${checks.length} checks`);
   for (const c of checks) assert.match(flat(c), /You should see/, `says what you should see: ${flat(c).slice(0, 60)}`);
   claimsHold(c10, 'checklist check 10');
-  // The offline note can show on a phone only when the app holds Android's network-state permission
-  // (without it the WebView never reports offline). While this branch's manifest lacks it, check 10
-  // must say so; once it is there, the warning must go.
-  const netState = /android\.permission\.ACCESS_NETWORK_STATE/.test(read('android/app/src/main/AndroidManifest.xml'));
-  const warns = /not yet in `ws4-d-remind-send`/.test(t);
-  if (!netState) assert.ok(warns && /`ACCESS_NETWORK_STATE`/.test(t), 'check 10 says the offline note needs ACCESS_NETWORK_STATE, which this branch lacks');
-  else assert.ok(!warns, 'the manifest now has ACCESS_NETWORK_STATE: drop the "not yet in ws4-d-remind-send" warning from check 10');
+  offlineNoteCaveatHolds(t, 'check 10');
   // Its results table at the end, with a row per check.
   const results = section(doc, '### Check 10: sending the PDF');
   assert.ok(doc.indexOf('## Results') < doc.indexOf('### Check 10: sending the PDF'), 'the results table is under Results');

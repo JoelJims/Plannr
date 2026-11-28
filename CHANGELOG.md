@@ -20,7 +20,8 @@ next versionCode, when the owner builds the release. User notes: `docs/release-n
 Built on 2026-11-28 on top of pull request #13 (the next section). No pull request yet; not
 merged, not released. Plan: `docs/share-and-reminder-pdf-plan.md`, build steps 2 and 7. The
 emulator run (step 8) and the real-phone checks (`docs/PHONE-TEST-CHECKLIST.md`, check 10) are
-still to do.
+still to do. The offline note needs `ACCESS_NETWORK_STATE`, committed on `ws2-c-share`
+(`f417ab6`) but not yet in `ws4-d-remind-send`: merge `ws2-c-share` in again first (next section).
 
 ### Added
 - **Send PDF on the daily report reminders.** Each daily report reminder (ids 101–105) has a
@@ -79,7 +80,10 @@ Built from 2026-11-25 to 2026-11-28. Not released. Plan: `docs/share-and-reminde
   opens instead and the page says why, for example "WhatsApp is not installed, so the share sheet
   opened instead."
 - **Offline.** The PDF is still made and handed over, with a short note, for example "You're
-  offline: WhatsApp will send it when you're back online."
+  offline: WhatsApp will send it when you're back online." On a phone the note needs Android's
+  network-state permission (`ACCESS_NETWORK_STATE`, granted at install, no prompt): without it the
+  WebView never reports offline, so no note shows (found on the emulator on 2026-11-28). It is
+  committed on `ws2-c-share` (`f417ab6`), not yet in `ws4-d-remind-send`.
 
 ### Changed
 - The PDF's file name (`plannr-overview-<part>-<date>.pdf`, from Download PDF and both Send
