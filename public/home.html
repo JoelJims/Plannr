@@ -406,7 +406,12 @@
 
     // A listed reminder's PDF or Theme changed: save it with that reminder. One save at a time, each
     // built from the list as the last one left it, so two quick changes cannot undo each other. A
-    // failed save puts the choice back to what is saved.
+    // failed save puts the choice back to what is saved. Scheduling the reminders again can fail on
+    // the phone (the plugin rejects): the choice is saved by then, but the old reminders were already
+    // cancelled, so the page says they may not come; opening Plannr again schedules them from what is
+    // saved (onAppStart above). The queue itself never stays rejected: a rejected link would skip
+    // every later change until a reload, saving and saying nothing.
+    const RESCHEDULE_FAILED = 'Saved, but the reminders could not be set again, so they may not come. Reopen Plannr to set them again.';
     let notifSaving = Promise.resolve();
     notifList.addEventListener('change', (e) => {
       const sel = e.target.closest('select[data-time]');
@@ -425,8 +430,12 @@
         notifReminders = saved;
         showNotifMsg('Saved.', 'info');
         // The scheduled notification carries its PDF, so reschedule it (never prompts for permission).
-        await notif.onReminderPdfChanged(notifReminders);
-      });
+        try {
+          await notif.onReminderPdfChanged(notifReminders);
+        } catch {
+          showNotifMsg(RESCHEDULE_FAILED, 'error');
+        }
+      }).catch(() => {}); // a failed save or reschedule is said above; this only keeps the queue running
     });
 
     // Without Android's "Alarms & reminders" permission (off by default on Android 14+) a reminder is

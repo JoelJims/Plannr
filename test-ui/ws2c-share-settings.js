@@ -7,7 +7,11 @@
 // section offers which part and Light or Dark, default Full and Light, saved with the time; each
 // listed reminder can change its own; the choice is keyboard usable, labelled, has the same field
 // border as the other fields, and fits a 320 px phone (inside the screen, reachable, no sideways scroll).
+// And in the app, a reschedule that fails after a PDF change is said on screen and does not stop the
+// next change from being saved (public/home.html, the notifSaving queue).
 const H = require('../test/helpers');
+const fs = require('node:fs');
+const path = require('node:path');
 const { chromium } = require('playwright');
 
 let failures = 0;
@@ -145,6 +149,79 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
     check('the PDF choices have the same field border as the other fields', got.every((b) => b === want) && want === await border('#notifTimeInput'), `${want} vs ${got.join(' ; ')}`);
 
     check('no page errors', errors.length === 0, errors.join(' | '));
+
+    // ---- In the app: scheduling the reminders again fails once (review, 2026-11-28) ----
+    // A PDF or Theme change is saved, then the reminders are scheduled again with it
+    // (notifications.js onReminderPdfChanged). If that rejects (here LocalNotifications.schedule), the
+    // page must say the choice is saved but the reminders are not set, and the NEXT change must still
+    // be saved and reported: Home runs the changes one after another, and one failure must not leave
+    // that queue stuck until a reload. Home still talks to server.js; only /notifications.js is served
+    // with its two imports replaced by stand-ins on window.__ln (as test/notifications.test.js does):
+    // a native platform, and a LocalNotifications that records its calls and, when told, rejects the
+    // next schedule() of the daily report reminders (ids 101-105).
+    {
+      const RESCHEDULE_FAILED = 'Saved, but the reminders could not be set again, so they may not come. Reopen Plannr to set them again.';
+      const ctx = await browser.newContext();
+      await ctx.addInitScript(() => {
+        const calls = [];
+        const ln = {
+          calls,
+          failSchedules: 0,
+          async registerActionTypes() { calls.push('registerActionTypes'); },
+          async cancel() { calls.push('cancel'); },
+          async checkPermissions() { calls.push('checkPermissions'); return { display: 'granted' }; },
+          async requestPermissions() { calls.push('requestPermissions'); return { display: 'granted' }; },
+          async checkExactNotificationSetting() { return { exact_alarm: 'granted' }; },
+          async changeExactNotificationSetting() { return { exact_alarm: 'granted' }; },
+          async schedule(o) {
+            const daily = o.notifications.filter((n) => n.id >= 101 && n.id <= 105);
+            if (daily.length && ln.failSchedules > 0) { ln.failSchedules--; calls.push('schedule:rejected'); throw new Error('stand-in schedule() failed'); }
+            calls.push(daily.length ? 'schedule:daily ' + JSON.stringify(daily.map((n) => n.extra)) : 'schedule:other');
+            return { notifications: [] };
+          },
+          addListener() { return Promise.resolve({ remove: async () => {} }); },
+        };
+        window.__ln = { Capacitor: { isNativePlatform: () => true }, LocalNotifications: ln };
+      });
+      const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'notifications.js'), 'utf8')
+        .replace(/^import \{ Capacitor \} from '@capacitor\/core';\r?$/m, 'const { Capacitor } = window.__ln;')
+        .replace(/^import \{ LocalNotifications \} from '@capacitor\/local-notifications';\r?$/m, 'const { LocalNotifications } = window.__ln;');
+      check('in the app: notifications.js is served with both imports replaced by the stand-ins', !/^import /m.test(src));
+      await ctx.route((url) => url.pathname === '/notifications.js', (route) => route.fulfill({ contentType: 'text/javascript', body: src }));
+      const p = await ctx.newPage();
+      const errs = [];
+      p.on('pageerror', (e) => errs.push(e.message));
+      await p.goto(`${base}/home.html`, { waitUntil: 'networkidle' });
+      await p.waitForFunction(() => document.querySelectorAll('#notifList select[data-time]').length === 4, null, { timeout: 5000 }).catch(() => {});
+      const lnCalls = () => p.evaluate(() => window.__ln.LocalNotifications.calls.slice());
+      // Home schedules the saved reminders when it opens; the failure is armed only after that.
+      await p.waitForFunction(() => window.__ln.LocalNotifications.calls.some((c) => c.startsWith('schedule:daily')), null, { timeout: 5000 }).catch(() => {});
+      check('in the app: Home schedules the saved reminders when it opens', (await lnCalls()).some((c) => c.startsWith('schedule:daily')), (await lnCalls()).join(', '));
+      const clear = () => p.evaluate(() => { const m = document.getElementById('notifMsg'); m.textContent = ''; m.className = 'notif-msg'; });
+      const msgText = async () => ((await p.textContent('#notifMsg')) || '').trim();
+      const row = (time) => p.locator(`#notifList li:has(select[data-time="${time}"])`);
+
+      await p.evaluate(() => { window.__ln.LocalNotifications.failSchedules = 1; });
+      await clear();
+      await row('07:30').locator('select.notif-theme').selectOption('light');
+      await p.waitForFunction((t) => document.getElementById('notifMsg').textContent.trim() === t, RESCHEDULE_FAILED, { timeout: 5000 }).catch(() => {});
+      check('in the app: when scheduling again fails, the choice is still saved and the page says the reminders were not set',
+        await reminderOf('07:30') === JSON.stringify({ time: '07:30', part: 'ledger', theme: 'light' })
+        && await msgText() === RESCHEDULE_FAILED && await p.$eval('#notifMsg', (el) => el.classList.contains('error') && !el.hidden),
+        `"${await msgText()}" / ${JSON.stringify(await reminders())}`);
+      check('…(the stand-in did reject that schedule)', (await lnCalls()).includes('schedule:rejected'), (await lnCalls()).join(', '));
+
+      await clear();
+      await row('07:30').locator('select.notif-part').selectOption('pie');
+      await p.waitForFunction(() => document.getElementById('notifMsg').textContent.trim() === 'Saved.', null, { timeout: 5000 }).catch(() => {});
+      check('in the app: the next change is still saved and says "Saved."',
+        await reminderOf('07:30') === JSON.stringify({ time: '07:30', part: 'pie', theme: 'light' }) && await msgText() === 'Saved.',
+        `"${await msgText()}" / ${JSON.stringify(await reminders())}`);
+      const lastDaily = (await lnCalls()).filter((c) => c.startsWith('schedule:daily')).pop() || '';
+      check('…and the reminders are scheduled again with it', lastDaily.includes('{"openTarget":"overview","part":"pie","theme":"light"}'), lastDaily);
+      check('in the app: no page errors (no unhandled rejection)', errs.length === 0, errs.join(' | '));
+      await ctx.close();
+    }
 
     // ---- A 320 px phone: the reminders section fits ----
     {

@@ -44,7 +44,9 @@ on `ws2-c-share`, merged in again (next section).
 - **A PDF per reminder.** On Home, each daily report reminder has its own **PDF** (Whole overview,
   Pie chart, Transaction table, Spending by Ledger) and **Theme** (Light, Dark); Whole overview and
   Light by default. A change is saved at once ("Saved.") and the reminders are scheduled again
-  with it, without asking for any permission.
+  with it, without asking for any permission. If scheduling them again fails, the page says
+  "Saved, but the reminders could not be set again, so they may not come. Reopen Plannr to set
+  them again." and the next change is still saved.
 - The reminder's PDF covers all transactions (the range the Overview opens with). If it cannot be
   made, the page says "Couldn't make the PDF, so nothing was sent. Try again from Overview." with
   the reason, and no app opens. A reload or Back afterwards makes and sends nothing again. In a
