@@ -89,9 +89,16 @@ test('an old JSON backup (plain "HH:MM" reminder times) restores and reads as Fu
   const imp = await H.post('/api/backup/import', backup);
   assert.strictEqual(imp.status, 200, JSON.stringify(imp.json));
   assert.deepStrictEqual((await H.get('/api/notification-times')).json, { times: ['07:00', '19:30'], reminders: [r('07:00'), r('19:30')] });
-  // And a new backup carries the new list, which restores as it was.
+  // And a new backup carries the new list, which restores as it was. The row is changed between the
+  // export and the import, so only a restore that really writes the backup's settings brings the
+  // exported list back (re-importing into an unchanged database would pass even if it skipped them).
   assert.strictEqual((await H.put('/api/notification-times', { reminders: [r('06:00', 'table', 'dark')] })).status, 200);
   const fresh = (await H.get('/api/backup/export')).json;
+  const row = fresh.tables.settings.find((s) => s.key === 'daily_report_times');
+  assert.ok(row, 'the new backup has the daily_report_times row');
+  assert.deepStrictEqual(JSON.parse(row.value), [r('06:00', 'table', 'dark')], 'in the new { time, part, theme } form');
+  assert.strictEqual((await H.put('/api/notification-times', { reminders: [r('22:15', 'pie'), r('05:45', 'ledger', 'dark')] })).status, 200);
+  assert.deepStrictEqual((await H.get('/api/notification-times')).json.reminders, [r('05:45', 'ledger', 'dark'), r('22:15', 'pie')], 'changed after the export');
   assert.strictEqual((await H.post('/api/backup/import', fresh)).status, 200);
-  assert.deepStrictEqual((await H.get('/api/notification-times')).json.reminders, [r('06:00', 'table', 'dark')]);
+  assert.deepStrictEqual((await H.get('/api/notification-times')).json.reminders, [r('06:00', 'table', 'dark')], 'the restore brings back the exported list');
 });
