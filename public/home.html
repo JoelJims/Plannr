@@ -94,8 +94,16 @@
     .notif-del, .notif-btn-sm { font-size: 12px; padding: 6px 10px; background: var(--panel-2); color: var(--accent); border: 1px solid var(--accent-line); cursor: pointer; }
     .notif-del:hover, .notif-btn-sm:hover:not(:disabled) { border-color: var(--accent); color: #ffb020; }
     .notif-btn-sm:disabled { opacity: 0.4; cursor: not-allowed; }
-    .notif-add { display: flex; gap: 8px; align-items: center; }
+    .notif-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .notif-add input[type="time"] { background: var(--panel); color: inherit; border: 1px solid var(--field-border); padding: 6px 8px; font-family: inherit; }
+    /* The PDF each reminder sends (part, light or dark): in the add row and on every listed reminder.
+       Same field border as the time field and the other selects. Wraps under the time on a phone. */
+    .notif-pdf { display: inline-flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; min-width: 0; }
+    .notif-pdf label { font-size: 13px; }
+    .notif-pdf select { max-width: 100%; min-height: 32px; background: var(--panel); color: inherit; border: 1px solid var(--field-border); padding: 6px 8px; font-family: inherit; }
+    .notif-pdf select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .notif-list li.notif-item { flex-wrap: wrap; }
+    .notif-item .notif-pdf { flex: 1 1 100%; } /* its own line, under the time and Remove */
     .notif-msg { font-size: 13px; margin: 10px 0 0; }
     .notif-msg.error { color: #ff6b6b; }
     .notif-msg.info { opacity: 0.75; }
@@ -177,10 +185,26 @@
 
         <div class="notif-settings">
           <p class="lead">Daily report reminders</p>
-          <p class="notif-hint">Reminds you to open Overview and share the day's report. Up to 5 a day; nothing is sent automatically.</p>
+          <p class="notif-hint">Reminds you to open Overview and share the day's report. Up to 5 a day, each with the PDF it is for (which part, light or dark); nothing is sent automatically.</p>
           <ul class="notif-list" id="notifList" aria-label="Configured reminder times"></ul>
           <div class="notif-add">
             <input type="time" id="notifTimeInput" aria-label="New reminder time">
+            <!-- The PDF a new reminder is for. The same parts and themes as the Overview PDF; each listed
+                 reminder gets a copy of these two selects (renderNotifList). -->
+            <span class="notif-pdf">
+              <label for="notifPartInput">PDF</label>
+              <select id="notifPartInput">
+                <option value="full">Whole overview</option>
+                <option value="pie">Pie chart</option>
+                <option value="table">Transaction table</option>
+                <option value="ledger">Spending by Ledger</option>
+              </select>
+              <label for="notifThemeInput">Theme</label>
+              <select id="notifThemeInput">
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </span>
             <button type="button" id="notifAddBtn" class="notif-btn-sm">Add</button>
           </div>
           <p class="notif-msg" id="notifMsg" hidden></p>
@@ -266,9 +290,20 @@
     const notif = await import('/notifications.js');
     const notifList = document.getElementById('notifList');
     const notifTimeInput = document.getElementById('notifTimeInput');
+    const notifPartInput = document.getElementById('notifPartInput');
+    const notifThemeInput = document.getElementById('notifThemeInput');
     const notifAddBtn = document.getElementById('notifAddBtn');
     const notifMsg = document.getElementById('notifMsg');
-    let notifTimes = [];
+    // Each reminder is { time: "HH:MM", part, theme }: the time, and the Overview PDF it is for
+    // (docs/share-and-reminder-pdf-plan.md, section 3). Default Full and Light.
+    let notifReminders = [];
+    const reminderTimes = () => notifReminders.map((r) => r.time);
+    const byTime = (a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0);
+    // GET /api/notification-times -> the list. `times` alone (an answer without `reminders`) means Full, Light.
+    function readReminders(data) {
+      if (data && Array.isArray(data.reminders)) return data.reminders;
+      return data && Array.isArray(data.times) ? data.times.map((time) => ({ time, part: 'full', theme: 'light' })) : [];
+    }
 
     function fmtTime12h(hhmm) {
       const [h, m] = hhmm.split(':').map(Number);
@@ -283,40 +318,64 @@
       notifMsg.hidden = !text;
     }
 
+    // One listed reminder's copy of the add row's PDF or Theme select (the same options), with a
+    // visible label and a name that says which reminder it belongs to.
+    function pdfChoice(source, cls, label, r) {
+      const sel = source.cloneNode(true);
+      sel.id = `${cls}-${r.time.replace(':', '')}`;
+      sel.className = cls;
+      sel.disabled = false;
+      sel.dataset.time = r.time;
+      sel.value = cls === 'notif-part' ? r.part : r.theme;
+      sel.setAttribute('aria-label', `${label} for the ${fmtTime12h(r.time)} reminder`);
+      const lab = document.createElement('label');
+      lab.htmlFor = sel.id;
+      lab.textContent = label;
+      return [lab, sel];
+    }
+
     function renderNotifList() {
       notifList.replaceChildren();
-      if (!notifTimes.length) {
+      if (!notifReminders.length) {
         const li = document.createElement('li');
         li.className = 'notif-empty';
         li.textContent = 'No reminders set.';
         notifList.append(li);
       } else {
-        notifTimes.forEach((t) => {
+        notifReminders.forEach((r) => {
           const li = document.createElement('li');
+          li.className = 'notif-item';
           const span = document.createElement('span');
           span.className = 'notif-time';
-          span.textContent = fmtTime12h(t);
+          span.textContent = fmtTime12h(r.time);
           const del = document.createElement('button');
           del.type = 'button';
           del.className = 'notif-del';
           del.textContent = 'Remove';
-          del.dataset.time = t;
-          li.append(span, del);
+          del.dataset.time = r.time;
+          del.setAttribute('aria-label', `Remove the ${fmtTime12h(r.time)} reminder`);
+          const pdf = document.createElement('span');
+          pdf.className = 'notif-pdf';
+          pdf.append(...pdfChoice(notifPartInput, 'notif-part', 'PDF', r), ...pdfChoice(notifThemeInput, 'notif-theme', 'Theme', r));
+          li.append(span, del, pdf); // the time and Remove on the first line, the PDF choice under them
           notifList.append(li);
         });
       }
-      const full = notifTimes.length >= 5;
-      notifAddBtn.disabled = full;
-      notifTimeInput.disabled = full;
+      const full = notifReminders.length >= 5;
+      for (const el of [notifAddBtn, notifTimeInput, notifPartInput, notifThemeInput]) el.disabled = full;
     }
 
-    async function persistNotifTimes(times) {
-      const r = await fetch('/api/notification-times', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ times }),
-      });
-      return r.ok;
+    // Saves the whole list; answers the list the server kept, or null when it was not saved.
+    async function persistReminders(reminders) {
+      try {
+        const r = await fetch('/api/notification-times', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reminders }),
+        });
+        if (!r.ok) return null;
+        return readReminders(await r.json());
+      } catch { return null; }
     }
 
     function describeDegrade(result) {
@@ -329,17 +388,43 @@
     notifAddBtn.addEventListener('click', async () => {
       const val = notifTimeInput.value; // "HH:MM" from <input type="time">, or "" if nothing picked
       if (!val) { showNotifMsg('Pick a time first.', 'error'); return; }
-      if (notifTimes.includes(val)) { showNotifMsg('That time is already set.', 'error'); return; }
-      if (notifTimes.length >= 5) { showNotifMsg('Up to 5 reminders — remove one first.', 'error'); return; }
-      const next = [...notifTimes, val].sort();
-      if (!(await persistNotifTimes(next))) { showNotifMsg('Could not save — try again.', 'error'); return; }
-      notifTimes = next;
+      if (reminderTimes().includes(val)) { showNotifMsg('That time is already set.', 'error'); return; }
+      if (notifReminders.length >= 5) { showNotifMsg('Up to 5 reminders — remove one first.', 'error'); return; }
+      const next = [...notifReminders, { time: val, part: notifPartInput.value, theme: notifThemeInput.value }].sort(byTime);
+      const saved = await persistReminders(next);
+      if (!saved) { showNotifMsg('Could not save — try again.', 'error'); return; }
+      notifReminders = saved;
       renderNotifList();
       notifTimeInput.value = '';
-      const result = await notif.onTimesChanged(notifTimes); // the "user first sets a time" moment — may prompt for permission
+      notifPartInput.value = 'full'; // the next reminder starts from the defaults again
+      notifThemeInput.value = 'light';
+      const result = await notif.onTimesChanged(reminderTimes()); // the "user first sets a time" moment — may prompt for permission
       const { text, kind } = describeDegrade(result);
       showNotifMsg(text, kind);
       offerExact(result);
+    });
+
+    // A listed reminder's PDF or Theme changed: save it with that reminder. One save at a time, each
+    // built from the list as the last one left it, so two quick changes cannot undo each other. A
+    // failed save puts the choice back to what is saved.
+    let notifSaving = Promise.resolve();
+    notifList.addEventListener('change', (e) => {
+      const sel = e.target.closest('select[data-time]');
+      if (!sel) return;
+      const key = sel.classList.contains('notif-part') ? 'part' : 'theme';
+      const value = sel.value;
+      notifSaving = notifSaving.then(async () => {
+        const next = notifReminders.map((r) => (r.time === sel.dataset.time ? { ...r, [key]: value } : r));
+        const saved = await persistReminders(next);
+        if (!saved) {
+          const kept = notifReminders.find((r) => r.time === sel.dataset.time);
+          if (kept) sel.value = kept[key];
+          showNotifMsg('Could not save — try again.', 'error');
+          return;
+        }
+        notifReminders = saved;
+        showNotifMsg('Saved.', 'info');
+      });
     });
 
     // Without Android's "Alarms & reminders" permission (off by default on Android 14+) a reminder is
@@ -352,7 +437,7 @@
     }
     notifExactBtn.addEventListener('click', async () => {
       await notif.openExactAlarmSetting();
-      const result = await notif.onTimesChanged(notifTimes); // reschedule with whatever was chosen
+      const result = await notif.onTimesChanged(reminderTimes()); // reschedule with whatever was chosen
       offerExact(result);
       if (result.exact) showNotifMsg('On-time reminders are on.', 'info');
     });
@@ -360,19 +445,20 @@
     notifList.addEventListener('click', async (e) => {
       const del = e.target.closest('.notif-del');
       if (!del) return;
-      const next = notifTimes.filter((t) => t !== del.dataset.time);
-      if (!(await persistNotifTimes(next))) { showNotifMsg('Could not save — try again.', 'error'); return; }
-      notifTimes = next;
+      const next = notifReminders.filter((r) => r.time !== del.dataset.time);
+      const saved = await persistReminders(next);
+      if (!saved) { showNotifMsg('Could not save — try again.', 'error'); return; }
+      notifReminders = saved;
       renderNotifList();
-      await notif.onTimesChanged(notifTimes); // cancel-and-reschedule from the new (shorter) list; never prompts on removal
-      if (!notifTimes.length) notifExactBtn.hidden = true;
+      await notif.onTimesChanged(reminderTimes()); // cancel-and-reschedule from the new (shorter) list; never prompts on removal
+      if (!notifReminders.length) notifExactBtn.hidden = true;
       showNotifMsg('Removed.', 'info');
     });
 
     fetch('/api/notification-times').then((r) => r.json()).then((data) => {
-      notifTimes = Array.isArray(data.times) ? data.times : [];
+      notifReminders = readReminders(data);
       renderNotifList();
-      return notif.onAppStart(notifTimes); // reapply on launch; never prompts for permission
+      return notif.onAppStart(reminderTimes()); // reapply on launch; never prompts for permission
     }).then((result) => offerExact(result, 'Reminders may arrive late unless “Alarms & reminders” is allowed for Plannr.'));
 
     // ---------------------------------------------------------------------------

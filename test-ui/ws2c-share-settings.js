@@ -3,6 +3,10 @@
 // (WhatsApp / Email / Ask each time), the email recipient(s) and the subject. Checks: the defaults show,
 // a save is read back after a reload, a bad address is refused with the server's message and changes
 // nothing, a failed save request shows a message, and the page throws no errors. Nothing is sent anywhere: this only stores settings.
+// Also the PDF each daily report reminder sends (section 3, "Per reminder: which PDF"): the reminders
+// section offers which part and Light or Dark, default Full and Light, saved with the time; each
+// listed reminder can change its own; the choice is keyboard usable, labelled, has the same field
+// border as the other fields, and fits a 320 px phone (inside the screen, reachable, no sideways scroll).
 const H = require('../test/helpers');
 const { chromium } = require('playwright');
 
@@ -11,7 +15,7 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
 
 (async () => {
   const base = (await H.startApp()).base;
-  H.db.prepare("DELETE FROM settings WHERE key IN ('share_target', 'share_email_to', 'share_email_subject')").run();
+  H.db.prepare("DELETE FROM settings WHERE key IN ('share_target', 'share_email_to', 'share_email_subject', 'daily_report_times')").run();
   const browser = await chromium.launch();
   const errors = [];
   try {
@@ -62,7 +66,113 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
     await page.waitForFunction(() => /Could not save/.test(document.getElementById('shareMsg').textContent), null, { timeout: 3000 }).catch(() => {});
     check('a failed save request shows a message', /Could not save/.test(await msg.textContent()) && await msg.evaluate((el) => el.classList.contains('error')), await msg.textContent());
     await page.unroute('**/api/share-settings');
+
+    // ---- The PDF each daily report reminder sends ----
+    const reminders = async () => (await H.get('/api/notification-times')).json.reminders;
+    const reminderOf = async (time) => JSON.stringify((await reminders()).find((x) => x.time === time));
+    const notifMsg = page.locator('#notifMsg');
+    // Empties the reminders message, then waits for it to say `re` (the answer to the next action).
+    const clearMsg = () => page.evaluate(() => { const m = document.getElementById('notifMsg'); m.textContent = ''; m.className = 'notif-msg'; });
+    const waitMsg = (re) => page.waitForFunction((src) => new RegExp(src).test(document.getElementById('notifMsg').textContent), re.source, { timeout: 5000 }).catch(() => {});
+    const item = (time) => page.locator(`#notifList li:has(select[data-time="${time}"])`);
+    check('the reminders section offers which PDF and Light or Dark for a new reminder',
+      await page.locator('#notifPartInput').count() === 1 && await page.locator('#notifThemeInput').count() === 1);
+    if (await page.locator('#notifPartInput').count() !== 1) throw new Error('no per-reminder PDF choice on Home');
+    check('…with plain labels', await page.locator('label[for="notifPartInput"]').count() === 1 && await page.locator('label[for="notifThemeInput"]').count() === 1,
+      `${await page.locator('label[for="notifPartInput"]').textContent().catch(() => '-')} / ${await page.locator('label[for="notifThemeInput"]').textContent().catch(() => '-')}`);
+    check('…the four Overview parts and Light / Dark', JSON.stringify(await page.$$eval('#notifPartInput option', (o) => o.map((x) => x.value))) === '["full","pie","table","ledger"]'
+      && JSON.stringify(await page.$$eval('#notifThemeInput option', (o) => o.map((x) => x.value))) === '["light","dark"]');
+    check('…default Full and Light', await page.inputValue('#notifPartInput') === 'full' && await page.inputValue('#notifThemeInput') === 'light');
+
+    await page.fill('#notifTimeInput', '07:30');
+    await page.selectOption('#notifPartInput', 'pie');
+    await page.selectOption('#notifThemeInput', 'dark');
+    await clearMsg();
+    await page.click('#notifAddBtn');
+    await waitMsg(/Saved/);
+    await page.fill('#notifTimeInput', '18:00');
+    await page.click('#notifAddBtn');
+    await page.waitForFunction(() => document.querySelectorAll('#notifList select[data-time]').length === 4, null, { timeout: 5000 }).catch(() => {});
+    check('a reminder is saved with the PDF chosen for it; the next one gets the defaults',
+      JSON.stringify(await reminders()) === JSON.stringify([{ time: '07:30', part: 'pie', theme: 'dark' }, { time: '18:00', part: 'full', theme: 'light' }]), JSON.stringify(await reminders()));
+    check('after adding, the choice goes back to Full and Light', await page.inputValue('#notifPartInput') === 'full' && await page.inputValue('#notifThemeInput') === 'light');
+    check('each listed reminder shows its own PDF choice',
+      await item('07:30').locator('select.notif-part').inputValue() === 'pie' && await item('07:30').locator('select.notif-theme').inputValue() === 'dark'
+      && await item('18:00').locator('select.notif-part').inputValue() === 'full' && await item('18:00').locator('select.notif-theme').inputValue() === 'light');
+    const names = await page.$$eval('#notifList select[data-time]', (els) => els.map((el) => el.getAttribute('aria-label') || ''));
+    check('each listed choice is named for its reminder (screen readers)', names.length === 4
+      && names.every((n) => /PDF|Theme/.test(n)) && names.filter((n) => /7:30 AM/.test(n)).length === 2 && names.filter((n) => /6:00 PM/.test(n)).length === 2, JSON.stringify(names));
+    // Each listed select also has a visible label, whose text is part of the name above (WCAG 2.5.3).
+    check('…and a visible label', await page.$$eval('#notifList select[data-time]', (els) => els.length === 4 && els.every((el) => {
+      const l = document.querySelector(`label[for="${el.id}"]`);
+      return !!l && l.offsetWidth > 0 && (el.getAttribute('aria-label') || '').includes(l.textContent.trim());
+    })));
+
+    // Keyboard only: Tab from the 6:00 PM reminder's PDF choice to its theme, then arrow down to Dark.
+    await item('18:00').locator('select.notif-part').focus();
+    await page.keyboard.press('Tab');
+    const focused = await page.evaluate(() => { const a = document.activeElement; return a && a.classList.contains('notif-theme') ? a.dataset.time : null; });
+    check('keyboard: Tab moves from a reminder\'s PDF choice to its theme', focused === '18:00', String(focused));
+    await clearMsg();
+    await page.keyboard.press('ArrowDown');
+    await waitMsg(/Saved/);
+    check('keyboard: arrow down picks Dark, and it is saved with that reminder',
+      await reminderOf('18:00') === JSON.stringify({ time: '18:00', part: 'full', theme: 'dark' }), JSON.stringify(await reminders()));
+    await clearMsg();
+    await item('07:30').locator('select.notif-part').selectOption('ledger');
+    await waitMsg(/Saved/);
+    check('changing a listed reminder\'s PDF saves it, its time and theme unchanged',
+      await reminderOf('07:30') === JSON.stringify({ time: '07:30', part: 'ledger', theme: 'dark' }), JSON.stringify(await reminders()));
+
+    await page.route('**/api/notification-times', (route) => (route.request().method() === 'PUT' ? route.abort() : route.continue()));
+    await clearMsg();
+    await item('07:30').locator('select.notif-theme').selectOption('light');
+    await page.waitForFunction(() => document.getElementById('notifMsg').classList.contains('error'), null, { timeout: 5000 }).catch(() => {});
+    check('a failed save says so and the choice goes back to what is saved', /Could not save/.test(await notifMsg.textContent())
+      && await item('07:30').locator('select.notif-theme').inputValue() === 'dark' && await reminderOf('07:30') === JSON.stringify({ time: '07:30', part: 'ledger', theme: 'dark' }),
+      `${await notifMsg.textContent()} / ${await item('07:30').locator('select.notif-theme').inputValue()}`);
+    await page.unroute('**/api/notification-times');
+
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForFunction(() => document.querySelectorAll('#notifList select[data-time]').length === 4, null, { timeout: 5000 }).catch(() => {});
+    check('after a reload each reminder still shows its PDF', await item('07:30').locator('select.notif-part').inputValue() === 'ledger'
+      && await item('07:30').locator('select.notif-theme').inputValue() === 'dark' && await item('18:00').locator('select.notif-theme').inputValue() === 'dark');
+
+    // The field border: the same as the other fields on Home (the time field, the "Send PDFs to" select).
+    const border = (sel) => page.$eval(sel, (el) => { const c = getComputedStyle(el); return `${c.borderTopWidth} ${c.borderTopStyle} ${c.borderTopColor} / ${c.borderRightWidth} ${c.borderBottomWidth} ${c.borderLeftWidth} ${c.borderBottomColor}`; });
+    const want = await border('#shareTargetSelect');
+    const got = [await border('#notifPartInput'), await border('#notifThemeInput'), await border('#notifList select.notif-part'), await border('#notifList select.notif-theme')];
+    check('the PDF choices have the same field border as the other fields', got.every((b) => b === want) && want === await border('#notifTimeInput'), `${want} vs ${got.join(' ; ')}`);
+
     check('no page errors', errors.length === 0, errors.join(' | '));
+
+    // ---- A 320 px phone: the reminders section fits ----
+    {
+      const ctx = await browser.newContext({ viewport: { width: 320, height: 700 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      const p = await ctx.newPage();
+      const errs = [];
+      p.on('pageerror', (e) => errs.push(e.message));
+      await p.goto(`${base}/home.html`, { waitUntil: 'networkidle' });
+      await p.waitForFunction(() => document.querySelectorAll('#notifList select[data-time]').length === 4, null, { timeout: 5000 }).catch(() => {});
+      const sels = ['#notifTimeInput', '#notifPartInput', '#notifThemeInput', '#notifAddBtn',
+        '#notifList li:nth-child(1) select.notif-part', '#notifList li:nth-child(1) select.notif-theme', '#notifList li:nth-child(1) .notif-del',
+        '#notifList li:nth-child(2) select.notif-part', '#notifList li:nth-child(2) select.notif-theme', '#notifList li:nth-child(2) .notif-del'];
+      for (const sel of sels) {
+        await p.$eval(sel, (el) => el.scrollIntoView({ block: 'center' })).catch(() => {});
+        const b = await p.$eval(sel, (el) => { const r = el.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), w: Math.round(r.width), h: Math.round(r.height), vw: document.documentElement.clientWidth }; }).catch(() => null);
+        // Hit-test the centre and four inset corners: a finger can reach it and nothing covers it.
+        const reach = await p.$eval(sel, (el) => {
+          const r = el.getBoundingClientRect();
+          const pts = [[(r.left + r.right) / 2, (r.top + r.bottom) / 2], [r.left + 2, r.top + 2], [r.right - 2, r.top + 2], [r.left + 2, r.bottom - 2], [r.right - 2, r.bottom - 2]];
+          return pts.every(([x, y]) => { const hit = document.elementFromPoint(x, y); return !!hit && (hit === el || el.contains(hit)); });
+        }).catch(() => false);
+        check(`320 px: ${sel} is inside the screen and can be pressed`, !!b && b.left >= 0 && b.right <= b.vw && b.w > 0 && b.h >= 24 && reach, JSON.stringify(b));
+      }
+      const scroll = await p.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+      check('320 px: no sideways scrolling', scroll.sw <= scroll.cw, JSON.stringify(scroll));
+      check('320 px: no page errors', errs.length === 0, errs.join(' | '));
+      await ctx.close();
+    }
   } catch (e) {
     check('suite ran to the end', false, e.message);
   } finally {

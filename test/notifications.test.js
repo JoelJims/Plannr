@@ -125,5 +125,5 @@ test('Home offers the setting with a button and opens it only on a tap', () => {
   assert.strictEqual(calls.length, 1);
   assert.match(home, /notifExactBtn\.addEventListener\('click', async \(\) => \{\s*await notif\.openExactAlarmSetting\(\);/);
   // At start, times saved earlier also get the note and the button (but nothing opens by itself).
-  assert.match(home, /return notif\.onAppStart\(notifTimes\);[^\n]*\n\s*\}\)\.then\(\(result\) => offerExact\(result, /);
+  assert.match(home, /return notif\.onAppStart\(reminderTimes\(\)\);[^\n]*\n\s*\}\)\.then\(\(result\) => offerExact\(result, /);
 });
