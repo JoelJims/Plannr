@@ -478,6 +478,21 @@
 
   <script src="/plannr-ui.js"></script>
   <script>
+  // "Send PDF" on a daily report reminder opens this page with ?send=1&part=<part>&theme=<theme>
+  // (public/notifications.js). Read it, then take it out of the address at once, before anything
+  // else runs (history.replaceState), so a reload or Back shows Overview without building or sending
+  // again. sendFromReminder below acts on it. An unknown part or theme is the Full, Light PDF.
+  const reminderSend = (() => {
+    const q = new URLSearchParams(location.search);
+    if (!q.has('send')) return null;
+    const part = ['full', 'pie', 'table', 'ledger'].includes(q.get('part')) ? q.get('part') : 'full';
+    const theme = q.get('theme') === 'dark' ? 'dark' : 'light';
+    ['send', 'part', 'theme'].forEach((k) => q.delete(k));
+    const rest = q.toString();
+    history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    return { part, theme };
+  })();
+
   // Phase 10b: the ledger taxonomy is DB-backed now, not the static ledgers.js file, so it's fetched
   // from /api/ledgers instead of relying on a <script type="module" src="/ledgers.js"> tag's
   // window.LEDGERS side effect. Works identically under server.js (a real HTTP round trip) and
@@ -886,23 +901,11 @@
       const btns = ['ovPdfBtn', 'ovSendWaBtn', 'ovSendMailBtn'].map($);
       btns.forEach((b) => { b.disabled = true; });
       try {
-        let res;
-        try {
-          res = await withTimeout(fetch(`/api/overview/pdf?part=${encodeURIComponent(part)}&theme=${theme}${pdfRangeQuery()}`), 30000, 'PDF request');
-        } catch (err) { ovMsg.show('Could not reach the PDF endpoint: ' + errText(err), 'error'); return; }
-
-        if (!res.ok) { const d = await res.json().catch(() => ({})); ovMsg.show(d.error || `Could not generate the PDF (HTTP ${res.status}).`, 'error'); return; }
-        const blob = await res.blob();
-        if (!blob || blob.size === 0) { ovMsg.show('The PDF came back empty — nothing to share.', 'error'); return; }
-        // The phone's own date, not the UTC date (a day behind between 00:00 and 05:30 in India): the
-        // one helper in core/local-date.js, which also gives the email subject's {date} (share-pdf.js).
-        // The clock is read once per send: the file name and the subject both use `now`, so a send
-        // started just before midnight cannot give them two dates.
-        let overviewPdfName;
-        try { ({ overviewPdfName } = await import('/core/local-date.js')); }
-        catch (err) { ovMsg.show('Could not load the PDF naming code: ' + errText(err), 'error'); return; }
-        const now = new Date();
-        const fname = overviewPdfName(part, now);
+        // The PDF, its file name and the one clock read (buildReportPdf, below). A failure says what failed.
+        let pdf;
+        try { pdf = await buildReportPdf(part, theme); }
+        catch (err) { ovMsg.show(errText(err), 'error'); return; }
+        const { blob, fname, now } = pdf;
 
         // Phase 6a — native Android: the WebView doesn't support the Web Share API's `files` member
         // the way a full Chrome tab does, so canShare({files}) below would just be false there anyway
@@ -936,6 +939,52 @@
       } catch (err) { ovMsg.show('Unexpected error generating the PDF: ' + errText(err), 'error'); }
       finally { btns.forEach((b) => { b.disabled = false; }); }
     }
+    // The Overview PDF of one part and theme, for the date range shown: { blob, fname, now }. Throws an
+    // Error that says what failed. Used by downloadPdf and by a reminder's Send PDF (sendFromReminder).
+    async function buildReportPdf(part, theme) {
+      let res;
+      try {
+        res = await withTimeout(fetch(`/api/overview/pdf?part=${encodeURIComponent(part)}&theme=${theme}${pdfRangeQuery()}`), 30000, 'PDF request');
+      } catch (err) { throw new Error('Could not reach the PDF endpoint: ' + errText(err)); }
+      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || `Could not generate the PDF (HTTP ${res.status}).`); }
+      const blob = await res.blob();
+      if (!blob || blob.size === 0) throw new Error('The PDF came back empty — nothing to share.');
+      // The phone's own date, not the UTC date (a day behind between 00:00 and 05:30 in India): the
+      // one helper in core/local-date.js, which also gives the email subject's {date} (share-pdf.js).
+      // The clock is read once per send: the file name and the subject both use `now`, so a send
+      // started just before midnight cannot give them two dates.
+      let overviewPdfName;
+      try { ({ overviewPdfName } = await import('/core/local-date.js')); }
+      catch (err) { throw new Error('Could not load the PDF naming code: ' + errText(err)); }
+      const now = new Date();
+      const fname = overviewPdfName(part, now);
+      return { blob, fname, now };
+    }
+    // "Send PDF" on a daily report reminder (reminderSend, read from the address and taken out of it
+    // before anything else): build that reminder's part and theme, then follow the "Send PDFs to"
+    // setting through share-pdf.js (WhatsApp, the mail app with the saved recipients and subject, or the
+    // share sheet), with the same fallbacks and offline note as the buttons. Nothing is sent: the user
+    // taps Send in the app that opens. If the PDF cannot be made, nothing is handed to any app. In a
+    // plain browser there is no app to hand it to: only a short note.
+    async function sendFromReminder({ part, theme }) {
+      ovMsg.clear();
+      let native = false;
+      try { native = (await import('@capacitor/core')).Capacitor.isNativePlatform(); } catch { native = false; }
+      if (!native) { ovMsg.show('Send PDF from a reminder works in the Plannr app on the phone. Here, use Download PDF.', 'info'); return; }
+      const btns = ['ovPdfBtn', 'ovSendWaBtn', 'ovSendMailBtn'].map($);
+      btns.forEach((b) => { b.disabled = true; });
+      try {
+        let pdf;
+        try { pdf = await buildReportPdf(part, theme); }
+        catch (err) { ovMsg.show(`Couldn't make the PDF, so nothing was sent. Try again from Overview. (${errText(err)})`, 'error'); return; }
+        let sharePdf;
+        try { sharePdf = await import('/share-pdf.js'); }
+        catch (err) { ovMsg.show('Could not load the PDF sharing code, so nothing was sent: ' + errText(err), 'error'); return; }
+        const settings = await readShareSettings();
+        await sharePdf.sendPdfToTarget({ target: settings && settings.target, blob: pdf.blob, fname: pdf.fname, msg: ovMsg, settings, now: pdf.now });
+      } catch (err) { ovMsg.show('Unexpected error sending the PDF: ' + errText(err), 'error'); }
+      finally { btns.forEach((b) => { b.disabled = false; }); }
+    }
     $('ovPdfBtn').addEventListener('click', () => downloadPdf($('ovPdfPart').value));
     $('ovSendWaBtn').addEventListener('click', () => downloadPdf($('ovPdfPart').value, 'whatsapp'));
     $('ovSendMailBtn').addEventListener('click', () => downloadPdf($('ovPdfPart').value, 'email'));
@@ -954,6 +1003,7 @@
       }
       row.dataset.state = native ? 'native' : 'browser'; // read by test-ui/ws2c-share.js
     })();
+    if (reminderSend) sendFromReminder(reminderSend);
 
     // ===================== Editable outflow table (bulk edit + Save All) =====================
     // ONE shared table (PlannrUI.createEditableCashOutTable) — same component as the
