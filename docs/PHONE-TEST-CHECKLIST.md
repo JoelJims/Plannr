@@ -1102,6 +1102,11 @@ backups from step 1 are still there, and **Move data back** returns to the old s
 
 ## 10. Sending the PDF, and the reminder's Send PDF (share-PDF plan, step 8)
 
+**Check 10 is not C10.** C10 is the old-storage note in the owner's phone round (C. The checks for
+this build). Check 10 is this section, after check 9, with its own results table (Check 10 under
+Results), and it is not part of the owner's round for the current APK under test: that APK is built
+from `main`, which has neither feature yet (Which device, with which APK, below).
+
 **Send to WhatsApp** and **Send by email** on the Overview come from pull request #13
 (`ws2-c-share`). The **Send PDF** button on the daily report reminders, and the PDF chosen per
 reminder, come from `ws4-d-remind-send`, which is built on it. `main` has neither yet: these checks
@@ -1122,7 +1127,9 @@ of check 4.
 **Plannr never sends anything.** It only opens WhatsApp, the mail app or the share sheet with the
 PDF, and you tap Send there. In these checks, **never tap Send**: leave that app with BACK. The PDF
 holds your figures, and a mail app keeps a mail sent while offline and sends it later. If the mail
-app keeps a draft, delete it.
+app keeps a draft, delete it. In WhatsApp, the only chat you may ever pick is its **Message
+yourself** chat (the chat with your own number); never pick any other chat, and never tap Send
+there either.
 
 Where to run them:
 - 10.1, 10.2 and 10.4 need a phone with WhatsApp and a mail app with an account. The emulator has
@@ -1130,8 +1137,8 @@ Where to run them:
   the one that holds your real data.
 - 10.3 needs a device without WhatsApp (the emulator), or without any mail app. Do not uninstall
   or turn off an app on your own phone for it.
-- 10.5 to 10.12 run on the emulator and on a phone. Where they say WhatsApp, the emulator opens the
-  share sheet instead (10.3).
+- 10.5 to 10.10 and 10.12 run on the emulator and on a phone. Where they say WhatsApp, the
+  emulator opens the share sheet instead (10.3). 10.11 is not a device check (it says why).
 - **The offline note in 10.4 needs Android's network-state permission** (`ACCESS_NETWORK_STATE`,
   a normal permission: granted at install, no prompt). Without it the WebView never reports that
   the phone is offline, so the PDF is still handed over but no note shows (found on the emulator
@@ -1160,10 +1167,11 @@ reminder starts as Whole overview and Light, so pick Pie chart and Dark again). 
 is the phone's date as YYYY-MM-DD.
 
 - [ ] **10.1. Send to WhatsApp.** Overview, with the PDF choice on Whole overview → **Send to
-      WhatsApp** → **Light**. Pick a chat of your own, look, then press BACK until you are in
-      Plannr again, without tapping Send. **You should see:** WhatsApp opens on its chat picker
-      with the PDF attached (`plannr-overview-full-<today>.pdf`); after you pick the chat it waits
-      for your Send, and the chat gets no new message. Back in Plannr, the Overview says
+      WhatsApp** → **Light**. In WhatsApp's chat picker pick only its **Message yourself** chat
+      (the chat with your own number), never any other chat; look, then press BACK until you are
+      in Plannr again. Never tap Send. **You should see:** WhatsApp opens on its chat picker with
+      the PDF attached (`plannr-overview-full-<today>.pdf`); after you pick Message yourself it
+      waits for your Send, and that chat gets no new message. Back in Plannr, the Overview says
       "WhatsApp opened with the PDF attached. Pick the chat and tap Send there."
 - [ ] **10.2. Send by email.** Overview → **Send by email** → **Light**. If Android asks which
       app, pick Gmail. Leave with BACK without tapping Send, and delete the draft if one is kept.
@@ -1194,23 +1202,33 @@ is the phone's date as YYYY-MM-DD.
       encrypted backup yet, open Home once notifications are allowed to see it. On your real phone,
       look at it only if it shows anyway; do not change the backup setting for this.
 - [ ] **10.6. Send PDF with Plannr open.** Keep Plannr open (on Home, say). When the reminder
-      comes, tap **Send PDF**, then leave WhatsApp with BACK. **You should see:** the Overview
-      opens and, with no Light or Dark question, makes the reminder's PDF and opens WhatsApp with
-      it: `plannr-overview-pie-<today>.pdf`, the pie chart on dark pages. Back in Plannr, the
-      Overview says "WhatsApp opened with the PDF attached. Pick the chat and tap Send there."
+      comes, tap **Send PDF**, look at the PDF's file name, then leave WhatsApp with BACK (if you
+      pick a chat to see the name, only **Message yourself**; never tap Send). **You should see:**
+      the Overview opens and, with no Light or Dark question, makes the reminder's PDF and opens
+      WhatsApp with it. The file name, where the share sheet or WhatsApp shows it, is
+      `plannr-overview-pie-<today>.pdf`: `pie` is the reminder's part. This check does not judge
+      Light or Dark (the chat picker and the share sheet show no pages):
+      `npm run test:remind-send` checks that the PDF is made with the reminder's theme. To
+      see the dark pages yourself, only on the emulator or a test device with test data, open the
+      PDF in an app that shows it without sending or uploading it; never on the phone that holds
+      your real data. Back in Plannr, the Overview says "WhatsApp opened with the PDF attached.
+      Pick the chat and tap Send there."
 - [ ] **10.7. Tapping the reminder itself.** For the next reminder, tap its text, not the button.
       **You should see:** Plannr opens on the Overview; no PDF is made and no other app opens.
 - [ ] **10.8. Send PDF with Plannr closed.** Add the next time, wait a minute, then swipe Plannr
       away from the recent apps. Use the swipe, not **Force stop** in Android's settings: Android
       holds back a force-stopped app's alarms until it is opened again. When the reminder comes, tap
       **Send PDF**. **You should see:** Plannr starts (Home may show for a moment), then the
-      Overview opens and WhatsApp opens with `plannr-overview-pie-<today>.pdf`, as in 10.6.
+      Overview opens and WhatsApp opens with the PDF, whose file name is
+      `plannr-overview-pie-<today>.pdf` (the part; look at the name only, as in 10.6: the theme is
+      not visible here).
 - [ ] **10.9. Send PDF after a restart.** Add a time 5 minutes ahead (Pie chart, Dark), wait a
       minute, restart the phone and unlock it, and do not open Plannr. Android puts the reminders
       back only after the first unlock; a reminder whose time passes while the phone is off or
       locked may not come until the next day, so leave enough time. When the reminder comes, tap
       **Send PDF**. **You should see:** the reminder still has **Send PDF**, and the tap does what
-      it did in 10.8.
+      it did in 10.8: the Overview, then WhatsApp with `plannr-overview-pie-<today>.pdf` (the file
+      name only, as in 10.6).
 - [ ] **10.10. Send PDF follows Send PDFs to.** Home → **Sending PDFs** → **Send PDFs to** Email
       → **Save**; add the next time and tap **Send PDF** when it comes. Then **Send PDFs to** Ask
       each time → **Save**; add the next time, tap **Send PDF**, and close the share sheet with
@@ -1218,13 +1236,15 @@ is the phone's date as YYYY-MM-DD.
       `plannr-overview-pie-<today>.pdf`, as in 10.2. With Ask each time, the share sheet opens with
       the PDF, and after BACK the Overview says "PDF not shared: the share sheet was closed. Tap the
       button again to share it." (here the button is the Overview's **Download PDF**).
-- [ ] **10.11. A failed PDF sends nothing.** There is nothing to do for this one: it needs a
-      failure inside the PDF step (for example Android's print service not answering within 25 s),
-      and that cannot be caused on purpose without changing the app. `npm run test:remind-send`
-      makes the PDF step fail and checks this on every change. **You should see**, if a **Send
-      PDF** tap ever ends that way: "Couldn't make the PDF, so nothing was sent. Try again from
-      Overview." with the reason in brackets, and no WhatsApp, mail app or share sheet opens. Write
-      it down if it happens.
+- [ ] **10.11. A failed PDF sends nothing.** Not a device check, and nothing to do here: there is
+      no safe way to make the PDF step fail on a phone (it would take, for example, Android's
+      print service not answering within 25 s, or a changed app). It is covered by
+      `npm run test:remind-send`, whose checks named `PDF fails: …` make the PDF step fail and
+      check that nothing is written, shared or composed, and by CI, which runs that suite on every
+      pull request into `main`. **You should see**, only if a **Send PDF** tap ever ends that way by
+      itself: "Couldn't make the PDF, so nothing was sent. Try again from Overview." with the
+      reason in brackets, and no WhatsApp, mail app or share sheet opens. Write it down if it
+      happens.
 - [ ] **10.12. One tap, one Send PDF.** Settings → System → Developer options → turn on **Don't
       keep activities** (Android then closes Plannr's screen as soon as you leave it, as it can when
       the phone is short of memory). Add the next time (Pie chart, Dark), wait a minute, swipe
@@ -1414,24 +1434,25 @@ Date tested:
 
 ### Check 10: sending the PDF and the reminder's Send PDF
 
-Not yet run. Until pull request #13 and the reminder's Send PDF are merged into `main`, it runs
-with an APK built from `ws4-d-remind-send` on the emulator (share-PDF plan, step 8, first) or a
-test device with test data only: never install it on the phone that holds your real data. On that
+Check 10, not C10 (C10 is the old-storage note in the owner's round above). Not yet run. Until
+pull request #13 and the reminder's Send PDF are merged into `main`, it runs with an APK built
+from `ws4-d-remind-send` on the emulator (share-PDF plan, step 8, first) or a test device with
+test data only: never install it on the phone that holds your real data. On that
 phone it runs after the merge, with the APK under test of that round (a fresh build from `main`),
 after its backups, certificate check, `adb -d install -r` and C1, as part of check 4. Write the
 device (emulator, test device or phone), the APK's commit and the date with each result.
 
 | Check | Expected | Device | Result | Notes |
 |---|---|---|---|---|
-| 10.1. Send to WhatsApp | WhatsApp opens with the full PDF attached; nothing in the chat without Send | | | |
+| 10.1. Send to WhatsApp | WhatsApp opens with the full PDF attached; only Message yourself picked, and nothing in it without Send | | | |
 | 10.2. Send by email | The mail app opens with To, Subject (today's date) and the PDF; nothing sent | | | |
 | 10.3. WhatsApp or a mail app missing | The share sheet opens instead, and the Overview says why | | | |
 | 10.4. Airplane mode | Both apps still open with the PDF; the offline note is shown (it needs `ACCESS_NETWORK_STATE`, in the APK since `f417ab6`) | | | |
 | 10.5. Which reminders have Send PDF | The daily report reminder has **Send PDF**; the backup reminder has no button | | | |
-| 10.6. Send PDF, Plannr open | Overview, then WhatsApp with the pie chart PDF (dark) | | | |
+| 10.6. Send PDF, Plannr open | Overview, then WhatsApp with `plannr-overview-pie-<today>.pdf` (the file name; the theme is checked by `npm run test:remind-send`) | | | |
 | 10.7. Tapping the reminder itself | Overview opens; no PDF, no other app | | | |
-| 10.8. Send PDF, Plannr swiped away | Plannr starts, Overview, then WhatsApp with the pie chart PDF | | | |
+| 10.8. Send PDF, Plannr swiped away | Plannr starts, Overview, then WhatsApp with `plannr-overview-pie-<today>.pdf` (the file name) | | | |
 | 10.9. Send PDF after a restart | The button is still there; the same as 10.8 | | | |
 | 10.10. Send PDF follows Send PDFs to | Email: the mail app; Ask each time: the share sheet | | | |
-| 10.11. A failed PDF | Only if seen: the message, and no app opens | | | |
+| 10.11. A failed PDF | Not a device check (`npm run test:remind-send`, `PDF fails: …`, and CI); only if seen: the message, and no app opens | | | |
 | 10.12. One tap, one Send PDF | With Don't keep activities on: WhatsApp opens once; coming back (BACK, then the recent apps) opens nothing again | | | |
