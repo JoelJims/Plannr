@@ -35,6 +35,15 @@ function section(text, heading) {
 const bold = (s) => [...s.matchAll(/\*\*([^*\n]+)\*\*/g)].map((m) => m[1]);
 // The text with every run of white space (line breaks and indents too) as one space.
 const flat = (s) => s.replace(/\s+/g, ' ');
+// Every "double-quoted" run (a quote may wrap onto the next line).
+const quoted = (s) => [...flat(s).matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+// Every repository path in `backticks`: a name with at least one folder and an extension.
+const paths = (s) => [...s.matchAll(/`([\w.-]+(?:\/[\w.-]+)+\.\w+)`/g)].map((m) => m[1]);
+// What a doc quotes is in the code, word for word, and every file it names exists.
+function claimsHold(part, label) {
+  for (const q of quoted(part)) assert.ok(CODE.includes(q), `${label}: "${q}" is in the app's code`);
+  for (const p of paths(part)) assert.ok(fs.existsSync(path.join(ROOT, p)), `${label}: ${p} exists`);
+}
 
 test('README: What it does lists Send to WhatsApp / Send by email and the reminder Send PDF', () => {
   const what = section(read('README.md'), '## What it does');
@@ -48,4 +57,26 @@ test('README: What it does lists Send to WhatsApp / Send by email and the remind
   const named = bold(what);
   for (const b of ['Send to WhatsApp', 'Send by email', 'Send PDF']) assert.ok(named.includes(b), `names **${b}**`);
   for (const b of named) assert.ok(CODE.includes(b), `**${b}** is a label the app has`);
+});
+
+test('CHANGELOG: entries for #13 (Send to WhatsApp / by email) and the reminder Send PDF, newest first', () => {
+  const log = read('CHANGELOG.md');
+  const SHARE = '## In review — Send the PDF to WhatsApp or by email';
+  const REMIND = "## In review — the reminder's Send PDF";
+  const share = section(log, SHARE);
+  const remind = section(log, REMIND);
+  // The file's own place: after the 1.0.0 notes, the newest "In review" section first.
+  const at = (h) => log.indexOf(h);
+  assert.ok(at('## 1.0.0') < at(REMIND) && at(REMIND) < at(SHARE) && at(SHARE) < at('## In review — release docs'),
+    'order: 1.0.0, the reminder Send PDF, #13, then the older In review sections');
+  assert.match(share, /branch `ws2-c-share`, pull request #13/);
+  assert.match(remind, /branch `ws4-d-remind-send`/);
+  const s = flat(share);
+  for (const re of [/Send to WhatsApp/, /Send by email/, /To, Subject/, /share sheet opens/, /[Oo]ffline/,
+    /[Nn]othing is sent until you tap Send/, /`share_email_to`/, /0\.2\.2/]) assert.match(s, re);
+  const r = flat(remind);
+  for (const re of [/ids 101–105/, /\(id 201\) has no button/, /swiped away/, /restart/, /all transactions/,
+    /Couldn't make the PDF/, /[Nn]othing is sent until you tap Send/, /`\{ time, part, theme \}`/]) assert.match(r, re);
+  claimsHold(share, 'CHANGELOG #13');
+  claimsHold(remind, 'CHANGELOG Send PDF');
 });
