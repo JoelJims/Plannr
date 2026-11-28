@@ -125,6 +125,10 @@ function pageForAction(action) {
 // and given to the first listener added (Plugin.java 631-641 and 716-727). Page loads clear the
 // listeners (Bridge.java 576-580, BridgeWebViewClient.java 64) but not a kept event, so it reaches
 // this listener on Home. (@capacitor/android 8.6.2, capacitor/src/main/java/com/getcapacitor/.)
+// BridgeActivity hands over the start intent on EVERY onCreate (lines 22-42), also when Android only
+// recreates the activity (Plannr killed while you are in WhatsApp, a font-size change, "Don't keep
+// activities") or reopens it from Recents; getIntent() is then still the old tap, and the same Send PDF
+// would run again. MainActivity.java puts a plain launcher intent in its place first: one tap, one run.
 if (Capacitor.isNativePlatform()) {
   LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
     location.href = pageForAction(action);

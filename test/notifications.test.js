@@ -301,6 +301,43 @@ test('the start page hands over to Home, whose first import adds the listener', 
   assert.match(top[0], /^ {2}LocalNotifications\.addListener\('localNotificationActionPerformed'/);
 });
 
+// The tap that started the app stays in MainActivity's launch intent (getIntent()), and Capacitor hands
+// that intent to the plugins on EVERY onCreate, also when the activity is only being recreated
+// (BridgeActivity.java 22-42 -> load(), line 51: onNewIntent(getIntent()); onNewIntent, lines 198-205,
+// never calls setIntent). Android recreates it when Plannr was killed while you were in WhatsApp or the
+// mail app, on a change missing from configChanges (the system font size, say), or with "Don't keep
+// activities"; it reopens the same intent from Recents. The plugin would turn it into the same action
+// event again (LocalNotificationsPlugin.kt 53-62, no repeat check), and Overview would build and hand
+// over the PDF again with no new tap. So MainActivity puts a plain launcher intent in its place first:
+// without a LocalNotificationId the plugin ignores it (LocalNotificationManager.kt 48-51). A new tap
+// still arrives through onNewIntent.
+test('a recreated MainActivity, or one reopened from Recents, does not run the tap that started it again', () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const java = read('android/app/src/main/java/com/plannr/app/MainActivity.java')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/\s+/g, ' ');
+  assert.match(java, /import android\.content\.Intent;/);
+  const onCreate = java.slice(java.indexOf('public void onCreate(Bundle savedInstanceState)'));
+  const superAt = onCreate.indexOf('super.onCreate(savedInstanceState);');
+  assert.ok(superAt > 0, 'MainActivity.onCreate calls super.onCreate(savedInstanceState)');
+  const before = onCreate.slice(0, superAt);
+  const guard = /if \((.+?)\) \{ setIntent\(new Intent\(this, MainActivity\.class\)\s?\.setAction\(Intent\.ACTION_MAIN\)\s?\.addCategory\(Intent\.CATEGORY_LAUNCHER\)\); \}/.exec(before);
+  assert.ok(guard, 'before super.onCreate (which hands getIntent() to the plugins), a plain launcher intent replaces the start intent');
+  const cond = guard[1];
+  assert.match(cond, /savedInstanceState != null/, 'on a recreation (there is saved state)');
+  assert.match(cond, /\|\|/);
+  assert.match(cond, /getFlags\(\) & Intent\.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY\) != 0/, 'and on a relaunch from Recents');
+  assert.doesNotMatch(java, /putExtra\(/, 'the replacement intent carries no notification id');
+
+  // What the guard relies on, in the installed sources.
+  const CAP = 'node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/';
+  const bridgeActivity = read(CAP + 'BridgeActivity.java');
+  assert.match(bridgeActivity, /protected void load\(\) \{[\s\S]*?this\.onNewIntent\(getIntent\(\)\);/, 'load() hands getIntent() to the plugins');
+  const LN = 'node_modules/@capacitor/local-notifications/android/src/main/kotlin/com/capacitorjs/plugins/localnotifications/';
+  const manager = read(LN + 'LocalNotificationManager.kt');
+  assert.match(manager, /const val NOTIFICATION_INTENT_KEY = "LocalNotificationId"/);
+  assert.match(manager, /val notificationId = data\.getIntExtra\(NOTIFICATION_INTENT_KEY, Int\.MIN_VALUE\)\s*if \(notificationId == Int\.MIN_VALUE\) \{[^}]*return null/, 'an intent with no notification id gives no action event');
+});
+
 test('a reminder whose PDF changed on Home is rescheduled with the new PDF, without asking for permission', async () => {
   const plugin = fakePlugin({ display: 'denied' });
   const m = await load(plugin);
