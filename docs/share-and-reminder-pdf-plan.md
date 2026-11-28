@@ -1,9 +1,24 @@
 # Plan: send the PDF to WhatsApp or email, from Overview and from a reminder
 
-Status: **part 1 built (2026-11-25), with the Overview's Send buttons; the reminder Send PDF is next.
-Nothing is ever sent without your tap.** Written 2026-11-15; plugin
-versions and the notification action support re-checked on 2026-11-22 against the installed packages
+Status: **built, not merged. Nothing is ever sent without your tap.** Part 1, the Overview's Send
+buttons, was built on 2026-11-25 (branch `ws2-c-share`, pull request #13). Part 2, the reminder
+data, the PDF per reminder and the reminder's **Send PDF**, was built on 2026-11-28 (branch
+`ws4-d-remind-send`, built on part 1; no pull request yet). Written 2026-11-15; plugin versions and
+the notification action support re-checked on 2026-11-22 against the installed packages
 (section 7).
+
+Left:
+- **Step 8, the emulator run** of the new checks (check 10 in `docs/PHONE-TEST-CHECKLIST.md`,
+  written on 2026-11-28): run by the orchestrator after this build; not done yet.
+- **The offline note on a phone** needs Android's network-state permission (`ACCESS_NETWORK_STATE`):
+  without it the WebView never reports offline, so no note shows (found on the emulator on
+  2026-11-28). It is committed on `ws2-c-share` (`f417ab6`), but not yet in `ws4-d-remind-send`:
+  merge `ws2-c-share` in again before the emulator run.
+- **The real phone**, by the owner (section 9 and check 10): WhatsApp and Gmail open with the PDF
+  attached, and the reminder's Send PDF works with Plannr open, swiped away and after a restart.
+- **The owner's confirmation** of the choices made in the build (section 10, under Decided in the
+  build).
+- **Step 9, desktop**, later: only after Phase 4 step 4.2 exists (section 6).
 
 Built on 2026-11-25:
 - Settings: `GET/PUT /api/share-settings`. They live in `core/routes/notification-times.js` (not a new
@@ -36,17 +51,50 @@ Built on 2026-11-25:
   - Emulator (debug build, 2026-11-25): no WhatsApp, so `ShareTo` answered "not-installed", the share
     sheet opened with the PDF, and after BACK the page showed the reason. Gmail is installed (no
     account), so `canComposeMail` answered true and Gmail opened; after BACK the page said the mail
-    app opened. Nothing was sent. The "no mail app" fallback is covered by the UI suite only.
+    app opened. Nothing was sent. The fallback for no mail app is covered by the UI suite only.
   - Still for the owner on the real phone (section 9): WhatsApp and Gmail open with the PDF attached.
 
-Not built yet: the reminder **Send PDF** action (step 7, **next**), the reminder data change
-(step 2), and the new checks in `docs/PHONE-TEST-CHECKLIST.md` (step 8).
+Built on 2026-11-28 (build steps 2 and 7, and the per-reminder row of section 3):
+- **Reminder data (step 2).** `daily_report_times` holds a list of `{ time, part, theme }`: part
+  `full`, `pie`, `table` or `ledger`, theme `light` or `dark`, as `/api/overview/pdf` takes them. A
+  plain `"HH:MM"` reads as Full and Light, so old settings and old JSON backups work with no
+  migration; reading the stored row turns an unknown part or theme into the default.
+  `GET /api/notification-times` answers `{ times, reminders }` (`times` as before); `PUT` takes
+  `{ reminders }` or the older `{ times }` and refuses an unknown part or theme with a 400 and a
+  plain message. One copy for both hosts, in `core/routes/notification-times.js`. Test:
+  `test/ws4d-reminder-pdf.test.js` (both passes).
+- **Home: a PDF per reminder.** Next to a new reminder's time, **PDF** (Whole overview, Pie chart,
+  Transaction table, Spending by Ledger) and **Theme** (Light, Dark), Whole overview and Light by
+  default. Each listed reminder has its own copy of both, saved as soon as it changes ("Saved."),
+  and the reminders are scheduled again with it (`onReminderPdfChanged`, which never asks for
+  permission). Test: `npm run test:share-settings`.
+- **The notification (step 7, `public/notifications.js`).** An action type `daily-report` with one
+  action, `send-pdf`, titled **Send PDF**, registered on every app start and before every
+  schedule. The daily report reminders, ids 101–105, get `actionTypeId` and
+  `extra: { openTarget: 'overview', part, theme }`; the backup reminder (id 201) gets no action
+  type (its `extra` only says to open Data Backup).
+  **Send PDF** opens `/overview.html?send=1&part=<part>&theme=<theme>`; a tap on the reminder
+  itself opens `/overview.html`, which builds nothing. With Plannr closed, the plugin keeps the tap
+  until Home's listener is added; after a restart, Android's restore keeps `actionTypeId`, `extra`
+  and the stored action type. Both were checked in the plugins' Android source only (the files
+  and lines are in the comments of `public/notifications.js`). Test: `test/notifications.test.js`.
+- **Overview (step 7).** It reads `?send`, `part` and `theme` and takes them out of the address
+  before anything else, so a reload or Back sends nothing again. It builds that part and theme for
+  all transactions (the range Overview opens with), with no Light or Dark question, and
+  `sendPdfToTarget` in `public/share-pdf.js` follows "Send PDFs to": WhatsApp, the mail app with
+  the saved recipients and subject, or (Ask each time, or settings that cannot be read) the share
+  sheet, with the Send buttons' fallbacks and offline note. If the PDF cannot be made, the page
+  says "Couldn't make the PDF, so nothing was sent. Try again from Overview." with the reason, and
+  nothing is written, shared or composed. In a plain browser `?send` only shows a short note. Test:
+  `npm run test:remind-send` (`test-ui/ws4d-remind-send.js`).
 
 **Decided by the owner on 2026-11-22:** the **Send PDF** action goes on the existing daily report
 reminders (ids 101–105). A payment-due reminder is a separate, later feature and is not part of
 this plan (section 2).
 
 ## 1. What exists today
+
+As written on 2026-11-15, before the build. What has been built since is listed at the top.
 
 | Feature | State | Where |
 |---|---|---|
@@ -173,7 +221,7 @@ Notification actions, checked in the plugin's own type definitions
   `android/src/main/kotlin/.../LocalNotificationManager.kt`, line 255), which is what section 2
   expects.
 
-**New, to be added in build step 5 (not now).**
+**New, added in build step 5 (2026-11-25).**
 
 **`@capawesome/capacitor-mail-composer`, pinned to exactly `0.2.2`** (published 2026-09-04, MIT,
 peer `@capacitor/core >=8.0.0`, repository `capawesome-team/capacitor-plugins`).
@@ -199,9 +247,9 @@ and `setPackage("com.whatsapp")` (then `com.whatsapp.w4b`, WhatsApp Business). T
 |---|---|
 | `public/share-pdf.js` (new) | build PDF → write to cache → send to target, with the fallbacks; moved out of `overview.html` `downloadPdf()` |
 | `public/overview.html` | the two new buttons; `downloadPdf()` calls `share-pdf.js` |
-| `public/notifications.js` | `registerActionTypes` ("Send PDF"), `actionTypeId` on the daily report reminders (ids 101–105) only, the listener opens Overview with `?send=<part>&theme=<theme>` |
+| `public/notifications.js` | `registerActionTypes` ("Send PDF"), `actionTypeId` on the daily report reminders (ids 101–105) only, the listener opens Overview with `?send=1&part=<part>&theme=<theme>` |
 | `public/home.html` | the settings above, per-reminder PDF choice |
-| `core/routes/share-settings.js` (new) | `GET/PUT /api/share-settings` with validation (addresses, subject length, target); one copy for both backends |
+| `core/routes/share-settings.js` (new) | `GET/PUT /api/share-settings` with validation (addresses, subject length, target); one copy for both backends. Built in `core/routes/notification-times.js` instead (see the top) |
 | `core/routes/notification-times.js` | `/api/notification-times` accepts the `{ time, part, theme }` objects and still reads old strings |
 | `backup-format.js` | `share_email_to` joins `CONTACT_SETTINGS_KEYS` |
 | `android/app/src/main/AndroidManifest.xml` | `<queries>` for `com.whatsapp`, `com.whatsapp.w4b` |
@@ -210,6 +258,11 @@ and `setPackage("com.whatsapp")` (then `com.whatsapp.w4b`, WhatsApp Business). T
 | `docs/PHONE-TEST-CHECKLIST.md`, `CHANGELOG.md`, `HANDOFF.md` | new checks and notes |
 
 ## 9. Tests
+
+Built so far: the node tests `test/ws2c-*.test.js`, `test/ws4d-reminder-pdf.test.js` and
+`test/notifications.test.js`, and the UI suites `npm run test:share-settings`,
+`npm run test:share-pdf` and `npm run test:remind-send`. The emulator part below is step 8; the
+real-phone part is check 10 in `docs/PHONE-TEST-CHECKLIST.md`.
 
 - **Node, both passes (dev server and phone code):** the share-settings route (valid and invalid
   addresses, more than 5, subject too long, unknown target); old reminder strings still read; new
@@ -233,25 +286,48 @@ and `setPackage("com.whatsapp")` (then `com.whatsapp.w4b`, WhatsApp Business). T
 
 ## 10. Build order (about 30 minutes each, one commit each, all suites after each)
 
-1. `core/routes/share-settings.js` with its node tests (both passes). No UI yet.
-2. Reminder data: `{ time, part, theme }` with the old-string fallback, and tests.
-3. Home: the settings UI, and a UI test.
+1. `core/routes/share-settings.js` with its node tests (both passes). No UI yet. **Done
+   2026-11-25**, in `core/routes/notification-times.js` instead of a new file.
+2. Reminder data: `{ time, part, theme }` with the old-string fallback, and tests. **Done
+   2026-11-28.**
+3. Home: the settings UI, and a UI test. **Done 2026-11-25**; the PDF per reminder on 2026-11-28.
 4. `public/share-pdf.js`: move today's share-sheet path out of `overview.html` unchanged; the PDF UI
-   tests stay green.
+   tests stay green. **Done 2026-11-25.**
 5. Install `@capawesome/capacitor-mail-composer@0.2.2` (pinned), add it to the sync and import maps,
-   and add the email target with its fallback and a UI test with a stand-in.
-6. The WhatsApp plugin (Java) and manifest `<queries>`, plus the fallback; build the APK.
+   and add the email target with its fallback and a UI test with a stand-in. **Done 2026-11-25.**
+6. The WhatsApp plugin (Java) and manifest `<queries>`, plus the fallback; build the APK. **Done
+   2026-11-25** (a debug build, checked on the emulator that day).
 7. Notification action "Send PDF" in `notifications.js` on the daily report reminders (ids
-   101–105), and the `?send=` handling on Overview.
-8. Emulator run of the new checks; add them to `docs/PHONE-TEST-CHECKLIST.md`.
-9. Desktop equivalent: only after Phase 4 step 4.2 exists.
+   101–105), and the `?send=` handling on Overview. **Done 2026-11-28.**
+8. Emulator run of the new checks; add them to `docs/PHONE-TEST-CHECKLIST.md`. The checks are
+   written (check 10, 2026-11-28). **The emulator run is not done yet**: the orchestrator runs it
+   after this build, with an APK that has `ACCESS_NETWORK_STATE` (see the top).
+9. Desktop equivalent: only after Phase 4 step 4.2 exists. Later.
 
 Decided:
 - **Which reminders get Send PDF** (owner, 2026-11-22): the daily report reminders, ids 101–105.
   A payment-due reminder is a separate, later feature, not part of this plan (section 2).
 
+Decided in the build (2026-11-28), for the owner to confirm:
+- **Send PDF on every daily report reminder** (this was the open question: only when a target is
+  set, or always). The button is on ids 101–105 whatever "Send PDFs to" says; with "Ask each time",
+  or when the settings cannot be read, it opens the share sheet, as Download PDF does. Why: it
+  works with no set-up and never leaves a button that does nothing. The other choice, the button
+  only when WhatsApp or Email is set, would need `notifications.js` to read the share settings when
+  it schedules, and to schedule again whenever they change.
+- **The range is all transactions**, the range Overview opens with (Download PDF does the same when
+  no range is chosen). A today-only range would be a new choice per reminder.
+- **An unknown or missing part or theme** (in `?send`, or in a reminder scheduled by an older
+  version) gives the Whole overview, Light PDF, so a tap always makes something.
+  `PUT /api/notification-times` still refuses unknown values.
+- **Part and theme travel in the notification's `extra`**, so changing a reminder's PDF on Home
+  schedules the reminders again at once. The other choice: Overview looks the reminder up when
+  Send PDF is tapped.
+- If registering the action type fails, the reminders still come, without the button, and nothing
+  says so.
+- No progress message while the reminder's PDF is made; the PDF buttons are disabled meanwhile, as
+  for Download PDF.
+
 Open questions for the owner:
-- Should a reminder's **Send PDF** button exist only when a target is set, or always, falling back to
-  the share sheet?
 - Do the retired `daily_report_*` contact keys get deleted by a migration? That needs a decision and a
   pre-migration snapshot, and is not part of this plan.

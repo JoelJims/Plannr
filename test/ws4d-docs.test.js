@@ -123,3 +123,44 @@ test('Phone checklist: check 10 covers sending the PDF and the reminder Send PDF
   assert.deepStrictEqual(rows, checks.map((c, i) => `10.${i + 1}`), 'a results row per check, in order');
   claimsHold(results, 'checklist results for check 10');
 });
+
+test('Plan: the status, build steps 2 and 7 done, what is left, and the open question decided', () => {
+  const plan = read('docs/share-and-reminder-pdf-plan.md');
+  const top = plan.slice(0, plan.indexOf('## 1. '));
+  const t = flat(top);
+  assert.doesNotMatch(t, /Not built yet: the reminder \*\*Send PDF\*\* action/, 'the old "not built yet" line is gone');
+  assert.match(t, /Built on 2026-11-28/);
+  for (const re of [/`daily_report_times` holds a list of `\{ time, part, theme \}`/, /ids 101–105/,
+    /\/overview\.html\?send=1&part=<part>&theme=<theme>/, /all transactions/,
+    /Couldn't make the PDF, so nothing was sent\. Try again from Overview\./]) assert.match(t, re);
+  // What is left: the emulator run (step 8, by the orchestrator), the real phone, the owner, desktop later.
+  assert.match(t, /Left: .*Step 8, the emulator run.*orchestrator/);
+  assert.match(t, /real phone/i);
+  assert.match(t, /Step 9, desktop/);
+  offlineNoteCaveatHolds(t, 'the plan status');
+  for (const q of quoted(top)) assert.ok(CODE.includes(q), `plan status: "${q}" is in the app's code`);
+  // The build order marks what is done; step 8's emulator run is not.
+  const order = section(plan, '## 10. ');
+  // One numbered step: its line and the indented lines under it.
+  const step = (n) => {
+    const lines = order.split(/\r?\n/);
+    const i = lines.findIndex((l) => l.startsWith(`${n}. `));
+    assert.ok(i >= 0, `build step ${n}`);
+    let j = i + 1;
+    while (j < lines.length && /^\s+\S/.test(lines[j])) j++;
+    return flat(lines.slice(i, j).join('\n'));
+  };
+  for (const n of [1, 2, 3, 4, 5, 6, 7]) assert.match(step(n), /\*\*Done 2026-11-2[58]/, `step ${n} is marked done`);
+  assert.match(step(2), /Done 2026-11-28/);
+  assert.match(step(7), /Done 2026-11-28/);
+  assert.match(step(8), /check 10/);
+  assert.match(step(8), /not done yet/i);
+  // The open question about the button is decided, and no longer open.
+  const open = flat(order.slice(order.indexOf('Open questions')));
+  assert.doesNotMatch(open, /only when a target is set, or always/);
+  assert.match(flat(order), /Decided in the build \(2026-11-28\), for the owner to confirm/);
+  assert.match(flat(order), /every daily report reminder/);
+  for (const q of quoted(order)) assert.ok(CODE.includes(q), `plan section 10: "${q}" is in the app's code`);
+  // The Files table names the address the code really opens.
+  assert.match(section(plan, '## 8. '), /`\?send=1&part=<part>&theme=<theme>`/);
+});
