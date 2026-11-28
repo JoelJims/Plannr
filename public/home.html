@@ -185,7 +185,7 @@
 
         <div class="notif-settings">
           <p class="lead">Daily report reminders</p>
-          <p class="notif-hint">Reminds you to open Overview and share the day's report. Up to 5 a day, each with the PDF it is for (which part, light or dark); nothing is sent automatically.</p>
+          <p class="notif-hint">Reminds you to open Overview and share the day's report. Up to 5 a day. Each reminder's Send PDF button makes the PDF chosen here and opens WhatsApp, your mail app or the share sheet with it (as set under Sending PDFs); nothing is sent until you tap Send there.</p>
           <ul class="notif-list" id="notifList" aria-label="Configured reminder times"></ul>
           <div class="notif-add">
             <input type="time" id="notifTimeInput" aria-label="New reminder time">
@@ -398,7 +398,7 @@
       notifTimeInput.value = '';
       notifPartInput.value = 'full'; // the next reminder starts from the defaults again
       notifThemeInput.value = 'light';
-      const result = await notif.onTimesChanged(reminderTimes()); // the "user first sets a time" moment — may prompt for permission
+      const result = await notif.onTimesChanged(notifReminders); // the "user first sets a time" moment — may prompt for permission
       const { text, kind } = describeDegrade(result);
       showNotifMsg(text, kind);
       offerExact(result);
@@ -424,6 +424,8 @@
         }
         notifReminders = saved;
         showNotifMsg('Saved.', 'info');
+        // The scheduled notification carries its PDF, so reschedule it (never prompts for permission).
+        await notif.onReminderPdfChanged(notifReminders);
       });
     });
 
@@ -437,7 +439,7 @@
     }
     notifExactBtn.addEventListener('click', async () => {
       await notif.openExactAlarmSetting();
-      const result = await notif.onTimesChanged(reminderTimes()); // reschedule with whatever was chosen
+      const result = await notif.onTimesChanged(notifReminders); // reschedule with whatever was chosen
       offerExact(result);
       if (result.exact) showNotifMsg('On-time reminders are on.', 'info');
     });
@@ -450,7 +452,7 @@
       if (!saved) { showNotifMsg('Could not save — try again.', 'error'); return; }
       notifReminders = saved;
       renderNotifList();
-      await notif.onTimesChanged(reminderTimes()); // cancel-and-reschedule from the new (shorter) list; never prompts on removal
+      await notif.onTimesChanged(notifReminders); // cancel-and-reschedule from the new (shorter) list; never prompts on removal
       if (!notifReminders.length) notifExactBtn.hidden = true;
       showNotifMsg('Removed.', 'info');
     });
@@ -458,7 +460,7 @@
     fetch('/api/notification-times').then((r) => r.json()).then((data) => {
       notifReminders = readReminders(data);
       renderNotifList();
-      return notif.onAppStart(reminderTimes()); // reapply on launch; never prompts for permission
+      return notif.onAppStart(notifReminders); // reapply on launch (with each reminder's PDF); never prompts for permission
     }).then((result) => offerExact(result, 'Reminders may arrive late unless “Alarms & reminders” is allowed for Plannr.'));
 
     // ---------------------------------------------------------------------------
