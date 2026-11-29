@@ -53,10 +53,10 @@ async function selfTestPage(op, arg) {
     }
     case 'place': {
       // A visible control a person can click, put at the top left above everything else: a link
-      // (control 'link'), a button whose click calls window.open ('window-open'), or a form's submit
-      // button ('form-post', 'form-get', with one hidden field). With arg.focus it is focused, for a
-      // key press. The main process clicks its centre (detail.at) with real input; this code never
-      // clicks it. 'same-page' removes it again.
+      // (control 'link', with arg.target as its target if given), a button whose click calls
+      // window.open ('window-open'), or a form's submit button ('form-post', 'form-get', with one
+      // hidden field). With arg.focus it is focused, for a key press. The main process clicks its
+      // centre (detail.at) with real input; this code never clicks it. 'same-page' removes it again.
       window.__plannrSelfTestMark = arg.mark;
       delete window.__plannrSelfTestWindowOpen;
       const old = document.querySelector('[data-plannr-self-test-control]');
@@ -68,6 +68,7 @@ async function selfTestPage(op, arg) {
       if (arg.control === 'link') {
         target = document.createElement('a');
         target.href = arg.url;
+        if (arg.target) target.setAttribute('target', arg.target);
         target.textContent = 'Plannr self-test link';
         box.appendChild(target);
       } else if (arg.control === 'window-open') {
@@ -102,8 +103,8 @@ async function selfTestPage(op, arg) {
       const at = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
       const hit = document.elementFromPoint(at.x, at.y);
       const seen = {
-        control: arg.control, tag: target.tagName, at, onTop: !!hit && (hit === target || target.contains(hit)),
-        focused: document.activeElement === target,
+        control: arg.control, tag: target.tagName, target: target.getAttribute('target'), at,
+        onTop: !!hit && (hit === target || target.contains(hit)), focused: document.activeElement === target,
       };
       return { ok: seen.onTop && (!arg.focus || seen.focused), detail: seen };
     }

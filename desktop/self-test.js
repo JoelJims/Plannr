@@ -40,10 +40,15 @@ const LINKS = {
   own: { url: 'app://plannr/cash-flow.html', selector: 'h1', text: 'Cash Flow' },
   ownButton: '.home-nav .navbtn[data-href="/cash-flow.html"]',
   ownAnchor: { selector: 'a.ci-back', href: '/cash-flow.html' },
-  // Followed with real input (a click, or Enter on the focused link): opened outside.
+  // Followed with real input (a click, Enter on the focused link, a middle click, a click on a
+  // target="_blank" link): opened outside, once.
   https: `${OUTSIDE}?link`,
   httpsEnter: `${OUTSIDE}?link-enter`,
+  httpsMiddle: `${OUTSIDE}?link-middle`,
+  httpsBlank: `${OUTSIDE}?link-target-blank`,
   windowOpen: `${OUTSIDE}?window-open`,
+  // One real click on a link while the page's own script keeps calling window.open: one opens.
+  oneClick: { link: `${OUTSIDE}?one-click-link`, flood: `${OUTSIDE}?one-click-flood` },
   file: 'file:///plannr-self-test-blocked.txt',
   mailto: 'mailto:self-test@plannr-selftest.invalid',
   // A form sent to the outside address: POST keeps its address; GET puts the field in the query.
@@ -191,15 +196,16 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   // Real input, as a person gives it. webContents.sendInputEvent goes the way the system's mouse and
   // keyboard go, so the main process sees it (before-mouse-event, before-input-event) before the
   // page acts on it; a page's own el.click(), form.submit() or location.href makes none. The link
-  // rules open an http(s) link only within USER_INPUT_MS of such input (security.js). Every input
-  // the window gets is kept (mouse moves left out), with its time, for the steps' details.
+  // rules open an http(s) link only within USER_INPUT_MS of such input, and only one per press
+  // (security.js). Every input the window gets is kept (mouse moves left out), with its time, for
+  // the steps' details.
   const inputs = [];
   let lastInput = -Infinity;
   wc.on('before-mouse-event', (_event, m) => { if (m && m.type !== 'mouseMove') inputs.push({ at: Math.round(performance.now()), mouse: m.type, button: m.button }); });
   wc.on('before-input-event', (_event, i) => { if (i) inputs.push({ at: Math.round(performance.now()), key: i.key, code: i.code, type: i.type }); });
-  const realClick = ({ x, y }) => {
+  const realClick = ({ x, y }, button = 'left') => {
     lastInput = performance.now();
-    for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 });
+    for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x, y, button, clickCount: 1 });
   };
   // A raw key down, as the system's keyboard sends it (Electron reports it as keyDown).
   const realKey = (keyCode) => {
@@ -253,14 +259,15 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   // A link the page itself follows (op 'click-link', 'window-open', 'submit-form' ...).
   const followOutsideOrBlocked = (op, url, expectOpened, extra = {}, options = {}) =>
     follow(() => page(op, { url, mark, ...extra }), url, expectOpened, options);
-  // A link a person follows: the page puts a visible control on Home (a link, a button that calls
-  // window.open, a form's submit button) and it is clicked with real input, or, with `key`,
-  // focused and that key pressed. It must go to the recorder, never into the window.
-  const personFollows = (control, url, expectOpened, { key, field } = {}) => follow(async () => {
-    const placed = await page('place', { control, url, mark, field, focus: !!key });
+  // A link a person follows: the page puts a visible control on Home (a link, with `target` if
+  // given, a button that calls window.open, a form's submit button) and it is clicked with real
+  // input (the left button, or `button`), or, with `key`, focused and that key pressed. It must go
+  // to the recorder, never into the window.
+  const personFollows = (control, url, expectOpened, { key, field, button, target } = {}) => follow(async () => {
+    const placed = await page('place', { control, url, mark, field, target, focus: !!key });
     if (placed && placed.ok === true) {
       if (key) realKey(key);
-      else realClick(placed.detail.at);
+      else realClick(placed.detail.at, button);
     }
     return placed;
   }, url, expectOpened);
@@ -269,6 +276,59 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     await noRecentInput();
     const what = op === 'window-open' ? 'window.open' : 'a link';
     return followOutsideOrBlocked(op, url, [], extra, { why: `Plannr: blocked ${what} to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before` });
+  };
+
+  // One press opens at most one outside link. A script in the page calls window.open every 25 ms,
+  // from 300 ms before until well past USER_INPUT_MS after one real click on a placed outside link.
+  // Exactly one address may reach the recorder (the link, or a window.open that came just after the
+  // click: whichever the main process sees first), and every other window.open and the link (if it
+  // was not the one) must be stopped and logged as nobody clicked. The window stays on Home.
+  // The flood's calls run in the page through executeJavaScript (no user gesture, no input event),
+  // one after another, not from a timer in the page: Chromium slows a page's timers to about one a
+  // second while its window is covered (a first try made 79 calls in one run and 2 in the next).
+  const oneClickOneLink = async () => {
+    await noRecentInput();
+    const from = { nav: navigations.length, opened: outsideLinks.opened.length, logged: outsideLinks.logged.length, inputs: inputs.length };
+    const placed = await page('place', { control: 'link', url: LINKS.oneClick.link, mark });
+    if (!placed || placed.ok !== true) return { ok: false, detail: { page: placed && placed.detail } };
+    const flood = { calls: 0, callsBeforeClick: null, notNull: 0 };
+    const floodMs = 300 + USER_INPUT_MS + 700;
+    const floodStart = performance.now();
+    while (performance.now() - floodStart < floodMs) {
+      if (flood.callsBeforeClick === null && performance.now() - floodStart >= 300) {
+        flood.callsBeforeClick = flood.calls;
+        realClick(placed.detail.at);
+      }
+      flood.calls += 1;
+      const answer = await wc.executeJavaScript(`window.open(${JSON.stringify(LINKS.oneClick.flood)}) === null`).catch(() => false);
+      if (answer !== true) flood.notNull += 1; // the window-open handler always denies: null
+      await sleep(25);
+    }
+    flood.callsAfterClick = flood.callsBeforeClick === null ? null : flood.calls - flood.callsBeforeClick;
+    await sleep(500);
+    const stayed = await page('same-page', { mark, url: HOME });
+    const why = (what) => `Plannr: blocked ${what} to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before`;
+    const logged = outsideLinks.logged.slice(from.logged);
+    const seen = {
+      opened: outsideLinks.opened.slice(from.opened),
+      flood,
+      logged: logged.length,
+      loggedNobodyClicked: logged.filter((l) => l.startsWith(why('window.open')) || l.startsWith(why('a link'))).length,
+      loggedLink: logged.filter((l) => l.startsWith(why('a link'))).length,
+      navigations: navigations.slice(from.nav),
+      inputs: inputs.slice(from.inputs).map((i) => i.mouse || i.key),
+      url: wc.getURL(),
+      samePage: stayed && stayed.detail,
+      newWindows: newWindows.length,
+    };
+    const ok = flood.notNull === 0 && flood.callsBeforeClick >= 1 && flood.callsAfterClick >= 10
+      && seen.opened.length === 1 && [LINKS.oneClick.link, LINKS.oneClick.flood].includes(seen.opened[0])
+      // every try but the one opened: the flood's calls and the link, less one
+      && seen.logged === flood.calls && seen.loggedNobodyClicked === flood.calls
+      && seen.loggedLink === (seen.opened[0] === LINKS.oneClick.link ? 0 : 1)
+      && seen.navigations.length === 1 && seen.navigations[0].url === LINKS.oneClick.link && seen.navigations[0].prevented === true
+      && seen.url === HOME && !!stayed && stayed.ok === true && newWindows.length === 0;
+    return { ok, detail: seen };
   };
 
   // One of the page's own controls that goes to an own page (op 'click-button' or 'click-anchor'):
@@ -387,6 +447,10 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
       const returned = r.detail && r.detail.samePage ? r.detail.samePage.windowOpen : undefined;
       return { ok: r.ok && returned === null, detail: r.detail };
     });
+    // A middle click on a link and a click on a target="_blank" link: Chromium hands both to the
+    // window-open handler (a background tab, a foreground tab). Each opens outside exactly once.
+    await step('link-https-middle-click-goes-outside', () => personFollows('link', LINKS.httpsMiddle, [LINKS.httpsMiddle], { button: 'middle' }));
+    await step('link-target-blank-goes-outside', () => personFollows('link', LINKS.httpsBlank, [LINKS.httpsBlank], { target: '_blank' }));
     // Chromium itself refuses a file: link on an app:// page ("Not allowed to load local resource")
     // before will-navigate, so the link rules never see it: this step can only show that nothing
     // opens. test/desktop-links.test.js proves that the rule blocks file:.
@@ -415,6 +479,9 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     await step('no-click-script-link-click-blocked', () => nobodyClicked('click-link', LINKS.noClick.linkClick), { goOn: true });
     await step('no-click-script-form-submit-blocked', () => nobodyClicked('submit-form', LINKS.noClick.formSubmit, { method: 'post', field: 'plannr-self-test' }), { goOn: true });
     await step('no-click-script-window-open-blocked', () => nobodyClicked('window-open', LINKS.noClick.windowOpen), { goOn: true });
+    // One real click while the page's own script floods window.open: one address opens, the rest
+    // are stopped and logged (security.js: a press is used up by the first outside link).
+    await step('one-click-opens-one-outside-link', () => oneClickOneLink(), { goOn: true });
     // An iframe pointed outside: it must not load and must not open the browser. Today the Content
     // Security Policy (frame-src, from default-src 'self') stops it before will-frame-navigate; the
     // detail names the wall from Chromium's error code.

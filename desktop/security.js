@@ -30,7 +30,8 @@ export const allowRequest = (url) => typeof url === 'string' && url.startsWith('
 // Where a link may go (the owner's decision, 2026-11-28; desktop/README.md, "Links"):
 //   'app'      Plannr's own pages (app://plannr/...) open in the app window;
 //   'external' http and https links open in the system browser, never inside the app (from
-//              will-navigate and window.open only right after a person's click: lockDownContents);
+//              will-navigate and window.open only right after a person's click, and one per
+//              click: lockDownContents);
 //   'block'    everything else: file:, javascript:, data:, blob:, mailto:, tel:, ftp:, ws:, any
 //              other scheme, another app: host (app://plannr.evil/, app://other/) and anything that
 //              is not a valid absolute URL.
@@ -70,16 +71,22 @@ export function describeUrl(url) {
 // 'before-input-event' on the window's contents. A page's own script or markup (location.href,
 // el.click(), form.submit(), window.open, a <meta refresh>) makes no such input. So an http(s)
 // address from will-navigate or window.open opens in the system browser only if a real click (left
-// or middle button up), Enter or Space came at most USER_INPUT_MS before it; otherwise it is stopped
-// and logged. This is a heuristic: a script that runs within that time after a real click (or
-// markup that a click makes the page show) still gets through.
+// or middle button up), Enter or Space came at most USER_INPUT_MS before it, and only the first
+// such address after that press: opening it uses the press up. Every other one is stopped and
+// logged. This is a heuristic: a script that runs within that time after a real click (or markup
+// that a click makes the page show) can still get its one address through.
 /** How long after a real click, Enter or Space an http(s) link may still open outside, in ms. */
 export const USER_INPUT_MS = 1000;
 const NOBODY_CLICKED = 'nobody clicked it just before (a page or a script started it), so it is not opened in the system browser';
+// One press counts once (checked in a real Electron 45 window, 2026-11-29): a click counts on its
+// button up (the page acts on the click after it), never its button down. Enter counts on its key
+// down only (a focused link follows, a form sends, on Enter's key down; its key up comes a moment
+// later from a real keyboard, and counting it too let one Enter open two addresses). Space counts on
+// its key up only (a focused button presses on Space's key up). A key the system repeats while it
+// is held down (isAutoRepeat) never counts. Electron reports a raw key down as 'keyDown'.
 const isClick = (mouse) => !!mouse && mouse.type === 'mouseUp' && (mouse.button === 'left' || mouse.button === 'middle');
-// Enter follows a link, sends a form and presses a button on key down; Space presses a button on
-// key up. Electron reports a raw key down as 'keyDown' in before-input-event.
-const isPress = (input) => !!input && (input.type === 'keyDown' || input.type === 'keyUp') && (input.key === 'Enter' || input.key === ' ');
+const isPress = (input) => !!input && input.isAutoRepeat !== true
+  && ((input.type === 'keyDown' && input.key === 'Enter') || (input.type === 'keyUp' && input.key === ' '));
 
 // Hand a link to the system browser. If that fails (no browser, the system refuses), the app window
 // stays as it is: the link simply does not open.
@@ -109,16 +116,23 @@ export function lockDownContents(contents, { openExternal, log = (message) => co
   const blocked = (what, url, reason) => {
     try { log(`Plannr: blocked ${what} to ${describeUrl(url)}, because ${reason}.`); } catch { /* a log that fails changes nothing */ }
   };
-  // The last real click, Enter or Space in this window (see USER_INPUT_MS above).
+  // The last real click, Enter or Space in this window that has not opened an outside link yet
+  // (see USER_INPUT_MS above).
   let lastInput = -Infinity;
   contents.on('before-mouse-event', (_event, mouse) => { if (isClick(mouse)) lastInput = now(); });
   contents.on('before-input-event', (_event, input) => { if (isPress(input)) lastInput = now(); });
   const someoneClicked = () => now() - lastInput <= USER_INPUT_MS;
   // An http(s) address from will-navigate or window.open: to the system browser if a person just
-  // clicked, else blocked and logged.
+  // clicked and that press has not opened one yet, else blocked and logged. The press is used up
+  // before the address is handed over, so it is used up even if the system browser fails. An own
+  // page or a blocked address never gets here, so it does not use a press up.
   const outsideLink = (what, url) => {
-    if (someoneClicked()) openOutside(openExternal, url);
-    else blocked(what, url, NOBODY_CLICKED);
+    if (!someoneClicked()) {
+      blocked(what, url, NOBODY_CLICKED);
+      return;
+    }
+    lastInput = -Infinity;
+    openOutside(openExternal, url);
   };
   // The URL is on the event; the second argument is Electron's deprecated copy of it.
   const urlOf = (event, deprecatedUrl) => (event && typeof event.url === 'string' ? event.url : deprecatedUrl);

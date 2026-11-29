@@ -131,12 +131,14 @@ function fakeContents() {
     c.emit('input-event', inputEvent(), { type, modifiers: [] });
   };
   c.click = (button = 'left') => { c.mouse('mouseDown', button); c.mouse('mouseUp', button); };
-  // One key event: Electron reports a raw key down as 'keyDown' in before-input-event.
-  c.key = (key, type = 'keyDown', code = key === ' ' ? 'Space' : key) => {
-    c.emit('before-input-event', inputEvent(), { type, key, code, isAutoRepeat: false, isComposing: false, shift: false, control: false, alt: false, meta: false, location: 0, modifiers: [] });
+  // One key event: Electron reports a raw key down as 'keyDown' in before-input-event. A key held
+  // down sends more key downs, with isAutoRepeat true (checked in a real window, 2026-11-29).
+  c.key = (key, type = 'keyDown', code = key === ' ' ? 'Space' : key, isAutoRepeat = false) => {
+    c.emit('before-input-event', inputEvent(), { type, key, code, isAutoRepeat, isComposing: false, shift: false, control: false, alt: false, meta: false, location: 0, modifiers: isAutoRepeat ? ['isautorepeat'] : [] });
     c.emit('input-event', inputEvent(), { type: type === 'keyDown' ? 'rawKeyDown' : type, modifiers: [] });
   };
   c.press = (key) => { c.key(key, 'keyDown'); c.key(key, 'keyUp'); };
+  c.repeat = (key) => c.key(key, 'keyDown', undefined, true);
   return c;
 }
 
@@ -499,6 +501,13 @@ test('an http(s) link nobody clicked is stopped and logged, never opened: will-n
     ['Enter, key down', () => contents.key('Enter', 'keyDown'), true],
     ['Enter on the number pad', () => contents.key('Enter', 'keyDown', 'NumpadEnter'), true],
     ['Space, key up (a button)', () => contents.key(' ', 'keyUp'), true],
+    // Enter acts on its key down and Space on its key up (a real window: a focused link follows on
+    // Enter's key down, a focused button presses on Space's key up), so only that half counts: one
+    // press, one chance. A key the system repeats while it is held down never counts.
+    ['Enter, key up only', () => contents.key('Enter', 'keyUp'), false],
+    ['Space, key down only', () => contents.key(' ', 'keyDown'), false],
+    ['Enter held down: a repeated key down only', () => contents.repeat('Enter'), false],
+    ['Space held down: repeated key downs, then its key up', () => { contents.key(' ', 'keyDown'); contents.repeat(' '); contents.repeat(' '); contents.key(' ', 'keyUp'); }, true],
     ['other keys', () => { contents.press('a'); contents.press('Escape'); contents.press('Tab'); contents.press('Shift'); }, false],
     ['empty input events', () => { contents.emit('before-mouse-event', {}, undefined); contents.emit('before-input-event', {}, null); contents.emit('input-event', {}, undefined); }, false],
     [`a click ${USER_INPUT_MS} ms before`, () => { contents.click(); contents.wait(USER_INPUT_MS); }, true],
@@ -557,4 +566,161 @@ test('an http(s) link nobody clicked is stopped and logged, never opened: will-n
   assert.deepEqual(realOpened, ['https://example.com/b'], 'with the real clock: only the clicked link opens');
   assert.equal(realLogged.length, 1, realLogged.join('\n'));
   assert.equal(security.USER_INPUT_MS, USER_INPUT_MS, 'security.js exports USER_INPUT_MS (the self-test waits it out)');
+});
+
+// One press, one outside link (2026-11-29, second review). The first http(s) address after a real
+// click, Enter or Space uses that press up; every next one is stopped and logged as one nobody
+// clicked, until the next press. Before, one click let every http(s) address in the next second
+// through: in a real window a script's window.open every 50 ms got 20 browser tabs from one click.
+const nobodyClickedLine = (way) => `Plannr: blocked ${way} to https://example.com, because nobody clicked it just before (a page or a script started it), so it is not opened in the system browser.`;
+
+test('one click, then two links (will-navigate): only the first opens, the second is stopped and logged', async () => {
+  const { lockDownContents } = await importSecurity();
+  const { contents, opened, logged } = lockedDown(lockDownContents);
+  contents.click();
+  assert.equal(contents.pageNavigates('https://example.com/first'), 'stopped');
+  assert.equal(contents.pageNavigates('https://example.com/second'), 'stopped');
+  await settle();
+  assert.deepEqual(opened, ['https://example.com/first'], 'one click opens one outside link');
+  assert.deepEqual(logged, [nobodyClickedLine('a link')]);
+  // The next click opens the next one (and only that one).
+  contents.wait(10);
+  contents.click();
+  assert.equal(contents.pageNavigates('https://example.com/third'), 'stopped');
+  assert.equal(contents.pageNavigates('https://example.com/fourth'), 'stopped');
+  await settle();
+  assert.deepEqual(opened, ['https://example.com/first', 'https://example.com/third']);
+  assert.deepEqual(logged, [nobodyClickedLine('a link'), nobodyClickedLine('a link')]);
+  assert.deepEqual(contents.loaded, []);
+});
+
+test('one click, then two window.open calls (or a flood, or one of each): only the first opens', async () => {
+  const { lockDownContents } = await importSecurity();
+  {
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click();
+    for (const url of ['https://example.com/first', 'https://example.com/second']) {
+      const { answer, window } = contents.windowOpen({ url, frameName: '', features: '', disposition: 'foreground-tab' });
+      assert.deepEqual(answer, { action: 'deny' }, url);
+      assert.equal(window, null, url);
+    }
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/first'], 'one click opens one window.open address');
+    assert.deepEqual(logged, [nobodyClickedLine('window.open')]);
+  }
+  {
+    // The second review's flood: a script calls window.open every 50 ms; one click in between.
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click();
+    for (let i = 0; i < 20; i += 1) {
+      contents.windowOpen({ url: `https://example.com/flood/${i}`, disposition: 'foreground-tab' });
+      contents.wait(50);
+    }
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/flood/0'], 'one click, 20 window.open calls: one opens');
+    assert.equal(logged.length, 19, logged.join('\n'));
+    for (const line of logged) assert.equal(line, nobodyClickedLine('window.open'));
+  }
+  {
+    // A window.open and a link after one click (a script on the click, then the link itself).
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click();
+    contents.windowOpen({ url: 'https://example.com/script', disposition: 'foreground-tab' });
+    assert.equal(contents.pageNavigates('https://example.com/link'), 'stopped');
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/script']);
+    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
+  }
+});
+
+test('a held key does not open the gate again; a press is one press (down and up together)', async () => {
+  const { lockDownContents } = await importSecurity();
+  const { contents, opened, logged } = lockedDown(lockDownContents);
+  const follow = (url) => { assert.equal(contents.pageNavigates(url), 'stopped', url); };
+  // Enter held down on a link: its first key down opens the link; the key downs the system repeats
+  // while it is held (isAutoRepeat) open nothing, nor does its key up when it is let go.
+  contents.key('Enter', 'keyDown');
+  follow('https://example.com/enter');
+  for (let i = 0; i < 3; i += 1) {
+    contents.wait(30);
+    contents.repeat('Enter');
+    follow(`https://example.com/held-${i}`);
+  }
+  contents.key('Enter', 'keyUp');
+  follow('https://example.com/after-enter-up');
+  await settle();
+  assert.deepEqual(opened, ['https://example.com/enter'], 'Enter held down: one link');
+  assert.equal(logged.length, 4, logged.join('\n'));
+  for (const line of logged) assert.equal(line, nobodyClickedLine('a link'));
+
+  // Space: its key down (also repeated) opens nothing; its key up opens one.
+  opened.length = 0;
+  logged.length = 0;
+  contents.wait(10);
+  contents.key(' ', 'keyDown');
+  follow('https://example.com/space-down');
+  contents.repeat(' ');
+  follow('https://example.com/space-held');
+  contents.key(' ', 'keyUp');
+  follow('https://example.com/space-up');
+  follow('https://example.com/space-up-again');
+  // A click: its button down opens nothing, its button up opens one.
+  contents.wait(10);
+  contents.mouse('mouseDown');
+  follow('https://example.com/mouse-down');
+  contents.mouse('mouseUp');
+  follow('https://example.com/mouse-up');
+  follow('https://example.com/mouse-up-again');
+  await settle();
+  assert.deepEqual(opened, ['https://example.com/space-up', 'https://example.com/mouse-up']);
+  assert.equal(logged.length, 5, logged.join('\n'));
+
+  // A repeated key down alone, with nothing before it, opens nothing either.
+  opened.length = 0;
+  logged.length = 0;
+  contents.wait(1001);
+  contents.repeat('Enter');
+  follow('https://example.com/repeat-only');
+  await settle();
+  assert.deepEqual(opened, []);
+  assert.deepEqual(logged, [nobodyClickedLine('a link')]);
+});
+
+test('own pages and blocked addresses do not use a press up; a failing system browser does', async () => {
+  const { lockDownContents } = await importSecurity();
+  {
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click();
+    assert.equal(contents.pageNavigates('app://plannr/cash-flow.html'), 'goes ahead');
+    contents.windowOpen({ url: 'app://plannr/home.html', disposition: 'foreground-tab' });
+    assert.equal(contents.pageNavigates('mailto:someone@example.com'), 'stopped');
+    contents.windowOpen({ url: 'https://user:pw@example.com/', disposition: 'foreground-tab' });
+    assert.equal(contents.redirects('https://example.com/redirect'), 'stopped');
+    assert.equal(contents.pageNavigates('https://example.com/frame', { mainFrame: false }), 'stopped');
+    assert.equal(contents.pageNavigates('https://example.com/after'), 'stopped');
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/after'], 'the press was still there for the outside link');
+    assert.deepEqual(contents.loaded, ['app://plannr/home.html']);
+    assert.equal(logged.length, 4, logged.join('\n'));
+    for (const line of logged) assert.doesNotMatch(line, /nobody clicked it just before/, line);
+  }
+  // A system browser that fails still uses the press up: the address was handed over once.
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    for (const openExternal of [() => { throw new Error('no browser'); }, () => Promise.reject(new Error('no browser'))]) {
+      const tried = [];
+      const logged = [];
+      const contents = fakeContents();
+      lockDownContents(contents, { openExternal: (url) => { tried.push(url); return openExternal(); }, log: (m) => logged.push(m), now: contents.now });
+      contents.click();
+      assert.equal(contents.pageNavigates('https://example.com/first'), 'stopped');
+      contents.windowOpen({ url: 'https://example.com/second', disposition: 'foreground-tab' });
+      await settle();
+      assert.deepEqual(tried, ['https://example.com/first']);
+      assert.deepEqual(logged, [nobodyClickedLine('window.open')]);
+    }
+  } finally {
+    console.error = realError;
+  }
 });
