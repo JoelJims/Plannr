@@ -53,7 +53,9 @@ on `ws2-c-share`, merged in again (next section).
   made, the page says "Couldn't make the PDF, so nothing was sent. Try again from Overview." with
   the reason, and no app opens. A reload or Back afterwards makes and sends nothing again. In a
   plain browser it only says "Send PDF from a reminder works in the Plannr app on the phone. Here,
-  use Download PDF."
+  use Download PDF." Overview's PDF section then shows the reminder's part (also when the PDF
+  failed, and in a plain browser), so if the share sheet was closed, tapping Download PDF again
+  makes the same part; it still asks Light or Dark.
 - For the owner to confirm (`docs/share-and-reminder-pdf-plan.md`, section 10): the button on
   every daily report reminder rather than only when a target is set, all transactions as the
   range, and the Whole overview, Light PDF when a reminder's part or theme is unknown.

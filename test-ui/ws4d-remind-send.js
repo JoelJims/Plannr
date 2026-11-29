@@ -6,6 +6,9 @@
 // Email -> MailComposer with the saved recipients and subject, Ask each time -> the share sheet, with
 // the same fallbacks and offline note as the Overview buttons. If the PDF cannot be made, it says so
 // and calls nothing that shares. Nothing is ever sent: WhatsApp, the mail app or the sheet only opens.
+// Overview's PDF section (#ovPdfPart) then shows the reminder's part, also when the PDF failed, so
+// tapping Download PDF again (after the share sheet was closed, say) makes that part again; it still
+// asks the theme. A plain Overview load, without ?send, shows Whole overview.
 //
 // In Chromium, under local-server.js (static files only, no database), as a 320 px Android phone,
 // with recording stand-ins for the phone's plugins (the same ones as test-ui/ws2c-share.js), and a
@@ -79,7 +82,10 @@ function nativeStandIns() {
       }
       if (plugin === 'MailComposer' && method === 'canComposeMail') return { canCompose: b.mail !== 'none' };
       if (plugin === 'MailComposer' && method === 'composeMail') return { status: 'unknown' };
-      if (plugin === 'Share' && method === 'share') return {};
+      if (plugin === 'Share' && method === 'share') {
+        if (b.share === 'cancel') throw new Error('Share canceled'); // the user closed the share sheet
+        return {};
+      }
       if (method === 'addListener') return { remove: async () => {} };
       return {};
     },
@@ -115,6 +121,8 @@ const waitForServer = () => new Promise((resolve, reject) => {
       const note = ((await page.textContent('#ovMsg')) || '').trim();
       check('plain browser: a short note says sending from a reminder needs the app', await page.isVisible('#ovMsg') && /Plannr app/.test(note) && /Download PDF/.test(note), note);
       check('plain browser: Overview is shown (Download PDF works as before)', await page.isVisible('#ovPdfBtn'));
+      const sel = await page.$eval('#ovPdfPart', (el) => ({ value: el.value, label: el.selectedOptions[0] && el.selectedOptions[0].textContent }));
+      check('plain browser: the PDF section shows the reminder\'s part (Pie chart), for Download PDF', sel.value === 'pie' && sel.label === 'Pie chart', JSON.stringify(sel));
       check('plain browser: no page errors', errors.length === 0, errors.join(' | '));
       await page.context().close();
     }
@@ -142,6 +150,8 @@ const waitForServer = () => new Promise((resolve, reject) => {
     }, body);
     const named = (list, plugin, method) => list.filter((c) => c.plugin === plugin && c.method === method);
     const sharing = (list) => list.filter((c) => ['Share', 'ShareTo', 'MailComposer'].includes(c.plugin) || (c.plugin === 'Filesystem' && c.method === 'writeFile'));
+    // What Overview's PDF section (the select Download PDF and the Send buttons read) shows.
+    const pdfSection = () => page.$eval('#ovPdfPart', (el) => ({ part: el.value, partLabel: el.selectedOptions[0] ? el.selectedOptions[0].textContent : '' }));
     const localDate = () => page.evaluate(() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; });
     // Open Overview as the reminder's button does, with `behave`/`offline` for this load. Waits until
     // the page has handed the PDF over (`until`: the plugin call expected) or said something, then
@@ -163,6 +173,7 @@ const waitForServer = () => new Promise((resolve, reject) => {
         msg: ((await page.textContent('#ovMsg')) || '').trim(),
         visible: await page.isVisible('#ovMsg'),
         modal: await page.locator('[data-ch]').count(),
+        ...await pdfSection(),
       };
     };
     const decoded = (w) => (w ? Buffer.from(w.args[0].data, 'base64').toString() : '');
@@ -170,6 +181,8 @@ const waitForServer = () => new Promise((resolve, reject) => {
     // Load once to set up the local database, then the settings for each target.
     await page.goto(`${BASE}/overview.html`, { waitUntil: 'load' });
     await page.waitForSelector('#ovSendRow[data-state]', { state: 'attached', timeout: 20000 });
+    let shown = await pdfSection();
+    check('a plain Overview load (no ?send) shows Whole overview in the PDF section', shown.part === 'full' && shown.partLabel === 'Whole overview', JSON.stringify(shown));
 
     // -- Ask each time (the default): the share sheet --
     let r = await fromReminder('?send=1&part=table&theme=dark', { until: 'Share.share' });
@@ -177,6 +190,7 @@ const waitForServer = () => new Promise((resolve, reject) => {
     const today = await localDate();
     check('ask: ?send is out of the address before anything else', r.address === '', r.address);
     check('ask: the PDF of the reminder\'s part and theme is built (no theme question)', JSON.stringify(r.pdf) === '[{"part":"table","theme":"dark"}]' && r.modal === 0, JSON.stringify(r.pdf));
+    check('ask: the PDF section shows the reminder\'s part (Transaction table)', r.part === 'table' && r.partLabel === 'Transaction table', JSON.stringify({ part: r.part, label: r.partLabel }));
     check('ask: that PDF is written to the cache', w.length === 1 && w[0].args[0].path === `plannr-overview-table-${today}.pdf` && w[0].args[0].directory === 'CACHE'
       && decoded(w[0]) === '%PDF-1.4 stand-in part=table theme=dark', JSON.stringify(w.map((c) => ({ ...c.args[0], data: decoded(c) }))));
     let sheet = named(r.calls, 'Share', 'share');
@@ -186,6 +200,24 @@ const waitForServer = () => new Promise((resolve, reject) => {
     // A reminder from before (or a hand-made link) with no or odd part and theme: the Full, Light PDF.
     r = await fromReminder('?send=1&part=../x&theme=neon', { until: 'Share.share' });
     check('odd part and theme: the Full, Light PDF', JSON.stringify(r.pdf) === '[{"part":"full","theme":"light"}]' && r.address === '', JSON.stringify(r.pdf));
+    check('odd part: the PDF section shows Whole overview', r.part === 'full' && r.partLabel === 'Whole overview', JSON.stringify({ part: r.part, label: r.partLabel }));
+
+    // The share sheet closed after a reminder's Send PDF: the page says to tap the button again, and
+    // Download PDF then asks the theme as always and makes the reminder's part, not the Whole overview.
+    r = await fromReminder('?send=1&part=table&theme=dark', { behave: { share: 'cancel' }, until: 'Share.share' });
+    check('sheet closed: the page says to tap the button again', r.visible && /PDF not shared: the share sheet was closed\. Tap the button again to share it\./.test(r.msg), r.msg);
+    check('sheet closed: the PDF section shows the reminder\'s part (Transaction table)', r.part === 'table' && r.partLabel === 'Transaction table', JSON.stringify({ part: r.part, label: r.partLabel }));
+    await page.click('#ovPdfBtn');
+    const asked = await page.waitForSelector('[data-ch="0"]', { state: 'visible', timeout: 5000 }).then(() => true).catch(() => false);
+    check('tap again: Download PDF asks the theme, as always', asked);
+    if (asked) {
+      await page.click('[data-ch="0"]'); // Light
+      await page.waitForFunction(() => window.__native.calls.filter((c) => c.plugin === 'Share' && c.method === 'share').length >= 2, null, { timeout: 20000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    const tapped = await page.evaluate(() => ({ pdf: window.__native.pdf, writes: window.__native.calls.filter((c) => c.plugin === 'Filesystem' && c.method === 'writeFile').map((c) => c.args[0].path) }));
+    check('tap again: the reminder\'s part again (Transaction table, light as picked)', JSON.stringify(tapped.pdf) === '[{"part":"table","theme":"dark"},{"part":"table","theme":"light"}]'
+      && tapped.writes.length === 2 && tapped.writes[1] === `plannr-overview-table-${today}.pdf`, JSON.stringify(tapped));
 
     await keepEver();
     r = await fromReminder('?send=1&part=pie&theme=light', { offline: true, until: 'Share.share' });
@@ -198,6 +230,7 @@ const waitForServer = () => new Promise((resolve, reject) => {
     w = named(r.calls, 'Filesystem', 'writeFile');
     let wa = named(r.calls, 'ShareTo', 'whatsapp');
     check('whatsapp: the pie chart PDF, light', JSON.stringify(r.pdf) === '[{"part":"pie","theme":"light"}]' && decoded(w[0]) === '%PDF-1.4 stand-in part=pie theme=light', JSON.stringify(r.pdf));
+    check('whatsapp: the PDF section shows the reminder\'s part (Pie chart)', r.part === 'pie' && r.partLabel === 'Pie chart', JSON.stringify({ part: r.part, label: r.partLabel }));
     check('whatsapp: ShareTo.whatsapp gets that file; no sheet, no mail app', wa.length === 1 && wa[0].args[0].path === `${CACHE}plannr-overview-pie-${today}.pdf`
       && named(r.calls, 'Share', 'share').length === 0 && r.calls.every((c) => c.plugin !== 'MailComposer'), JSON.stringify(wa));
     check('whatsapp: the page says to pick the chat and tap Send there', r.visible && /WhatsApp opened with the PDF attached/.test(r.msg) && /tap Send/.test(r.msg), r.msg);
@@ -259,6 +292,16 @@ const waitForServer = () => new Promise((resolve, reject) => {
       && /stand-in PDF plugin failed/.test(r.msg), r.msg);
     check('PDF fails: zero file writes, share, WhatsApp or mail calls', sharing(r.calls).length === 0, JSON.stringify(sharing(r.calls)));
     check('PDF fails: ?send is still out of the address', r.address === '' && await page.evaluate(() => location.search) === '');
+    check('PDF fails: the PDF section shows the reminder\'s part (Pie chart), for trying again', r.part === 'pie' && r.partLabel === 'Pie chart', JSON.stringify({ part: r.part, label: r.partLabel }));
+
+    // A plain Overview load after that, without ?send: Whole overview again, nothing built.
+    await keepEver();
+    await page.goto(`${BASE}/overview.html`, { waitUntil: 'load' });
+    await page.waitForSelector('#ovSendRow[data-state="native"]', { state: 'attached', timeout: 20000 });
+    await page.waitForTimeout(400);
+    shown = await pdfSection();
+    const plainPdf = await page.evaluate(() => window.__native.pdf);
+    check('a plain Overview load after a reminder\'s send shows Whole overview and builds nothing', shown.part === 'full' && shown.partLabel === 'Whole overview' && plainPdf.length === 0, JSON.stringify({ ...shown, pdf: plainPdf }));
 
     // -- On the 320 px phone: the message is on the screen and the page does not scroll sideways --
     r = await fromReminder('?send=1&part=full&theme=light', { until: 'MailComposer.composeMail' });

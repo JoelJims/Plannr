@@ -968,6 +968,12 @@
     // plain browser there is no app to hand it to: only a short note.
     async function sendFromReminder({ part, theme }) {
       ovMsg.clear();
+      // The PDF section shows the reminder's part first (only a listed option: reminderSend already
+      // turned an unknown part into 'full'), so Download PDF or a Send button tapped afterwards (the
+      // share sheet was closed, the PDF failed, or a plain browser) makes that part again. Download PDF
+      // still asks the theme. Setting .value fires no change event: nothing is built or shared here.
+      const partSel = $('ovPdfPart');
+      if ([...partSel.options].some((o) => o.value === part)) partSel.value = part;
       let native = false;
       try { native = (await import('@capacitor/core')).Capacitor.isNativePlatform(); } catch { native = false; }
       if (!native) { ovMsg.show('Send PDF from a reminder works in the Plannr app on the phone. Here, use Download PDF.', 'info'); return; }
