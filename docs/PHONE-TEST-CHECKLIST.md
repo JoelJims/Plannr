@@ -1157,7 +1157,8 @@ Where to run them:
   removing a time, or changing a reminder's PDF, saves the reminders as `{ time, part, theme }`. A
   build without the PDF per reminder (`main` before the merge) reads that as no reminders: Home
   shows no times and none come until they are set again. A JSON backup made with this build holds
-  the same.
+  the same. So there is no going back to older builds: the owner accepted this one-way change on
+  2026-11-29 (decision 1).
 - **On the phone that holds your real data**: only as **Which device, with which APK** above says,
   as part of check 4. Before you start, write down what Home shows under **Sending PDFs** and
   **Daily report reminders**, and put it back afterwards. Before you swipe Plannr away or restart

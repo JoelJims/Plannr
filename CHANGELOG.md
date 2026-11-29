@@ -50,6 +50,11 @@ failed on the code before it. Not released.
   reminders could not be set again, so they may not come. Change it again, or close Plannr (swipe
   it away) and open it again."
 
+### Docs
+- **The reminder data change is one-way, and accepted** (decision 1): once a reminder is saved in
+  the `{ time, part, theme }` form there is no going back to older builds. The reminder's Send PDF
+  section below, the plan and the phone checklist (check 10) say so.
+
 ### Tests
 - `test/notifications.test.js` (which ids are removed for a change, a removal and an added time;
   the backup reminder; a failed removal; a plain browser), `npm run test:share-settings` (Home, with
@@ -110,7 +115,9 @@ on `ws2-c-share`, merged in again (next section).
   no migration. `GET /api/notification-times` answers `{ times, reminders }` (`times` as before);
   `PUT` takes `{ reminders }` or the older `{ times }`, and refuses an unknown part or theme with a
   plain message and saves nothing. A build without this change reads the new list as no
-  reminders, so once a reminder is saved with this build, do not go back to an older one.
+  reminders, so once a reminder is saved with this build there is no going back to older builds:
+  stay on this build or a newer one. The owner accepted this one-way change on 2026-11-29
+  (decision 1).
 
 ### Tests
 - `test/ws4d-reminder-pdf.test.js` (both passes), `test/notifications.test.js` (the action type,

@@ -99,6 +99,11 @@ test('CHANGELOG: entries for #13 (Send to WhatsApp / by email) and the reminder 
   const r = flat(remind);
   for (const re of [/ids 101–105/, /\(id 201\) has no button/, /swiped away/, /restart/, /all transactions/,
     /Couldn't make the PDF/, /[Nn]othing is sent until you tap Send/, /`\{ time, part, theme \}`/]) assert.match(r, re);
+  // Decision 1 (the owner, 2026-11-29): the reminder data change is one-way, and the entry that
+  // describes it says so plainly (not in quotes: it is a statement, not a text the app shows).
+  const data = flat(section(remind, '### Changed'));
+  assert.match(data, /Reminder data\..*no going back to older builds/, 'the reminder data entry says there is no going back to older builds');
+  assert.match(data, /owner accepted this one-way change on 2026-11-29/);
   claimsHold(share, 'CHANGELOG #13');
   claimsHold(remind, 'CHANGELOG Send PDF');
   offlineNoteCaveatHolds(s, 'the CHANGELOG #13 entry');
@@ -141,6 +146,9 @@ test('Phone checklist: check 10 covers sending the PDF and the reminder Send PDF
   assert.doesNotMatch(t, /only after C1 passes, as check 4\. Before you start/, 'the old gate (C1, which proves a different APK) is gone');
   // A build with the per-reminder PDF saves the reminders in the new form, which older builds read as none.
   assert.match(t, /reads that as no reminders/);
+  // Decision 1 (2026-11-29): accepted, and said as plainly as in the CHANGELOG.
+  assert.match(t, /no going back to older builds/);
+  assert.match(t, /owner accepted this one-way change on 2026-11-29/);
   // One tap runs once, also when Android rebuilds Plannr's screen (MainActivity's guard).
   const once = checks.find((c) => /Don't keep activities/.test(c));
   assert.ok(once, 'a check with Don\'t keep activities');
@@ -176,6 +184,9 @@ test('Plan: the status, build steps 2 and 7 done, what is left, and the open que
   assert.match(t, /real phone/i);
   assert.match(t, /Step 9, desktop/);
   offlineNoteCaveatHolds(t, 'the plan status');
+  // Decision 1 (2026-11-29): the reminder data change is one-way, said where the data is described.
+  assert.match(t, /Reminder data \(step 2\)\..*no going back to older builds/);
+  assert.match(t, /owner accepted this one-way change on 2026-11-29/);
   for (const q of quoted(top)) assert.ok(CODE.includes(q), `plan status: "${q}" is in the app's code`);
   // The build order marks what is done; step 8's emulator run is not.
   const order = section(plan, '## 10. ');
@@ -198,6 +209,8 @@ test('Plan: the status, build steps 2 and 7 done, what is left, and the open que
   assert.doesNotMatch(open, /only when a target is set, or always/);
   assert.match(flat(order), /Decided in the build \(2026-11-28\), for the owner to confirm/);
   assert.match(flat(order), /every daily report reminder/);
+  // Decision 1 is listed with the decided points.
+  assert.match(flat(order.slice(order.indexOf('Decided:'), order.indexOf('Decided in the build'))), /one-way.*2026-11-29.*no going back to older builds/);
   for (const q of quoted(order)) assert.ok(CODE.includes(q), `plan section 10: "${q}" is in the app's code`);
   // The Files table names the address the code really opens.
   assert.match(section(plan, '## 8. '), /`\?send=1&part=<part>&theme=<theme>`/);

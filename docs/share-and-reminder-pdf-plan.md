@@ -67,7 +67,9 @@ Built on 2026-11-28 (build steps 2 and 7, and the per-reminder row of section 3)
   `GET /api/notification-times` answers `{ times, reminders }` (`times` as before); `PUT` takes
   `{ reminders }` or the older `{ times }` and refuses an unknown part or theme with a 400 and a
   plain message. One copy for both hosts, in `core/routes/notification-times.js`. Test:
-  `test/ws4d-reminder-pdf.test.js` (both passes).
+  `test/ws4d-reminder-pdf.test.js` (both passes). A build without this change reads the new list
+  as no reminders, so once a reminder is saved in it there is no going back to older builds: the
+  owner accepted this one-way change on 2026-11-29 (decision 1).
 - **Home: a PDF per reminder.** Next to a new reminder's time, **PDF** (Whole overview, Pie chart,
   Transaction table, Spending by Ledger) and **Theme** (Light, Dark), Whole overview and Light by
   default. Each listed reminder has its own copy of both, saved as soon as it changes ("Saved."),
@@ -327,6 +329,9 @@ real-phone part is check 10 in `docs/PHONE-TEST-CHECKLIST.md`.
 Decided:
 - **Which reminders get Send PDF** (owner, 2026-11-22): the daily report reminders, ids 101–105.
   A payment-due reminder is a separate, later feature, not part of this plan (section 2).
+- **The reminder data change is one-way** (owner, 2026-11-29, decision 1): the reminders are saved
+  as `{ time, part, theme }`, which a build without this change reads as no reminders, so there is
+  no going back to older builds. Accepted as built; no migration back.
 
 Decided in the build (2026-11-28), for the owner to confirm:
 - **Send PDF on every daily report reminder** (this was the open question: only when a target is
