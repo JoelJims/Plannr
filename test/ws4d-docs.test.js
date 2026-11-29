@@ -6,6 +6,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -171,8 +172,77 @@ test('Phone checklist: check 10 covers sending the PDF and the reminder Send PDF
   const note = flat(results);
   assert.match(note, /never install it on the phone that holds your real data/);
   assert.doesNotMatch(note, /then the real phone, after C1 if it holds your real data/);
-  // And the round for the APK under test (a build from main without these features) leaves check 10 out.
-  assert.match(flat(section(doc, "### The owner's phone: the APK under test")), /Check 10 is not part of this round/);
+  // `main` has both features since 2026-11-29 (pull request #13 as 842381d, #22 as 0f935ad), with
+  // MainActivity's guard and ACCESS_NETWORK_STATE, so the round for the APK under test (a fresh
+  // build from main) includes check 10. On the phone that holds the real data it runs after C1,
+  // inside check 4's part for that phone. Its emulator run (the plan's step 8) goes before A3 or
+  // after D, never between them: from A3 until D the emulator holds a copy of the real data.
+  const all = flat(doc);
+  for (const old of [/Check 10 is not part of this round/, /neither feature/, /`main` has neither yet/,
+    /`main` does not have it yet/, /Until both are (merged into `main`|in `main`)/, /once both are merged/])
+    assert.doesNotMatch(all, old, `main has both features now: ${old}`);
+  assert.match(t, /Both were merged into `main` on 2026-11-29/);
+  const round = flat(section(doc, "### The owner's phone: the APK under test"));
+  assert.match(round, /Check 10 is part of this round/);
+  const INSIDE_4 = /after C1, inside check 4's part for the phone that holds your real data/;
+  for (const [label, text] of [['check 10', t], ["the owner's round", round], ['the check 10 results note', note]]) {
+    assert.match(text, INSIDE_4, `${label}: on the real phone check 10 runs after C1, inside check 4's phone part`);
+    assert.match(text, /before A3 or after D, never between them/, `${label}: the emulator run goes before A3 or after D`);
+  }
+  // The APK under test's own section says what a build from main now has.
+  const apk = flat(section(doc, '## The APK under test'));
+  assert.match(apk, /pull request #13/);
+  assert.match(apk, /pull request #22/);
+  assert.match(apk, /check 10/);
+});
+
+// The contact keys: what a JSON backup leaves out unless its box is ticked (backup-format.js). A2's
+// count and every comparison print them, so each command must look for every one of them:
+// share_email_to (Send by email's recipients, which check 10 sets) as well as the daily_report_* keys.
+test('Phone checklist: every command that prints the contact keys covers every key in CONTACT_SETTINGS_KEYS', async () => {
+  const { CONTACT_SETTINGS_KEYS } = await import(pathToFileURL(path.join(ROOT, 'backup-format.js')).href);
+  assert.ok(CONTACT_SETTINGS_KEYS.includes('share_email_to'), 'share_email_to is a contact key');
+  const doc = read('docs/PHONE-TEST-CHECKLIST.md');
+  const cmds = doc.split(/\r?\n/).filter((l) => /^\s*node -e /.test(l) && /contact keys/.test(l));
+  // A2's count, the three comparisons on the emulator (A3) and C1's comparison on the phone.
+  assert.ok(cmds.length >= 5, `${cmds.length} commands print the contact keys`);
+  for (const c of cmds) {
+    assert.doesNotMatch(c, /s\.key===/, `no command names the keys one by one: ${c.slice(0, 70)}`);
+    const list = /\[([^\]]*)\]\.includes\(s\.key\)/.exec(c);
+    assert.ok(list, `the contact keys are one list: ${c.slice(0, 70)}`);
+    const keys = [...list[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    assert.deepStrictEqual([...keys].sort(), [...CONTACT_SETTINGS_KEYS].sort(), 'every key in CONTACT_SETTINGS_KEYS, and no other');
+  }
+  // What A2 says about the count names every key, so that "none" is read right.
+  const from = doc.indexOf('It prints the number of rows in each table');
+  const a2 = flat(doc.slice(from, doc.indexOf('- Optional, a first look', from)));
+  for (const k of CONTACT_SETTINGS_KEYS) assert.ok(a2.includes(`\`${k}\``), `A2 names \`${k}\``);
+  assert.match(a2, /`CONTACT_SETTINGS_KEYS`/);
+});
+
+// scripts/phone-test.ps1 with -AllowExisting changes no ledger data, but it is not read only: it
+// force-stops Plannr before each section (Start-Plannr), switches airplane mode for check 4, and
+// check 3 saves a JSON backup into the app's cache. The checklist says so, and keeps C3's rule.
+test('Phone checklist: phone-test.ps1 is never called read only, and the checklist says what it changes', () => {
+  const script = read('scripts/phone-test.ps1');
+  for (const s of ['runs only the checks that change no ledger data', '"am force-stop $Pkg"',
+    "'cmd connectivity airplane-mode enable'", "'cmd connectivity airplane-mode disable'",
+    "Invoke-Tap -Id 'downloadJsonBtn'", 'plannr-backup-.*\\.json'])
+    assert.ok(script.includes(s), `phone-test.ps1 still has ${s}`);
+  const doc = read('docs/PHONE-TEST-CHECKLIST.md');
+  const all = flat(doc);
+  assert.doesNotMatch(all, /phone-test\.ps1[^.]*?(read only|read-only|changes nothing)/, 'no sentence calls phone-test.ps1 read only');
+  const WHAT = [/changes no ledger data/, /force-stops Plannr before each section/, /airplane mode on and off/,
+    /JSON backup and the Overview PDF into Plannr's cache/, /wait a minute after your last change/];
+  const auto = flat(section(doc, '### The automated part: `scripts/phone-test.ps1`'));
+  for (const re of WHAT) assert.match(auto, re, `The automated part: ${re}`);
+  const s = doc.indexOf('5. **Verify.**');
+  assert.ok(s >= 0, 'step 5 of Moving your real data');
+  const verify = flat(doc.slice(s, doc.indexOf('6. **Keep the old copy**', s)));
+  for (const re of WHAT) assert.match(verify, re, `Moving your real data, step 5: ${re}`);
+  assert.match(verify, /as in C3/);
+  // C3's own rule stays.
+  assert.match(all, /It force-stops Plannr, and while the data is in `localStorage` a kill can lose the last seconds of saves: wait a minute after your last entry before you run it\./);
 });
 
 test('Plan: the status, build steps 2 and 7 done, what is left, and the open question decided', () => {
