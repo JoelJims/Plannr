@@ -246,6 +246,25 @@ test('will-frame-navigate: a sub-frame loads only own pages; anything else is st
   assert.deepEqual(opened, ['https://example.com/help']);
 });
 
+test('will-attach-webview: a <webview> never attaches, whatever its address (the wall behind webviewTag: false)', async () => {
+  const { lockDownContents, windowOptions } = await importSecurity();
+  assert.equal(windowOptions('/x/preload.cjs').webPreferences.webviewTag, false, 'webviewTag stays off');
+  const { contents, opened, logged } = lockedDown(lockDownContents);
+  assert.equal(typeof contents.handlers['will-attach-webview'], 'function', 'a will-attach-webview handler is set');
+  const sources = ['https://example.com/page?x=1', 'app://plannr/home.html', 'file:///C:/x', undefined];
+  for (const src of sources) {
+    assert.equal(contents.attachWebview(src === undefined ? {} : { src }), 'destroyed', String(src));
+  }
+  await settle();
+  assert.deepEqual(opened, [], 'a <webview> address is never opened outside');
+  assert.deepEqual(contents.loaded, []);
+  assert.equal(logged.length, sources.length, logged.join('\n'));
+  assert.match(logged[0], /^Plannr: blocked a <webview> to https:\/\/example\.com, because the app never shows a <webview> \(webviewTag is off\)\.$/);
+  assert.match(logged[1], /^Plannr: blocked a <webview> to app:\/\/plannr, because/);
+  assert.match(logged[3], /^Plannr: blocked a <webview> to \(not a valid address\), because/);
+  for (const line of logged) assert.doesNotMatch(line, /page|x=1|home\.html/, line);
+});
+
 test('window.open / target=_blank: never a new window; an own page loads in the same window; http(s) opens outside', async () => {
   const { lockDownContents } = await importSecurity();
   const { contents, opened } = lockedDown(lockDownContents);

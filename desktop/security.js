@@ -131,6 +131,12 @@ export function lockDownContents(contents, { openExternal, log = (message) => co
       ? "a frame may show only Plannr's own pages, and it is not opened in the system browser because nobody clicked it"
       : reason);
   });
+  // will-attach-webview: webviewTag is off (windowOptions), so a <webview> stays a plain element.
+  // Should one ever be about to attach anyway, it is destroyed, whatever its address, and logged.
+  contents.on('will-attach-webview', (event, _webPreferences, params) => {
+    event.preventDefault();
+    blocked('a <webview>', params && params.src, 'the app never shows a <webview> (webviewTag is off)');
+  });
   // window.open and target=_blank never make a second window: the app is one window on one
   // database (the single-instance lock). An own page loads in the same window instead, so it opens
   // as a plain link would (a page can already go to its own pages with location.href, so this
