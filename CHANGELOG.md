@@ -65,13 +65,14 @@ failed on the code before it. Not released.
   the recording stand-in) and `npm run test:backup-shade` (new, `test-ui/ws5a-backup-shade.js`:
   the Data Backup paths and Home's backup reminder).
 
-## In review — the reminder's Send PDF (branch `ws4-d-remind-send`, built on `ws2-c-share`)
+## Merged into `main` — the reminder's Send PDF (branch `ws4-d-remind-send`, pull request #22)
 
-Built on 2026-11-28 on top of pull request #13 (the next section). No pull request yet; not
-merged, not released. Plan: `docs/share-and-reminder-pdf-plan.md`, build steps 2 and 7. The
-emulator run (step 8) and the real-phone checks (`docs/PHONE-TEST-CHECKLIST.md`, check 10) are
-still to do. The offline note needs `ACCESS_NETWORK_STATE`, which is in this branch: `f417ab6`
-on `ws2-c-share`, merged in again (next section).
+Built on 2026-11-28 on top of pull request #13 (the next section). Merged into `main` on
+2026-11-29 (`0f935ad`), right after #13. Not released. Plan: `docs/share-and-reminder-pdf-plan.md`,
+build steps 2 and 7. The emulator run (step 8) and the real-phone checks
+(`docs/PHONE-TEST-CHECKLIST.md`, check 10) are still to do. The offline note needs
+`ACCESS_NETWORK_STATE`, which came with it: `f417ab6` on `ws2-c-share`, merged in again (next
+section).
 
 ### Added
 - **Send PDF on the daily report reminders.** Each daily report reminder (ids 101–105) has a
@@ -133,9 +134,10 @@ on `ws2-c-share`, merged in again (next section).
   recording stand-ins for the plugins). `test/ws4d-docs.test.js` checks that these notes, the
   README, the phone checklist and the plan quote only texts the app has.
 
-## In review — Send the PDF to WhatsApp or by email (branch `ws2-c-share`, pull request #13, not merged)
+## Merged into `main` — Send the PDF to WhatsApp or by email (branch `ws2-c-share`, pull request #13)
 
-Built from 2026-11-25 to 2026-11-28. Not released. Plan: `docs/share-and-reminder-pdf-plan.md`.
+Built from 2026-11-25 to 2026-11-28. Merged into `main` on 2026-11-29 (`842381d`). Not released.
+Plan: `docs/share-and-reminder-pdf-plan.md`.
 
 ### Added
 - **Send to WhatsApp and Send by email** on the Overview, next to **Download PDF**, in the app

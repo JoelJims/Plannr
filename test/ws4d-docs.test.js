@@ -74,23 +74,34 @@ test('README: What it does lists Send to WhatsApp / Send by email and the remind
   for (const b of named) assert.ok(CODE.includes(b), `**${b}** is a label the app has`);
 });
 
-test('CHANGELOG: entries for #13 (Send to WhatsApp / by email) and the reminder Send PDF, newest first', () => {
+test('CHANGELOG: entries for #13 (Send to WhatsApp / by email) and the reminder Send PDF (#22), both merged into main', () => {
   const log = read('CHANGELOG.md');
-  const SHARE = '## In review — Send the PDF to WhatsApp or by email';
-  const REMIND = "## In review — the reminder's Send PDF";
+  // Pull requests #13 and #22 were merged into main on 2026-11-29 (#13 as 842381d, #22 as 0f935ad),
+  // so their sections are headed "Merged into `main`", like the sections merged before them. This
+  // branch's own section (ws5-a-decisions) is the one that is not merged yet.
+  const DECISIONS = "## Not merged yet — the owner's decisions of 2026-11-29 (branch `ws5-a-decisions`)";
+  const REMIND = "## Merged into `main` — the reminder's Send PDF (branch `ws4-d-remind-send`, pull request #22)";
+  const SHARE = '## Merged into `main` — Send the PDF to WhatsApp or by email (branch `ws2-c-share`, pull request #13)';
   const share = section(log, SHARE);
   const remind = section(log, REMIND);
-  // The file's own place: after the 1.0.0 notes, the newest "In review" section first, then the
-  // sections already merged into main (ws3-c-release, pull request #18, and Phase 3, pull request #3).
+  // The file's own place: after the 1.0.0 notes, the section not merged yet, then the merged ones,
+  // newest first (#22, #13, ws3-c-release as pull request #18, and Phase 3 as pull request #3).
   const at = (h) => log.indexOf(h);
   const RELEASE = '## Merged into `main` — release docs and key backups';
   const PHASE3 = '## Merged into `main` — Phase 3';
-  assert.ok(at('## 1.0.0') < at(REMIND) && at(REMIND) < at(SHARE) && at(SHARE) < at(RELEASE) && at(RELEASE) < at(PHASE3),
-    'order: 1.0.0, the reminder Send PDF, #13, then the sections merged into main');
-  // Only the two open branches are "In review": ws3-c-release and Phase 3 are merged into main.
-  const inReview = log.split(/\r?\n/).filter((l) => l.startsWith('## In review'));
-  assert.ok(inReview.length === 2 && inReview[0].startsWith(REMIND) && inReview[1].startsWith(SHARE),
-    `no merged branch is still called In review: ${inReview.join(' | ')}`);
+  assert.ok(at('## 1.0.0') < at(DECISIONS) && at(DECISIONS) < at(REMIND) && at(REMIND) < at(SHARE)
+    && at(SHARE) < at(RELEASE) && at(RELEASE) < at(PHASE3),
+    'order: 1.0.0, ws5-a-decisions (not merged yet), the reminder Send PDF (#22), #13, then the older merged sections');
+  // No section is "In review" any more, and the only section not merged is this branch's own.
+  const heads = log.split(/\r?\n/).filter((l) => l.startsWith('## '));
+  assert.deepStrictEqual(heads.filter((l) => l.startsWith('## In review')), [], 'no section is still In review');
+  assert.deepStrictEqual(heads.filter((l) => /not merged/i.test(l)), [DECISIONS], 'only ws5-a-decisions is not merged yet');
+  // Each of the two says when it was merged, with its merge commit, and no longer that it is not.
+  const intro = (s) => flat(s.slice(0, s.indexOf('\n### ')));
+  assert.match(intro(share), /Merged into `main` on 2026-11-29 \(`842381d`\)\./, '#13: merged, with its merge commit');
+  assert.match(intro(remind), /Merged into `main` on 2026-11-29 \(`0f935ad`\)/, '#22: merged, with its merge commit');
+  for (const [label, s] of [['#13', share], ['#22', remind]])
+    assert.doesNotMatch(intro(s), /not merged|No pull request yet/i, `${label} no longer says it is not merged`);
   assert.doesNotMatch(flat(section(log, PHASE3)), /still open/, 'pull request #3 is merged');
   assert.match(share, /branch `ws2-c-share`, pull request #13/);
   assert.match(remind, /branch `ws4-d-remind-send`/);
@@ -258,6 +269,15 @@ test('Plan: the status, build steps 2 and 7 done, what is left, and the open que
   assert.match(t, /Left: .*Step 8, the emulator run.*orchestrator/);
   assert.match(t, /real phone/i);
   assert.match(t, /Step 9, desktop/);
+  // Both parts were merged into main on 2026-11-29: part 1 (#13) as 842381d, part 2 (#22) as 0f935ad.
+  for (const old of [/built, not merged/, /no pull request yet/, /waits until both parts are merged/, /Until then it runs/])
+    assert.doesNotMatch(t, old, `both parts are merged now: ${old}`);
+  assert.match(t, /Status: \*\*built, and merged into `main` on 2026-11-29\./);
+  assert.match(t, /pull request #13, merged into `main` on 2026-11-29 as `842381d`/);
+  assert.match(t, /pull request #22, merged into `main` on 2026-11-29 as `0f935ad`/);
+  // So the real phone gets check 10 with the owner's APK under test, as the checklist says.
+  assert.match(t, /after C1, inside check 4's part for the phone that holds the real data/);
+  assert.match(t, /before A3 or after D, never between them/);
   offlineNoteCaveatHolds(t, 'the plan status');
   // Decision 1 (2026-11-29): the reminder data change is one-way, said where the data is described.
   assert.match(t, /Reminder data \(step 2\)\..*no going back to older builds/);

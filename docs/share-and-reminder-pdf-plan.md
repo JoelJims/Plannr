@@ -1,21 +1,23 @@
 # Plan: send the PDF to WhatsApp or email, from Overview and from a reminder
 
-Status: **built, not merged. Nothing is ever sent without your tap.** Part 1, the Overview's Send
-buttons, was built on 2026-11-25 (branch `ws2-c-share`, pull request #13). Part 2, the reminder
-data, the PDF per reminder and the reminder's **Send PDF**, was built on 2026-11-28 (branch
-`ws4-d-remind-send`, built on part 1; no pull request yet). Written 2026-11-15; plugin versions and
-the notification action support re-checked on 2026-11-22 against the installed packages
-(section 7).
+Status: **built, and merged into `main` on 2026-11-29. Nothing is ever sent without your tap.**
+Part 1, the Overview's Send buttons, was built on 2026-11-25 (branch `ws2-c-share`, pull request
+#13, merged into `main` on 2026-11-29 as `842381d`). Part 2, the reminder data, the PDF per
+reminder and the reminder's **Send PDF**, was built on 2026-11-28 (branch `ws4-d-remind-send`,
+built on part 1; pull request #22, merged into `main` on 2026-11-29 as `0f935ad`). Not released.
+Written 2026-11-15; plugin versions and the notification action support re-checked on 2026-11-22
+against the installed packages (section 7).
 
 Left:
 - **Step 8, the emulator run** of the new checks (check 10 in `docs/PHONE-TEST-CHECKLIST.md`,
   written on 2026-11-28): run by the orchestrator after this build; not done yet.
 - **The real phone**, by the owner (section 9 and check 10): WhatsApp and Gmail open with the PDF
   attached, and the reminder's Send PDF works with Plannr open, swiped away and after a restart.
-  An APK built from this branch never goes on the phone that holds the real data: there check 10
-  waits until both parts are merged into `main`, and runs with the APK under test of a normal phone
-  round, after its backups, certificate check, `adb -d install -r` and C1. Until then it runs on
-  the emulator or a test device with test data.
+  An APK built from a branch never goes on the phone that holds the real data. Both parts are in
+  `main`, so there check 10 runs with the APK under test of the owner's phone round (a fresh build
+  from `main` at `0f935ad` or later), after its backups, certificate check and `adb -d install -r`:
+  after C1, inside check 4's part for the phone that holds the real data. Anywhere else it runs on
+  the emulator (before A3 or after D, never between them) or a test device, with test data.
 - **The owner's confirmation** of the choices made in the build (section 10, under Decided in the
   build). The range (all transactions) was confirmed on 2026-11-29 and is now under Decided.
 - **Step 9, desktop**, later: only after Phase 4 step 4.2 exists (section 6).
@@ -321,8 +323,9 @@ real-phone part is check 10 in `docs/PHONE-TEST-CHECKLIST.md`.
    101–105), and the `?send=` handling on Overview. **Done 2026-11-28.**
 8. Emulator run of the new checks; add them to `docs/PHONE-TEST-CHECKLIST.md`. The checks are
    written (check 10, 2026-11-28). **The emulator run is not done yet**: the orchestrator runs it
-   after this build. An APK from this branch has `ACCESS_NETWORK_STATE` (`f417ab6`, through the
-   merge of `ws2-c-share`), so 10.4's offline note can show (section 5, and the Offline item under
+   after this build. An APK from this branch, or from `main` since 2026-11-29, has
+   `ACCESS_NETWORK_STATE` (`f417ab6`, through the merge of `ws2-c-share`), so 10.4's offline note
+   can show (section 5, and the Offline item under
    Built on 2026-11-25).
 9. Desktop equivalent: only after Phase 4 step 4.2 exists. Later.
 
