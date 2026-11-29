@@ -412,8 +412,11 @@
     // the next PDF or Theme change (below, every change reschedules all of them), or a fresh load of
     // Home, which runs onAppStart (the fetch at the end of this section): a cold start, such as
     // closing Plannr from the recent apps and opening it again, or opening Home from another page.
-    // Coming back to Plannr from the recent apps or its icon does not: MainActivity is singleTask and
-    // keeps the same page, and nothing here listens for a resume. The queue itself never stays
+    // Coming back to Plannr from the recent apps or its icon usually keeps the same page and then does
+    // not: MainActivity is singleTask, and nothing here listens for a resume. But if Android had closed
+    // Plannr in the meantime (killed in the background, "Don't keep activities", a system font size
+    // change), reopening runs MainActivity.onCreate, the Bridge loads the start page (appUrl) again,
+    // and Home runs onAppStart, which schedules them. The queue itself never stays
     // rejected: a rejected link would skip every later change until a reload, saving and saying nothing.
     const RESCHEDULE_FAILED = 'Saved, but the reminders could not be set again, so they may not come. Change it again, or close Plannr (swipe it away) and open it again.';
     let notifSaving = Promise.resolve();

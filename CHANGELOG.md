@@ -48,7 +48,9 @@ on `ws2-c-share`, merged in again (next section).
   "Saved, but the reminders could not be set again, so they may not come. Change it again, or
   close Plannr (swipe it away) and open it again." and the next change is still saved (the next
   PDF or Theme change schedules them again, and so does Home on a fresh start; coming back to
-  Plannr from the recent apps keeps the same page and does not).
+  Plannr from the recent apps or its icon usually keeps the same page and then does not, unless
+  Android had closed Plannr in the meantime, for example to free memory or after a system font
+  size change: then Plannr opens on Home again, and Home schedules them).
 - The reminder's PDF covers all transactions (the range the Overview opens with). If it cannot be
   made, the page says "Couldn't make the PDF, so nothing was sent. Try again from Overview." with
   the reason, and no app opens. A reload or Back afterwards makes and sends nothing again. In a
