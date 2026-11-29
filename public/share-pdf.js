@@ -153,3 +153,14 @@ export async function sendPdfByEmail({ blob, fname, msg, settings, online = isOn
   }
   await sharePdfSheet({ blob, fname, msg, uri, note: sentence(reason, offlineNote('sheet', online)) });
 }
+
+// "Send PDF" on a daily report reminder (docs/share-and-reminder-pdf-plan.md, section 4): Overview has
+// built the reminder's PDF, and this follows the "Send PDFs to" setting (`target`, from `settings`):
+// 'whatsapp' -> WhatsApp, 'email' -> the mail app with the saved recipients and subject, anything else
+// ('ask', or settings that could not be read) -> the share sheet. The same fallbacks and offline note
+// as the Overview buttons. Nothing is sent here: the user taps Send in the app that opens.
+export async function sendPdfToTarget({ target, blob, fname, msg, settings, online = isOnline(), now = new Date() }) {
+  if (target === 'whatsapp') return sendPdfToWhatsApp({ blob, fname, msg, online });
+  if (target === 'email') return sendPdfByEmail({ blob, fname, msg, settings, online, now });
+  return sharePdfSheet({ blob, fname, msg, note: offlineNote('sheet', online) });
+}

@@ -32,6 +32,13 @@
 - Sort your spending into groups, like materials and labour.
 - Set a budget and see how much of it is left.
 - See where the money went in a chart, and share it as a PDF.
+- Send that PDF from the Overview with **Send to WhatsApp** or **Send by email**. WhatsApp, or your
+  mail app with the address and subject you saved, opens with the PDF attached; nothing is sent
+  until you tap Send there. If WhatsApp or a mail app is missing, the share sheet opens instead.
+  It works offline too: the PDF is still handed over, and after you tap Send, WhatsApp or the mail
+  app sends it when you are back online.
+- Get up to 5 daily reminders. Each one has a **Send PDF** button that opens Plannr, makes the PDF
+  you chose for that reminder, and opens WhatsApp, your mail app or the share sheet with it.
 - Fix mistakes: deleted items go to a recycle bin first.
 
 ## Your data stays on your phone
