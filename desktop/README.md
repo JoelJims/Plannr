@@ -88,6 +88,10 @@ npx electron . --self-test=verify
     `window.open('https://plannr-selftest.invalid/?window-open')`, clicked with real input:
     `window.open` answers `null`, no window is made, the page stays, and the recorder holds exactly
     that URL;
+  - `link-https-middle-click-goes-outside` and `link-target-blank-goes-outside`: a visible link
+    clicked with the middle button, and a visible `target="_blank"` link clicked with the left button
+    (Chromium hands both to the window-open handler): no window is made, the page stays, and the
+    recorder holds exactly that URL, once;
   - `link-file-blocked` and `link-mailto-blocked`: a `file:` and a `mailto:` link change nothing and
     nothing is recorded. Chromium refuses the `file:` link before `will-navigate`, so that step can
     only show that nothing opens, and its detail says so; `test/desktop-links.test.js` proves that
@@ -104,6 +108,13 @@ npx electron . --self-test=verify
     `location.href`, a script's `el.click()` on a link, a script's `form.submit()` (POST) and a
     script's `window.open`. Each is stopped, the link rules log exactly one line, "blocked ... because
     nobody clicked it just before", nothing is recorded, and the page stays the same document;
+  - `one-click-opens-one-outside-link`: one real click on a visible outside link while a script in
+    the page calls `window.open` to the `.invalid` address every 25 ms, from 0.3 s before the click
+    to 1.7 s after it. Exactly one address is recorded (the link, or the `window.open` that came
+    first after the click), every other call and the link (if it was not the one) are logged
+    "because nobody clicked it just before", and the page stays the same document. The calls run
+    in the page through `executeJavaScript`, not from a timer in the page: Chromium slows a page's
+    timers down while its window is covered (a first try made 79 calls in one run and 2 in the next);
   - `iframe-outside-not-loaded`: an `<iframe>` pointed at the `.invalid` address loads nothing,
     nothing is recorded, no window is made and the page stays. Its detail names the wall that stopped
     it: today the Content Security Policy (`frame-src`, `ERR_BLOCKED_BY_CSP`), before
@@ -121,9 +132,9 @@ npx electron . --self-test=verify
     link, a real `<a class="ci-back" href="/cash-flow.html">` with no target, is clicked and must do
     the same. This is the link that did nothing while every navigation was blocked.
 - Each run prints one JSON line, `{ "selfTest": "write"|"verify", "ok": true|false, "steps": [...] }`,
-  and exits 0 or 1. It stops at the first failed step, except the five `no-click-...` steps: each
-  leaves the window as it was even when it fails (every next step checks that), so one run shows all
-  five.
+  and exits 0 or 1. It stops at the first failed step, except the five `no-click-...` steps and
+  `one-click-opens-one-outside-link`: each leaves the window as it was even when it fails (every next
+  step checks that), so one run shows all six.
 - The link checks fail when a link rule is broken: with http(s) links let into the window,
   `link-https-goes-outside` fails (the window leaves Home for an error page and nothing is recorded);
   with own pages blocked, `own-page-button-opens-in-app` fails (the window stays on Home), and with
@@ -133,6 +144,8 @@ npx electron . --self-test=verify
   rule (2026-11-29): both redirects were in the recorder, so a normal start would have opened the
   browser for them. The five `no-click-...` steps failed before the "nobody clicked" check
   (2026-11-29): all five addresses were in the recorder and nothing was logged.
+  `one-click-opens-one-outside-link` failed before a press was used up (2026-11-29): one click put 33
+  addresses in the recorder (the link and 32 of the script's `window.open` calls).
 - It refuses to start (one JSON line, exit 1, before any window or database) without
   `PLANNR_DESKTOP_USERDATA` set to an absolute path; `write` also needs a new or empty folder, and
   `verify` needs the folder of a `write` run. So it never adds an entry to real data.
@@ -150,6 +163,13 @@ go:
 | `http://` and `https://`, any host (also `localhost`) | Open in the system browser (`shell.openExternal`), never in the app window |
 | A user name or password in it (`https://user:pass@...`, `https://plannr@evil.example/`, which goes to `evil.example`) | Blocked, never opened |
 | Everything else | Blocked: `file:`, `javascript:`, `data:`, `blob:`, `about:`, `mailto:`, `tel:`, `ftp:`, `ws:`, `chrome:`, `devtools:`, any other scheme, another `app:` host (`app://plannr.evil/`, `app://other/`, `app://plannr:8080/`), a URL with spaces or control characters (Chromium's own URLs never have them; such a string could be read differently by the program that opens it) and anything that is not a valid absolute URL |
+
+Chromium drops a user name, a password and a port from an `app:` address before the link rules see
+it: a link or `window.open` to `app://user@plannr/x`, `app://user:pw@plannr/x` or
+`app://plannr:8080/x` reaches them as `app://plannr/x` and opens as an own page (checked in a real
+Electron 45 window, 2026-11-29). So in practice the user-name rule matters for http(s) addresses;
+for `app:` the table says what the rule does if such an address ever reaches it (the node tests
+check that).
 
 `lockDownContents` applies it to every way an address can reach the window (Electron 45 events,
 `node_modules/electron/electron.d.ts`):
@@ -172,14 +192,22 @@ go:
   whether a person started them (`WebContentsWillNavigateEventParams`, `HandlerDetails` in
   `electron.d.ts`), but the main process sees real input before the page acts on it
   (`before-mouse-event`, `before-input-event`). `lockDownContents` keeps the time of the last real
-  click (left or middle button up), Enter or Space in the window, and opens an http(s) address from
-  `will-navigate` or `window.open` in the system browser only if that came at most one second
-  (`USER_INPUT_MS`, 1000 ms) before. Otherwise the address was started by the page itself (a
-  `<meta refresh>`, a script's `location.href`, `el.click()`, `form.submit()` or `window.open`, or
-  markup that got in through `innerHTML`): it is stopped and logged, "because nobody clicked it just
-  before", and not opened. Own pages need no click. This is a heuristic, not a proof (see "What does
-  not work yet"). No Plannr page links outside (`index.html`'s refresh goes to `home.html`, an own
-  page), so every outside navigation the app sees today comes from unexpected content.
+  click, Enter or Space in the window, and opens an http(s) address from `will-navigate` or
+  `window.open` in the system browser only if that came at most one second (`USER_INPUT_MS`,
+  1000 ms) before. Otherwise the address was started by the page itself (a `<meta refresh>`, a
+  script's `location.href`, `el.click()`, `form.submit()` or `window.open`, or markup that got in
+  through `innerHTML`): it is stopped and logged, "because nobody clicked it just before", and not
+  opened. Own pages need no click. This is a heuristic, not a proof (see "What does not work yet").
+  No Plannr page links outside (`index.html`'s refresh goes to `home.html`, an own page), so every
+  outside navigation the app sees today comes from unexpected content.
+- One click opens at most one outside link: the first http(s) address after a press uses it up,
+  and any other in that second (a second link, a script's next `window.open`) is stopped and logged
+  the same way, until the next press. An own page or a blocked address does not use a press up.
+  Each press counts once, on the half the page acts on (checked in a real Electron 45 window): a
+  click on its button up (left or middle), Enter on its key down (a focused link follows, a form
+  sends), Space on its key up (a focused button presses). Enter's key up and Space's key down do
+  not count, nor do the key downs the system repeats while a key is held down (`isAutoRepeat`).
+  Typing Space or Enter in a text field counts as a press too. A double-click is two clicks.
 - A file or link dropped on the window never navigates (`navigateOnDragDrop: false`).
 - The system browser gets the URL as parsed, so what was checked is what opens. If it cannot open,
   the window stays as it is.
@@ -221,15 +249,18 @@ go:
   before `will-navigate`) and a stand-in system browser: own pages go ahead; a main-frame http(s)
   link a person just clicked is stopped and opened outside once, with exactly that URL; an http(s)
   link or `window.open` with no real click, Enter or Space in the last second (or only a right
-  click, a button down, a mouse move, another key) is stopped, logged and not opened, and one at
-  exactly one second still opens; a sub-frame or redirect to http(s)
+  click, a button down, a mouse move, another key, Enter's key up, Space's key down, a key held
+  down) is stopped, logged and not opened, and one at exactly one second still opens; one press
+  opens one outside link (a second link or `window.open` after the same click, or 19 of a 20-call
+  `window.open` flood, is stopped and logged; an own page or a blocked address does not use the
+  press up; a system browser that fails does); a sub-frame or redirect to http(s)
   is stopped and not opened; `file:`, `javascript:`, `mailto:` and the rest are stopped and nothing
   is opened; window-open always answers deny, whatever its features; a webview never attaches; a
   window made anyway is destroyed; `navigateOnDragDrop` is off; and the log lines say why, with only
   the scheme and host.
 - Links between Plannr's own pages open in the window (Home's "Cash flow" button and Cash Inflow's
   "Back" link, both checked by the self-test).
-- The smoke run passes (2026-11-29, Windows 11, Electron 45.3.2): write 30 steps, verify 28 steps.
+- The smoke run passes (2026-11-29, Windows 11, Electron 45.3.2): write 33 steps, verify 31 steps.
   So the window opens, adding and editing an entry in it works, the entry is there after a restart,
   and the link rules hold in the real window.
 - The node tests for the self-test (`test/desktop-selftest.test.js`, `test/desktop-smoke.test.js`)
@@ -254,16 +285,20 @@ go:
   plain GET, without the form's data. No Plannr page has such a form. A form a person sends to an
   outside address opens that address in the system browser without its fields (POST) or with them in
   the query (GET).
-- "A person just clicked" is a heuristic. A script or `<meta refresh>` that sends the page to an
-  http(s) address within one second after a real click, Enter or Space anywhere in the window still
-  opens the system browser. The other way round, a real click whose navigation reaches the main
-  process more than a second later (a very busy machine, or a page that waits before it follows a
-  link) is stopped and logged. Not checked: a tap on a touch screen and a screen reader's "activate
-  link" may not count as a click (the check watches mouse buttons and the Enter and Space keys
-  only), so such a link may be stopped and logged. A touch tap made through the DevTools protocol in
-  a scratch Electron 45 run reached the page only as `touchStart`/`touchEnd` and did not follow the
-  link at all, so it proved nothing. Plannr's pages have no outside links today, so none of this
-  changes what a user sees now.
+- "A person just clicked" is a heuristic. One click, Enter or Space opens at most one outside link,
+  but which link is not checked: a script or `<meta refresh>` that waits for the person's next
+  click, Enter or Space anywhere in the window (also Space or Enter typed into a text field) can
+  still get its one http(s) address through, ahead of the link the person clicked (that link is
+  then stopped and logged). The strict alternative would be a confirmation dialog from the main
+  process, naming the scheme and host, before `openExternal`; that is an owner decision. A
+  double-click is two clicks, so it can open two addresses. The other way round, a real click
+  whose navigation reaches the main process more than a second later (a very busy machine, or a
+  page that waits before it follows a link) is stopped and logged. Not checked: a tap on a touch
+  screen and a screen reader's "activate link" may not count as a click (the check watches mouse
+  buttons and the Enter and Space keys only), so such a link may be stopped and logged. A touch tap
+  made through the DevTools protocol in a scratch Electron 45 run reached the page only as
+  `touchStart`/`touchEnd` and did not follow the link at all, so it proved nothing. Plannr's pages
+  have no outside links today, so none of this changes what a user sees now.
 - Some rules cannot be reached in the real window, so only the node tests prove them: the sub-frame
   rule (the Content Security Policy stops an outside frame before `will-frame-navigate`, the pages
   refuse to be framed, and `about:blank`/`srcdoc` frames never send that event), the webview rule
@@ -294,7 +329,7 @@ go:
 | `webviewTag`, `allowRunningInsecureContent`, `navigateOnDragDrop` | `false` |
 | Pages | `protocol.handle` on the privileged `app://plannr` scheme. No HTTP server, no open port, no `file://` |
 | Requests | `session.webRequest.onBeforeRequest` cancels every request that is not `app://plannr/` |
-| Navigation | The link rules ("Links" above): links with credentials stay blocked; http and https links ALWAYS open in the system browser, never in the app window; own pages stay in the window; everything else is blocked. `will-navigate` and `setWindowOpenHandler` (always deny) hand http(s) links to the system browser when a person just clicked (a real click, Enter or Space at most 1 s before), and stop and log one nobody clicked; `will-frame-navigate` and `will-redirect` allow only own pages and never open anything; `will-attach-webview` and `did-create-window` destroy what they get; every block is logged |
+| Navigation | The link rules ("Links" above, where the owner's decision is quoted): own pages load in the window; `will-navigate` and `setWindowOpenHandler` (always deny) hand http(s) links to the system browser when a person just clicked (a real click, Enter or Space at most 1 s before; one outside link per press), and stop and log any other; an address with a user name or password, and everything else, is blocked; `will-frame-navigate` and `will-redirect` allow only own pages and never open anything; `will-attach-webview` and `did-create-window` destroy what they get; every block is logged |
 | Permissions | Every permission request and check is denied |
 | Content Security Policy | Sent with every page: only `app://plannr`; inline scripts are allowed because the pages use them |
 | Main process | No network calls, no remote debugging, no inspector (tests check the source) |
