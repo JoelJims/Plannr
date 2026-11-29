@@ -70,12 +70,16 @@ npx electron . --self-test=verify
   reports a complete document, a non-zero viewport and the Home navigation visible.
 - The security checks: the page has no `require`, `process`, `module` or `Buffer`;
   `window.plannrDesktop` is exactly `{ runtime: 'desktop' }` and frozen; the running window has
-  `contextIsolation` and `sandbox` on and `nodeIntegration` off; a page request to
-  `https://plannr-selftest.invalid/` fails. `.invalid` never resolves.
+  `contextIsolation` and `sandbox` on and `nodeIntegration` and `webviewTag` off; a page request to
+  `https://plannr-selftest.invalid/` fails. `.invalid` never resolves. (Electron does not report
+  `navigateOnDragDrop` back, so only the node tests check it.)
 - The link checks, in the real window (see "Links" below). In self-test mode the window's
   `openExternal` is a recorder (`linkRecorder()` in `self-test.js`), not `shell.openExternal`, so no
-  real browser ever opens; the outside links also go to the `.invalid` address. Each check watches
-  every `will-navigate` (and whether the link rules stopped it), the recorder and new windows:
+  real browser ever opens; the outside links also go to the `.invalid` address. The recorder also
+  keeps the link rules' log lines. Each check watches every `will-navigate`, sub-frame
+  `will-frame-navigate` and `will-redirect` (and whether the link rules stopped it), what loaded in
+  any frame (`did-frame-navigate`) and what did not (`did-fail-provisional-load`, with the wall that
+  stopped it), the recorder, new windows and webviews:
   - `link-https-goes-outside`: a clicked `https://plannr-selftest.invalid/?link` link is stopped,
     the page stays the same document, and the recorder holds exactly that URL;
   - `window-open-https-goes-outside`: `window.open('https://plannr-selftest.invalid/?window-open')`
@@ -84,6 +88,19 @@ npx electron . --self-test=verify
     nothing is recorded. Chromium refuses the `file:` link before `will-navigate`, so that step can
     only show that nothing opens, and its detail says so; `test/desktop-links.test.js` proves that
     the rule blocks `file:`;
+  - `form-post-goes-outside` and `form-get-goes-outside`: a form sent to the `.invalid` address
+    (POST, then GET) is stopped, the page stays, and the recorder holds the form's address (for
+    GET, with the field in its query; a POST's fields are not passed on);
+  - `iframe-outside-not-loaded`: an `<iframe>` pointed at the `.invalid` address loads nothing,
+    nothing is recorded, no window is made and the page stays. Its detail names the wall that stopped
+    it: today the Content Security Policy (`frame-src`, `ERR_BLOCKED_BY_CSP`), before
+    `will-frame-navigate` is ever sent;
+  - `webview-tag-inert`: a `<webview>` pointed at the `.invalid` address stays a plain element and
+    never attaches;
+  - `redirect-outside-blocked`: an own address that redirects to the `.invalid` address (served only
+    in self-test mode: `selfTestRedirect` in `self-test.js`, answered by `main.js`), first clicked as
+    a link and then loaded with `webContents.loadURL`. The own address goes ahead, both redirects are
+    stopped and logged, nothing is recorded, and the page stays the same document;
   - `own-page-button-opens-in-app`: Home's own "Cash flow" button (its script sets `location.href`)
     opens `app://plannr/cash-flow.html` in the same window, the navigation was not stopped, nothing
     is recorded, and the Cash Flow page loads;
@@ -97,35 +114,56 @@ npx electron . --self-test=verify
   with own pages blocked, `own-page-button-opens-in-app` fails (the window stays on Home), and with
   that step also left out, so the run gets to Cash Inflow, `own-page-anchor-opens-in-app` fails (the
   navigation to Cash Flow is stopped and the window stays on Cash Inflow). These were tried as
-  temporary edits (2026-11-28).
+  temporary edits (2026-11-28). `redirect-outside-blocked` failed before redirects had their own
+  rule (2026-11-29): both redirects were in the recorder, so a normal start would have opened the
+  browser for them.
 - It refuses to start (one JSON line, exit 1, before any window or database) without
   `PLANNR_DESKTOP_USERDATA` set to an absolute path; `write` also needs a new or empty folder, and
   `verify` needs the folder of a `write` run. So it never adds an entry to real data.
 
 ## Links
 
-The owner's decision (2026-11-28), in one function, `linkAction(url)` in `security.js`:
+The owner's decision: **links with credentials stay blocked; http and https links ALWAYS open in
+the system browser, never in the app window; Plannr's own pages stay in the window; block
+everything else.** One function, `linkAction(url)` in `security.js`, decides where an address may
+go:
 
-| Link | What happens |
+| Address | What happens |
 |---|---|
-| Plannr's own pages, `app://plannr/...` | Open in the app window |
-| `http://` and `https://` | Open in the system browser (`shell.openExternal`), never inside the app |
-| Everything else | Blocked: `file:`, `javascript:`, `data:`, `blob:`, `mailto:`, `tel:`, `ftp:`, `ws:`, any other scheme, another `app:` host (`app://plannr.evil/`, `app://other/`, `app://plannr:8080/`) and anything that is not a valid absolute URL |
+| Plannr's own pages, `app://plannr/...` (the one origin `main.js` serves) | Stay in the app window |
+| `http://` and `https://`, any host (also `localhost`) | Open in the system browser (`shell.openExternal`), never in the app window |
+| A user name or password in it (`https://user:pass@...`, `https://plannr@evil.example/`, which goes to `evil.example`) | Blocked, never opened |
+| Everything else | Blocked: `file:`, `javascript:`, `data:`, `blob:`, `about:`, `mailto:`, `tel:`, `ftp:`, `ws:`, `chrome:`, `devtools:`, any other scheme, another `app:` host (`app://plannr.evil/`, `app://other/`, `app://plannr:8080/`), a URL with spaces or control characters (Chromium's own URLs never have them; such a string could be read differently by the program that opens it) and anything that is not a valid absolute URL |
 
-- A link with a user name or password is blocked too (`https://plannr@evil.example/` goes to
-  `evil.example`), and so is a URL with spaces or control characters (Chromium's own URLs never have
-  them; such a string could be read differently by the program that opens it).
-- It applies to `will-navigate` (a click, `location.href = ...`) and `will-redirect`: an own page
-  goes ahead; anything else is stopped, and an http(s) link goes to the system browser instead.
-- `window.open` and `target="_blank"` never make a second window (the app is one window on one
-  database). An own page loads in the same window instead, as a plain link would; this allows
-  nothing new, because a page can already go to its own pages with `location.href`. An http(s) link
-  goes to the system browser; anything else does nothing.
+`lockDownContents` applies it to every way an address can reach the window (Electron 45 events,
+`node_modules/electron/electron.d.ts`):
+
+| Way in | Own page | http(s) | Everything else |
+|---|---|---|---|
+| `will-navigate`: the main frame, started by the page (a click, `location.href`, a form GET or POST, `<meta refresh>`, `history.back()`/`forward()`) | Goes ahead | Stopped, opened in the system browser | Stopped, logged |
+| `setWindowOpenHandler`: `window.open` (any features, `noopener`, a name), `target="_blank"`, a form with `target="_blank"`. Always `deny`: never a second window | Loads in the same window (as a plain GET) | Opened in the system browser | Logged |
+| `will-frame-navigate` in a sub-frame (an `<iframe src>`, a frame's own link or location, a form or `window.open` aimed at a frame's name) | Goes ahead | Stopped, logged, **not** opened: nobody clicked it | Stopped, logged |
+| `will-redirect`: a server redirect, in any frame, also for a load nobody clicked (`loadURL`) | Goes ahead | Stopped, logged, **not** opened: a redirect is not a link | Stopped, logged |
+| `will-attach-webview` | Destroyed, logged | Destroyed, logged | Destroyed, logged |
+| `did-create-window` (never sent, since window-open always denies) | Destroyed, logged | Destroyed, logged | Destroyed, logged |
+
+- Every block writes one log line with why (`console.warn`; the recorder in self-test mode). It
+  names only the address's scheme and host (`describeUrl`), never a user name, password, path or
+  query.
+- A frame or redirect to an http(s) address is not opened outside, because that would open browser
+  tabs without anyone clicking. A link the page follows in the main frame is opened, whatever
+  started it: Electron 45 does not say whether a click started a navigation, so a `<meta refresh>`
+  or a `location.href` set by a script would open the browser too. No Plannr page does that
+  (`index.html`'s refresh goes to `home.html`, an own page).
+- A file or link dropped on the window never navigates (`navigateOnDragDrop: false`).
 - The system browser gets the URL as parsed, so what was checked is what opens. If it cannot open,
   the window stays as it is.
-- Two other walls stay: the request filter cancels every request that is not `app://plannr/`, and
-  every permission is denied, including Electron's `openExternal` permission for links to other
-  programs.
+- Other walls stay behind the link rules: the Content Security Policy (`default-src 'self'`, so
+  frames only from `app://plannr`; `object-src 'none'`, so no `<embed>` or `<object>`;
+  `frame-ancestors 'none'`, so the pages refuse to be framed at all); the request filter cancels
+  every request that is not `app://plannr/`; and every permission is denied, including Electron's
+  `openExternal` permission for links to other programs. The policy has no `form-action`, so a form
+  sent to an outside address reaches `will-navigate` and the system browser, as a link would.
 
 ## Files
 
@@ -152,13 +190,17 @@ The owner's decision (2026-11-28), in one function, `linkAction(url)` in `securi
   - only `app://plannr/` requests load; outside navigation and new windows are refused; permissions
     are denied;
   - the main-process files have no `http`, `https`, `net`, `fetch` or `listen(`.
-- The link rules (`test/desktop-links.test.js`, without Electron): the `linkAction` table, and the
-  handlers with stand-in window contents and system browser (own pages go ahead, http(s) is stopped
-  and opened outside with exactly that URL, `file:`, `javascript:`, `mailto:` and the rest are
-  stopped and nothing is opened, window-open always answers deny).
+- The link rules (`test/desktop-links.test.js`, without Electron): the `linkAction` table, and every
+  handler with a stand-in window contents that calls them in Electron 45's order (`will-frame-navigate`
+  before `will-navigate`) and a stand-in system browser: own pages go ahead; a main-frame http(s)
+  link is stopped and opened outside once, with exactly that URL; a sub-frame or redirect to http(s)
+  is stopped and not opened; `file:`, `javascript:`, `mailto:` and the rest are stopped and nothing
+  is opened; window-open always answers deny, whatever its features; a webview never attaches; a
+  window made anyway is destroyed; `navigateOnDragDrop` is off; and the log lines say why, with only
+  the scheme and host.
 - Links between Plannr's own pages open in the window (Home's "Cash flow" button and Cash Inflow's
   "Back" link, both checked by the self-test).
-- The smoke run passes (2026-11-28, Windows 11, Electron 45.3.2): write 19 steps, verify 17 steps.
+- The smoke run passes (2026-11-29, Windows 11, Electron 45.3.2): write 24 steps, verify 22 steps.
   So the window opens, adding and editing an entry in it works, the entry is there after a restart,
   and the link rules hold in the real window.
 - The node tests for the self-test (`test/desktop-selftest.test.js`, `test/desktop-smoke.test.js`)
@@ -179,10 +221,19 @@ The owner's decision (2026-11-28), in one function, `linkAction(url)` in `securi
   `will-navigate`, so the self-test shows that it is blocked but not that the link rule blocked it
   (the node tests cover the rule). A `mailto:` link does reach `will-navigate` and is stopped there.
 - An own page opened by a `<form target="_blank" method="post">` would load in the same window as a
-  plain GET, without the form's data. No Plannr page has such a form.
-- Navigations inside sub-frames (`will-frame-navigate`) have no link rule. The pages have no frames;
-  the Content Security Policy allows only `app://plannr` frames, and the request filter cancels
-  every other address.
+  plain GET, without the form's data. No Plannr page has such a form. A form sent to an outside
+  address opens that address in the system browser without its fields (POST) or with them in the
+  query (GET).
+- A `<meta refresh>` or a script's `location.href` to an http(s) address opens the system browser
+  without a click: Electron 45's `will-navigate` does not say whether a person started it. No Plannr
+  page does that.
+- Some rules cannot be reached in the real window, so only the node tests prove them: the sub-frame
+  rule (the Content Security Policy stops an outside frame before `will-frame-navigate`, the pages
+  refuse to be framed, and `about:blank`/`srcdoc` frames never send that event), the webview rule
+  (`webviewTag` is off), the new-window rule (window-open always denies) and `navigateOnDragDrop`
+  (Electron does not report it back, and a synthetic drop never navigates). The new-window rule was
+  tried once in a scratch Electron 45 run with window-open forced to allow: each window was destroyed
+  and nothing crashed.
 - On a busy machine a page load took from 0.4 s to more than 15 s; the self-test waits up to 25 s
   for the Cash Flow page and 30 s per step.
 - If `main.js` cannot load, Electron shows an error box and waits. The smoke run then stops after
@@ -203,10 +254,10 @@ The owner's decision (2026-11-28), in one function, `linkAction(url)` in `securi
 | `sandbox` | `true` |
 | `webSecurity` | `true` |
 | `spellcheck` | `false` (otherwise Electron downloads dictionaries) |
-| `webviewTag`, `allowRunningInsecureContent` | `false` |
+| `webviewTag`, `allowRunningInsecureContent`, `navigateOnDragDrop` | `false` |
 | Pages | `protocol.handle` on the privileged `app://plannr` scheme. No HTTP server, no open port, no `file://` |
 | Requests | `session.webRequest.onBeforeRequest` cancels every request that is not `app://plannr/` |
-| Navigation | `will-navigate` and `will-redirect` follow the link rules (own pages in the window, http(s) in the system browser, the rest blocked); `setWindowOpenHandler` always denies a new window |
+| Navigation | The link rules ("Links" above): links with credentials stay blocked; http and https links ALWAYS open in the system browser, never in the app window; own pages stay in the window; everything else is blocked. `will-navigate` and `setWindowOpenHandler` (always deny) hand http(s) links to the system browser; `will-frame-navigate` and `will-redirect` allow only own pages and never open anything; `will-attach-webview` and `did-create-window` destroy what they get; every block is logged |
 | Permissions | Every permission request and check is denied |
 | Content Security Policy | Sent with every page: only `app://plannr`; inline scripts are allowed because the pages use them |
 | Main process | No network calls, no remote debugging, no inspector (tests check the source) |
