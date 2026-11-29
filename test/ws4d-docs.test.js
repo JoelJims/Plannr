@@ -104,6 +104,11 @@ test('CHANGELOG: entries for #13 (Send to WhatsApp / by email) and the reminder 
   const data = flat(section(remind, '### Changed'));
   assert.match(data, /Reminder data\..*no going back to older builds/, 'the reminder data entry says there is no going back to older builds');
   assert.match(data, /owner accepted this one-way change on 2026-11-29/);
+  // Decision 2 (2026-11-29): the owner confirmed all transactions as the reminder PDF's range, so it
+  // is no longer among the points for the owner to confirm.
+  assert.match(r, /covers all transactions \(the range the Overview opens with; the owner confirmed it on 2026-11-29\)/);
+  const toConfirm = r.slice(r.indexOf('For the owner to confirm'), r.indexOf('### Changed'));
+  assert.ok(toConfirm.length > 0 && !/all transactions/.test(toConfirm), `all transactions is no longer for the owner to confirm: ${toConfirm}`);
   claimsHold(share, 'CHANGELOG #13');
   claimsHold(remind, 'CHANGELOG Send PDF');
   offlineNoteCaveatHolds(s, 'the CHANGELOG #13 entry');
@@ -210,7 +215,14 @@ test('Plan: the status, build steps 2 and 7 done, what is left, and the open que
   assert.match(flat(order), /Decided in the build \(2026-11-28\), for the owner to confirm/);
   assert.match(flat(order), /every daily report reminder/);
   // Decision 1 is listed with the decided points.
-  assert.match(flat(order.slice(order.indexOf('Decided:'), order.indexOf('Decided in the build'))), /one-way.*2026-11-29.*no going back to older builds/);
+  const decided = flat(order.slice(order.indexOf('Decided:'), order.indexOf('Decided in the build')));
+  assert.match(decided, /one-way.*2026-11-29.*no going back to older builds/);
+  // Decision 2: the range, all transactions, moved from "for the owner to confirm" to decided.
+  const toConfirm = flat(order.slice(order.indexOf('Decided in the build'), order.indexOf('Open questions')));
+  assert.match(decided, /\*\*The range is all transactions\*\* \(owner, 2026-11-29, decision 2\)/);
+  assert.doesNotMatch(toConfirm, /all transactions/, 'no longer waiting for the owner');
+  // Decisions 3, 4 and 5 of 2026-11-29 are recorded there too, with the date.
+  for (const n of [3, 4, 5]) assert.match(decided, new RegExp(`\\(owner, 2026-11-29, decision ${n}\\)`), `decision ${n}`);
   for (const q of quoted(order)) assert.ok(CODE.includes(q), `plan section 10: "${q}" is in the app's code`);
   // The Files table names the address the code really opens.
   assert.match(section(plan, '## 8. '), /`\?send=1&part=<part>&theme=<theme>`/);

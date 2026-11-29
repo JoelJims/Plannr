@@ -54,6 +54,10 @@ failed on the code before it. Not released.
 - **The reminder data change is one-way, and accepted** (decision 1): once a reminder is saved in
   the `{ time, part, theme }` form there is no going back to older builds. The reminder's Send PDF
   section below, the plan and the phone checklist (check 10) say so.
+- **The reminder's Send PDF covers all transactions, as built** (decision 2): confirmed, so it is
+  decided rather than for the owner to confirm, in the plan (section 10, where decisions 3 to 5
+  are recorded too) and in the Send PDF section below. The release certificate's fingerprint is
+  still not recorded (the owner skipped it for now).
 
 ### Tests
 - `test/notifications.test.js` (which ids are removed for a change, a removal and an added time;
@@ -98,16 +102,18 @@ on `ws2-c-share`, merged in again (next section).
   usually keeps the same page and then does not, unless Android had closed Plannr in the meantime,
   for example to free memory or after a system font size change: then Plannr opens on Home again,
   and Home schedules them.
-- The reminder's PDF covers all transactions (the range the Overview opens with). If it cannot be
-  made, the page says "Couldn't make the PDF, so nothing was sent. Try again from Overview." with
-  the reason, and no app opens. A reload or Back afterwards makes and sends nothing again. In a
-  plain browser it only says "Send PDF from a reminder works in the Plannr app on the phone. Here,
-  use Download PDF." Overview's PDF section then shows the reminder's part (also when the PDF
-  failed, and in a plain browser), so if the share sheet was closed, tapping Download PDF again
-  makes the same part; it still asks Light or Dark.
+- The reminder's PDF covers all transactions (the range the Overview opens with; the owner
+  confirmed it on 2026-11-29). If it cannot be made, the page says "Couldn't make the PDF, so
+  nothing was sent. Try again from Overview." with the reason, and no app opens. A reload or Back
+  afterwards makes and sends nothing again. In a plain browser it only says "Send PDF from a
+  reminder works in the Plannr app on the phone. Here, use Download PDF." Overview's PDF section
+  then shows the reminder's part (also when the PDF failed, and in a plain browser), so if the
+  share sheet was closed, tapping Download PDF again makes the same part; it still asks Light or
+  Dark.
 - For the owner to confirm (`docs/share-and-reminder-pdf-plan.md`, section 10): the button on
-  every daily report reminder rather than only when a target is set, all transactions as the
-  range, and the Whole overview, Light PDF when a reminder's part or theme is unknown.
+  every daily report reminder rather than only when a target is set, and the Whole overview,
+  Light PDF when a reminder's part or theme is unknown. (The range is decided: the owner confirmed
+  it on 2026-11-29, decision 2.)
 
 ### Changed
 - **Reminder data.** The `daily_report_times` setting holds a list of `{ time, part, theme }`. A

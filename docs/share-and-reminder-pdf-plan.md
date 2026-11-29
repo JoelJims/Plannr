@@ -17,7 +17,7 @@ Left:
   round, after its backups, certificate check, `adb -d install -r` and C1. Until then it runs on
   the emulator or a test device with test data.
 - **The owner's confirmation** of the choices made in the build (section 10, under Decided in the
-  build).
+  build). The range (all transactions) was confirmed on 2026-11-29 and is now under Decided.
 - **Step 9, desktop**, later: only after Phase 4 step 4.2 exists (section 6).
 
 Built on 2026-11-25:
@@ -332,6 +332,22 @@ Decided:
 - **The reminder data change is one-way** (owner, 2026-11-29, decision 1): the reminders are saved
   as `{ time, part, theme }`, which a build without this change reads as no reminders, so there is
   no going back to older builds. Accepted as built; no migration back.
+- **The range is all transactions** (owner, 2026-11-29, decision 2): confirmed as built. It is the
+  range Overview opens with (Download PDF does the same when no range is chosen). A today-only
+  range would be a new choice per reminder. (Until then it was one of the choices for the owner to
+  confirm, below.)
+- **A notification already in the shade that no longer fits goes by itself** (owner, 2026-11-29,
+  decision 3). A daily report reminder whose PDF or Theme changed on Home, or that was removed,
+  loses its shown notification (`removeDeliveredNotifications`; `cancel()` alone keeps it).
+  The ids are slots by position, so removing a time, or adding an earlier one, also removes the
+  later reminders' shown notifications; an unchanged reminder keeps its. The backup reminder
+  (id 201) goes once a backup is made on Data Backup, and when Home finds a backup no longer
+  overdue. Never asks for permission; a failed removal changes nothing else. `public/notifications.js`.
+- **When scheduling the reminders again fails** (owner, 2026-11-29, decision 4), Home says
+  "Couldn't update your reminders. Please close Plannr completely and open it again."
+- **A full storage** (owner, 2026-11-29, decision 5) says Plannr has run out of storage space, the
+  same on every platform (`STORAGE_FULL` in `request-rules.js`). Not part of this plan; recorded
+  here with the other decisions of that day.
 
 Decided in the build (2026-11-28), for the owner to confirm:
 - **Send PDF on every daily report reminder** (this was the open question: only when a target is
@@ -340,8 +356,6 @@ Decided in the build (2026-11-28), for the owner to confirm:
   works with no set-up and never leaves a button that does nothing. The other choice, the button
   only when WhatsApp or Email is set, would need `notifications.js` to read the share settings when
   it schedules, and to schedule again whenever they change.
-- **The range is all transactions**, the range Overview opens with (Download PDF does the same when
-  no range is chosen). A today-only range would be a new choice per reminder.
 - **An unknown or missing part or theme** (in `?send`, or in a reminder scheduled by an older
   version) gives the Whole overview, Light PDF, so a tap always makes something.
   `PUT /api/notification-times` still refuses unknown values.
