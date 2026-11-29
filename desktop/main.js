@@ -70,10 +70,12 @@ async function start() {
 
   // The link rules (security.js linkAction): own pages open in this window, http(s) links in the
   // system browser, everything else is blocked. In self-test mode no real browser may ever open:
-  // outside links go to a recorder instead, and the self-test checks what it holds.
+  // outside links go to a recorder instead, and the self-test checks what it holds. Every blocked
+  // address is logged with why (scheme and host only); the recorder keeps those lines too.
   const outsideLinks = selfTest ? linkRecorder() : null;
   const openExternal = outsideLinks ? outsideLinks.open : (url) => shell.openExternal(url);
-  app.on('web-contents-created', (_event, contents) => lockDownContents(contents, { openExternal }));
+  const log = outsideLinks ? outsideLinks.log : (message) => console.warn(message);
+  app.on('web-contents-created', (_event, contents) => lockDownContents(contents, { openExternal, log }));
 
   const win = new BrowserWindow(windowOptions(PRELOAD));
   win.once('ready-to-show', () => win.show());

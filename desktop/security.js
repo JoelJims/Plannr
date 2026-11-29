@@ -37,15 +37,29 @@ export const allowRequest = (url) => typeof url === 'string' && url.startsWith('
 // Chromium hands the handlers canonical URLs, which never hold spaces or control characters; a
 // string that does could be read one way here and another way by the program that opens it, so it
 // is blocked.
-export function linkAction(url) {
-  if (typeof url !== 'string' || /[\u0000- \u007f]/.test(url)) return 'block';
+export const linkAction = (url) => linkDecision(url).action;
+
+/** linkAction with the reason for a block: { action, reason } (reason only when action is 'block'). */
+export function linkDecision(url) {
+  const block = (reason) => ({ action: 'block', reason });
+  if (typeof url !== 'string') return block('it is not a valid absolute address');
+  if (/[\u0000- \u007f]/.test(url)) return block('it has spaces or control characters in it');
   let u;
-  try { u = new URL(url); } catch { return 'block'; }
-  if (u.username !== '' || u.password !== '') return 'block';
+  try { u = new URL(url); } catch { return block('it is not a valid absolute address'); }
+  if (u.username !== '' || u.password !== '') return block('it has a user name or password in it');
   // u.host includes any port, so app://plannr:8080/ is blocked as well.
-  if (u.protocol === 'app:') return u.host === 'plannr' ? 'app' : 'block';
-  if (u.protocol === 'http:' || u.protocol === 'https:') return u.hostname !== '' ? 'external' : 'block';
-  return 'block';
+  if (u.protocol === 'app:') return u.host === 'plannr' ? { action: 'app' } : block("it is another app: address, not one of Plannr's own pages");
+  if (u.protocol === 'http:' || u.protocol === 'https:') return u.hostname !== '' ? { action: 'external' } : block('it has no host');
+  return block(`${u.protocol} addresses are never opened`);
+}
+
+// What a log line may say about an address: its scheme and host (with any port), never a user
+// name, password, path, query or fragment, which can hold a password or personal data.
+export function describeUrl(url) {
+  if (typeof url !== 'string') return '(not a valid address)';
+  let u;
+  try { u = new URL(url); } catch { return '(not a valid address)'; }
+  return u.host ? `${u.protocol}//${u.host}` : u.protocol;
 }
 
 // Hand a link to the system browser. If that fails (no browser, the system refuses), the app window
@@ -63,20 +77,27 @@ function openOutside(openExternal, url) {
 /**
  * The link rules (linkAction) on a window's contents. `openExternal` opens a URL in the system
  * browser: shell.openExternal in the app, a recorder in the self-test, so no real browser opens there.
+ * `log` gets one line for every address the rules block, with why (default: console.warn). The line
+ * names only the address's scheme and host (describeUrl).
  */
-export function lockDownContents(contents, { openExternal } = {}) {
+export function lockDownContents(contents, { openExternal, log = (message) => console.warn(message) } = {}) {
   if (typeof openExternal !== 'function') {
     throw new TypeError('lockDownContents needs openExternal (shell.openExternal, or the self-test recorder).');
   }
+  if (typeof log !== 'function') throw new TypeError('lockDownContents: log must be a function.');
+  const blocked = (what, url, reason) => {
+    try { log(`Plannr: blocked ${what} to ${describeUrl(url)}, because ${reason}.`); } catch { /* a log that fails changes nothing */ }
+  };
   // will-navigate (a link click, location.href = ...) and will-redirect: an own page goes ahead in
   // this window; anything else is stopped, and an http(s) link goes to the system browser instead.
   // The URL is on the event; the second argument is Electron's deprecated copy of it.
   const onNavigate = (event, deprecatedUrl) => {
     const url = event && typeof event.url === 'string' ? event.url : deprecatedUrl;
-    const action = linkAction(url);
+    const { action, reason } = linkDecision(url);
     if (action === 'app') return;
     event.preventDefault();
     if (action === 'external') openOutside(openExternal, url);
+    else blocked('a link', url, reason);
   };
   contents.on('will-navigate', onNavigate);
   contents.on('will-redirect', onNavigate);
@@ -85,12 +106,14 @@ export function lockDownContents(contents, { openExternal } = {}) {
   // as a plain link would (a page can already go to its own pages with location.href, so this
   // allows nothing new); an http(s) link goes to the system browser; anything else does nothing.
   contents.setWindowOpenHandler(({ url } = {}) => {
-    const action = linkAction(url);
+    const { action, reason } = linkDecision(url);
     if (action === 'app') {
       // After the handler has answered, so the load does not run inside Chromium's window-open call.
       Promise.resolve().then(() => contents.loadURL(url)).catch((e) => console.error('Plannr: the page could not be opened:', e && e.message));
     } else if (action === 'external') {
       openOutside(openExternal, url);
+    } else {
+      blocked('window.open', url, reason);
     }
     return { action: 'deny' };
   });

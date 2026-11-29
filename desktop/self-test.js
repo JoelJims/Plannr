@@ -40,10 +40,18 @@ const LINKS = {
 /**
  * Stands in for shell.openExternal in self-test mode (main.js): it records the URL and opens
  * nothing, so the self-test can follow outside links without a real browser ever opening.
+ * `log` is the link rules' log in self-test mode: it keeps each line (and still prints it), so a
+ * step can check why something was blocked.
  */
 export function linkRecorder() {
   const opened = [];
-  return { opened, open: async (url) => { opened.push(String(url)); } };
+  const logged = [];
+  return {
+    opened,
+    open: async (url) => { opened.push(String(url)); },
+    logged,
+    log: (message) => { logged.push(String(message)); console.warn(message); },
+  };
 }
 
 /** process.argv -> { mode: null } (no self-test) | { mode: 'write'|'verify' } | { error }. */

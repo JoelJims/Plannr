@@ -52,26 +52,79 @@ test('linkAction: own pages stay in the app, http(s) goes to the system browser,
   for (const url of BLOCKED) assert.equal(linkAction(url), 'block', `blocked: ${JSON.stringify(url)}`);
 });
 
-// The window's contents, as far as lockDownContents uses them: it records the handlers and loads.
-function fakeContents() {
-  const c = { handlers: {}, openHandler: null, loaded: [] };
-  c.on = (event, fn) => { c.handlers[event] = fn; return c; };
-  c.setWindowOpenHandler = (fn) => { c.openHandler = fn; };
-  c.loadURL = async (url) => { c.loaded.push(url); };
-  return c;
-}
-// Electron's navigation event: the URL is on the event (the second argument is deprecated).
-const navEvent = (url) => {
-  const e = { url, defaultPrevented: false, preventDefault() { e.defaultPrevented = true; } };
+// Electron's navigation event (Electron 45, node_modules/electron/electron.d.ts:
+// WebContentsWillNavigateEventParams and its siblings): the URL and isMainFrame are on the event;
+// the arguments after it are deprecated copies.
+const navEvent = (url, { isMainFrame = true } = {}) => {
+  const e = { url, isMainFrame, isSameDocument: false, frame: null, initiator: null, defaultPrevented: false, preventDefault() { e.defaultPrevented = true; } };
   return e;
 };
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function lockedDown(lockDownContents, openExternal) {
+// The window's contents, as far as lockDownContents uses them. It records every listener (like an
+// EventEmitter, several per event) and calls them the way Electron 45 does; the order was checked in
+// a real window:
+//   - a navigation the page starts (a link, location.href, a form, <meta refresh>, history.forward()):
+//     'will-frame-navigate' for any frame, then, for the main frame only and unless stopped,
+//     'will-navigate'. Electron sends neither for webContents.loadURL;
+//   - a server redirect, in any frame and for any navigation (loadURL too): 'will-redirect';
+//   - window.open, target="_blank" and a form with target="_blank": the window-open handler, and
+//     'did-create-window' only when it answers allow;
+//   - a <webview> about to attach: 'will-attach-webview' (preventDefault destroys it).
+function fakeWindow() {
+  const w = { destroyed: false, closed: false };
+  w.destroy = () => { w.destroyed = true; };
+  w.close = () => { w.closed = true; };
+  return w;
+}
+function fakeContents() {
+  const listeners = {};
+  const c = { listeners, openHandler: null, loaded: [] };
+  c.on = (event, fn) => { (listeners[event] = listeners[event] || []).push(fn); return c; };
+  c.emit = (event, ...args) => { for (const fn of listeners[event] || []) fn(...args); };
+  // handlers[event]: one function that calls every listener of that event (undefined if none).
+  c.handlers = new Proxy({}, { get: (_t, event) => (listeners[event] ? (...args) => c.emit(event, ...args) : undefined) });
+  c.setWindowOpenHandler = (fn) => { c.openHandler = fn; };
+  c.loadURL = async (url) => { c.loaded.push(url); };
+  c.pageNavigates = (url, { mainFrame = true } = {}) => {
+    const frameEvent = navEvent(url, { isMainFrame: mainFrame });
+    c.emit('will-frame-navigate', frameEvent);
+    if (frameEvent.defaultPrevented) return 'stopped';
+    if (!mainFrame) return 'goes ahead';
+    const e = navEvent(url);
+    c.emit('will-navigate', e, url, false, true, 1, 1);
+    return e.defaultPrevented ? 'stopped' : 'goes ahead';
+  };
+  c.redirects = (url, { mainFrame = true } = {}) => {
+    const e = navEvent(url, { isMainFrame: mainFrame });
+    c.emit('will-redirect', e, url, false, mainFrame, 1, 1);
+    return e.defaultPrevented ? 'stopped' : 'goes ahead';
+  };
+  c.windowOpen = (details) => {
+    const answer = c.openHandler(details);
+    if (!answer || answer.action !== 'allow') return { answer, window: null };
+    const window = fakeWindow();
+    c.emit('did-create-window', window, { url: details.url, frameName: details.frameName || '', options: {}, disposition: details.disposition });
+    return { answer, window };
+  };
+  c.attachWebview = (params) => {
+    const e = navEvent(undefined);
+    const webPreferences = {};
+    c.emit('will-attach-webview', e, webPreferences, params);
+    return e.defaultPrevented ? 'destroyed' : 'attached';
+  };
+  return c;
+}
+
+function lockedDown(lockDownContents, openExternal, log) {
   const contents = fakeContents();
   const opened = [];
-  lockDownContents(contents, { openExternal: openExternal || ((url) => { opened.push(url); return Promise.resolve(); }) });
-  return { contents, opened };
+  const logged = [];
+  lockDownContents(contents, {
+    openExternal: openExternal || ((url) => { opened.push(url); return Promise.resolve(); }),
+    log: log || ((message) => { logged.push(String(message)); }),
+  });
+  return { contents, opened, logged };
 }
 
 for (const event of ['will-navigate', 'will-redirect']) {
@@ -145,4 +198,63 @@ test('link handlers: a failing system browser does not break the window; openExt
   for (const options of [undefined, {}, { openExternal: 'yes' }]) {
     assert.throws(() => lockDownContents(fakeContents(), options), /openExternal/, JSON.stringify(options));
   }
+});
+
+test('a blocked link is logged with why; the log names only the scheme and host, never a password, path or query', async () => {
+  const { lockDownContents, describeUrl } = await importSecurity();
+  assert.equal(typeof describeUrl, 'function', 'security.js exports describeUrl');
+  const { contents, opened, logged } = lockedDown(lockDownContents);
+  assert.equal(contents.pageNavigates('mailto:someone@example.com?subject=hello'), 'stopped');
+  assert.equal(contents.pageNavigates('https://user:hunter2@example.com/private/path?token=abc#frag'), 'stopped');
+  assert.equal(contents.pageNavigates('file:///C:/Users/someone/notes.txt'), 'stopped');
+  assert.equal(contents.pageNavigates('app://plannr.evil/home.html?x=1'), 'stopped');
+  assert.equal(contents.pageNavigates('not a url'), 'stopped');
+  assert.deepEqual(contents.windowOpen({ url: 'javascript:alert(1)', disposition: 'new-window' }).answer, { action: 'deny' });
+  assert.deepEqual(contents.windowOpen({ url: 'https://:hunter2@example.com/x?y=2', disposition: 'new-window' }).answer, { action: 'deny' });
+  await settle();
+  assert.deepEqual(opened, [], 'nothing blocked is opened');
+  assert.equal(logged.length, 7, logged.join('\n'));
+  for (const line of logged) assert.match(line, /^Plannr: blocked /, line);
+  assert.match(logged[0], /mailto:.*never opened/);
+  assert.match(logged[1], /https:\/\/example\.com\b.*user name or password/);
+  assert.match(logged[2], /file:.*never opened/);
+  assert.match(logged[3], /app:\/\/plannr\.evil\b.*not one of Plannr's own pages/);
+  assert.match(logged[4], /not a valid/);
+  assert.match(logged[5], /window\.open.*javascript:/);
+  assert.match(logged[6], /window\.open.*https:\/\/example\.com\b.*user name or password/);
+  for (const line of logged) {
+    assert.doesNotMatch(line, /someone|hunter2|private|token|abc|frag|alert|subject|hello|notes|home\.html|x=1|y=2/, `only the scheme and host: ${line}`);
+  }
+
+  // describeUrl: the scheme and host (with its port), nothing else.
+  assert.equal(describeUrl('https://user:pw@example.com:8443/a/b?c=d#e'), 'https://example.com:8443');
+  assert.equal(describeUrl('mailto:someone@example.com'), 'mailto:');
+  assert.equal(describeUrl('file:///C:/x'), 'file:');
+  assert.equal(describeUrl('data:text/html,<b>x</b>'), 'data:');
+  assert.equal(describeUrl('app://plannr/home.html?x'), 'app://plannr');
+  for (const bad of ['not a url', '', null, undefined, 42]) assert.match(describeUrl(bad), /^\(not a valid address\)$/, String(bad));
+
+  // Own pages and http(s) links are not blocked, so they are not logged.
+  logged.length = 0;
+  assert.equal(contents.pageNavigates('app://plannr/cash-flow.html'), 'goes ahead');
+  assert.equal(contents.pageNavigates('https://example.com/help'), 'stopped');
+  contents.windowOpen({ url: 'https://example.com/help', disposition: 'foreground-tab' });
+  contents.windowOpen({ url: 'app://plannr/cash-flow.html', disposition: 'foreground-tab' });
+  await settle();
+  assert.deepEqual(logged, []);
+
+  // log must be a function when given; without it, a blocked link goes to console.warn.
+  assert.throws(() => lockDownContents(fakeContents(), { openExternal: () => {}, log: 'yes' }), /log/);
+  const warned = [];
+  const realWarn = console.warn;
+  console.warn = (...a) => warned.push(a.join(' '));
+  try {
+    const bare = fakeContents();
+    lockDownContents(bare, { openExternal: () => {} });
+    bare.pageNavigates('mailto:someone@example.com');
+  } finally {
+    console.warn = realWarn;
+  }
+  assert.equal(warned.length, 1, warned.join('\n'));
+  assert.match(warned[0], /^Plannr: blocked .*mailto:/);
 });

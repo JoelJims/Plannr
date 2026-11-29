@@ -242,6 +242,33 @@ test('main.js: an https link goes to the system browser (shell.openExternal); an
   }
 });
 
+test('main.js: a blocked link is logged with why (stderr), naming only its scheme; in self-test mode too', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plannr-desktop-ud-'));
+  const normal = runMain({ userData: path.join(tmp, 'normal'), link: 'mailto:someone@example.com?subject=hello' });
+  const self = runMain({ args: ['--self-test=write'], userData: path.join(tmp, 'self'), link: 'mailto:someone@example.com?subject=hello' });
+  const outside = runMain({ userData: path.join(tmp, 'outside'), link: 'https://example.com/help' });
+  try {
+    for (const r of [normal, self]) {
+      assert.deepEqual(r.rec.navigations, [{ url: 'mailto:someone@example.com?subject=hello', prevented: true }]);
+      assert.match(r.stderr, /Plannr: blocked .*mailto:.*never opened/, r.stderr);
+      assert.doesNotMatch(r.stderr, /someone|subject|hello/, 'the log names the scheme, not the address');
+    }
+    assert.doesNotMatch(outside.stderr, /Plannr: blocked/, 'an http(s) link is opened outside, not blocked');
+  } finally {
+    for (const r of [normal, self, outside]) fs.rmSync(r.dir, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  // The self-test's recorder keeps what was logged, so the self-test can check why a link was blocked.
+  const { linkRecorder } = await importDesktop('self-test.js');
+  const recorder = linkRecorder();
+  assert.deepEqual(recorder.logged, []);
+  assert.equal(typeof recorder.log, 'function');
+  const realWarn = console.warn;
+  console.warn = () => {};
+  try { recorder.log('Plannr: blocked a link to mailto: (will-navigate): mailto: addresses are never opened'); } finally { console.warn = realWarn; }
+  assert.deepEqual(recorder.logged, ['Plannr: blocked a link to mailto: (will-navigate): mailto: addresses are never opened']);
+});
+
 test('main.js: in self-test mode an outside link goes to a recorder, never to shell.openExternal', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plannr-desktop-ud-'));
   const self = runMain({ args: ['--self-test=write'], userData: path.join(tmp, 'self'), link: 'https://example.com/help' });
