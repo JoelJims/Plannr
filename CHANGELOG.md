@@ -20,6 +20,25 @@ next versionCode, when the owner builds the release. User notes: `docs/release-n
 The owner decided five open points on 2026-11-29; each change is its own commit, with a test that
 failed on the code before it. Not released.
 
+### Added
+- **A notification that no longer fits leaves the notification shade by itself** (decision 3).
+  On Home, a daily report reminder whose PDF or Theme changes loses its notification if it is
+  already showing (its Send PDF would make the old PDF). Removing a time removes that reminder's
+  notification and the later reminders' (the ids are 101–105 by position, so each later reminder
+  moves up one), and adding an earlier time removes the later reminders' (each moves down one). A
+  reminder that did not change keeps its notification; a time added at the end removes nothing.
+- The backup reminder (id 201) leaves the shade once a backup is made on Data Backup: the JSON
+  backup, the encrypted backup, and the safety backups that record a backup (the Ledger List
+  import's and the storage move's). Home also removes it whenever a backup is no longer overdue
+  (or the reminder is off). A CSV export removes nothing.
+- How: the plugin's `removeDeliveredNotifications`, by id (`public/notifications.js`;
+  `cancel()` alone only stops what is still to come). It never asks for permission. If removing
+  fails, nothing else changes: the change or the backup is still saved and the page says so. In a
+  plain browser it does nothing.
+- Known limit: only an encrypted backup counts for the backup reminder, so after a JSON backup,
+  while an encrypted one is still overdue, Home shows the backup reminder again the next time it
+  opens.
+
 ### Changed
 - **Full storage.** A save, import or restore that hits a full storage now says "Plannr has run
   out of storage space." on every platform: the phone and the dev server answer the same constant
@@ -30,6 +49,12 @@ failed on the code before it. Not released.
   close Plannr completely and open it again." (decision 4). Before, it said "Saved, but the
   reminders could not be set again, so they may not come. Change it again, or close Plannr (swipe
   it away) and open it again."
+
+### Tests
+- `test/notifications.test.js` (which ids are removed for a change, a removal and an added time;
+  the backup reminder; a failed removal; a plain browser), `npm run test:share-settings` (Home, with
+  the recording stand-in) and `npm run test:backup-shade` (new, `test-ui/ws5a-backup-shade.js`:
+  the Data Backup paths and Home's backup reminder).
 
 ## In review — the reminder's Send PDF (branch `ws4-d-remind-send`, built on `ws2-c-share`)
 

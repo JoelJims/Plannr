@@ -1,0 +1,162 @@
+// The backup reminder already in the notification shade goes once a backup is made
+// (npm run test:backup-shade). The owner's decision 3 (2026-11-29).
+//
+// In a real browser against server.js on a temp database (test/helpers.js). As in
+// test-ui/ws2c-share-settings.js, /notifications.js is served with its two imports replaced by
+// stand-ins on window.__ln: a native platform, and a LocalNotifications that records its calls. The
+// rest of the page is a plain browser, so a file is saved by the browser download (saveFiles in
+// public/data-backup.html), the same function the phone's share-sheet path ends in.
+// Checks, on the Data Backup page: the JSON backup, the encrypted backup and the Ledger List
+// import's automatic safety backup each remove the backup reminder (id 201) from the shade, once the
+// file is saved; the CSV exports (not backups) remove nothing; a failed removal does not fail the
+// backup. On Home: while a backup is overdue the reminder is shown (not removed); once it is no
+// longer overdue, Home removes it. In a plain browser nothing breaks. Nothing is sent anywhere.
+const H = require('../test/helpers');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+let failures = 0;
+const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${name}${detail ? ' — ' + detail : ''}`); if (!ok) failures++; };
+const PASS = 'backup-shade-passphrase';
+
+(async () => {
+  const base = (await H.startApp()).base;
+  H.db.prepare("DELETE FROM settings WHERE key IN ('last_encrypted_export_at', 'backup_reminder_days')").run();
+  const browser = await chromium.launch();
+  try {
+    // ---- The app: notifications.js with the recording stand-ins ----
+    const ctx = await browser.newContext({ acceptDownloads: true });
+    await ctx.addInitScript(() => {
+      const calls = [];
+      const ln = {
+        calls,
+        failRemoves: 0,
+        async registerActionTypes() { calls.push('registerActionTypes'); },
+        async cancel(o) { calls.push('cancel ' + JSON.stringify(o.notifications.map((n) => n.id))); },
+        async checkPermissions() { calls.push('checkPermissions'); return { display: 'granted' }; },
+        async requestPermissions() { calls.push('requestPermissions'); return { display: 'granted' }; },
+        async checkExactNotificationSetting() { return { exact_alarm: 'granted' }; },
+        async changeExactNotificationSetting() { return { exact_alarm: 'granted' }; },
+        async schedule(o) { calls.push('schedule ' + JSON.stringify(o.notifications.map((n) => n.id))); return { notifications: [] }; },
+        async removeDeliveredNotifications(o) {
+          const ids = o.notifications.map((n) => n.id);
+          if (ln.failRemoves > 0) { ln.failRemoves--; calls.push('removeDelivered:rejected'); throw new Error('stand-in removeDeliveredNotifications() failed'); }
+          calls.push('removeDelivered ' + JSON.stringify(ids));
+        },
+        addListener() { return Promise.resolve({ remove: async () => {} }); },
+      };
+      window.__ln = { Capacitor: { isNativePlatform: () => true }, LocalNotifications: ln };
+    });
+    const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'notifications.js'), 'utf8')
+      .replace(/^import \{ Capacitor \} from '@capacitor\/core';\r?$/m, 'const { Capacitor } = window.__ln;')
+      .replace(/^import \{ LocalNotifications \} from '@capacitor\/local-notifications';\r?$/m, 'const { LocalNotifications } = window.__ln;');
+    check('notifications.js is served with both imports replaced by the stand-ins', !/^import /m.test(src));
+    await ctx.route((url) => url.pathname === '/notifications.js', (route) => route.fulfill({ contentType: 'text/javascript', body: src }));
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('dialog', (d) => d.accept()); // the Ledger List import's "Replace the ledger category list?"
+
+    const calls = () => page.evaluate(() => window.__ln.LocalNotifications.calls.slice());
+    const reset = () => page.evaluate(() => { window.__ln.LocalNotifications.calls.length = 0; });
+    const removals = async () => (await calls()).filter((c) => c.startsWith('removeDelivered'));
+    // A message box that has finished: shown with a type (success, error or info).
+    const done = (id) => page.waitForFunction((x) => /\bshow\b/.test(document.getElementById(x).className) && !/\binfo\b/.test(document.getElementById(x).className), id, { timeout: 30000 }).catch(() => {});
+    const cls = (id) => page.$eval('#' + id, (el) => el.className);
+    const status = async () => (await H.get('/api/backup/reminder')).json;
+
+    // ---- Home while a backup is overdue: the reminder is shown, nothing removed ----
+    await page.goto(`${base}/home.html`, { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => window.__ln.LocalNotifications.calls.some((c) => c.startsWith('schedule [201]')), null, { timeout: 10000 }).catch(() => {});
+    let c = await calls();
+    check('Home, never backed up (overdue): the backup reminder is shown, and not removed', c.includes('schedule [201]') && !c.some((x) => x.startsWith('removeDelivered')), c.join(', '));
+
+    await page.goto(`${base}/data-backup.html`, { waitUntil: 'networkidle' });
+
+    // ---- The JSON backup ----
+    await reset();
+    let [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }).catch(() => null), page.click('#downloadJsonBtn')]);
+    await done('jsonMsg');
+    check('the JSON backup is saved', !!dl && /^plannr-backup-.*\.json$/.test(dl.suggestedFilename()) && /\bsuccess\b/.test(await cls('jsonMsg')), dl ? dl.suggestedFilename() : 'no download');
+    check('…and the backup reminder (201) is removed from the shade', JSON.stringify(await removals()) === '["removeDelivered [201]"]', (await calls()).join(', '));
+    check('…without asking for permission', !(await calls()).some((x) => /Permissions/.test(x)), (await calls()).join(', '));
+
+    // ---- The CSV exports are not backups: nothing is removed ----
+    await reset();
+    await page.click('#downloadCsvBtn');
+    await done('csvMsg');
+    check('the CSV export (for Excel) removes nothing', /\bsuccess\b/.test(await cls('csvMsg')) && (await removals()).length === 0, `${await cls('csvMsg')} / ${(await calls()).join(', ')}`);
+    await reset();
+    [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }).catch(() => null), page.click('#downloadLedgerCsvBtn')]);
+    await done('ledgerCsvMsg');
+    check('the Ledger List CSV export removes nothing', !!dl && (await removals()).length === 0, (await calls()).join(', '));
+
+    // ---- A removal that fails does not fail the backup ----
+    await page.evaluate(() => { window.__ln.LocalNotifications.failRemoves = 1; });
+    await reset();
+    [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }).catch(() => null), page.click('#downloadJsonBtn')]);
+    await done('jsonMsg');
+    check('a removal that fails: the JSON backup is still saved and says so', !!dl && (await calls()).includes('removeDelivered:rejected') && /\bsuccess\b/.test(await cls('jsonMsg')),
+      `${await cls('jsonMsg')} / ${(await calls()).join(', ')}`);
+
+    // ---- The encrypted backup (it records the backup) ----
+    check('before the encrypted backup, a backup is overdue', (await status()).overdue === true, JSON.stringify(await status()));
+    await reset();
+    await page.fill('#encExportPass', PASS);
+    await page.fill('#encExportPass2', PASS);
+    [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }).catch(() => null), page.click('#encExportBtn')]);
+    await done('encExportMsg');
+    check('the encrypted backup is saved and recorded (no longer overdue)', !!dl && /\.db\.enc$/.test(dl.suggestedFilename()) && /\bsuccess\b/.test(await cls('encExportMsg')) && (await status()).overdue === false,
+      `${dl ? dl.suggestedFilename() : 'no download'} / ${JSON.stringify(await status())}`);
+    check('…and the backup reminder (201) is removed from the shade', JSON.stringify(await removals()) === '["removeDelivered [201]"]', (await calls()).join(', '));
+
+    // ---- The Ledger List import's automatic safety backup (encrypted, recorded) ----
+    // Stopped at "Confirm you have the safety backup" (Cancel): the safety backup is saved by then,
+    // and nothing is imported.
+    await reset();
+    await page.setInputFiles('#ledgerCsvFile', { name: 'ledger-list.csv', mimeType: 'text/csv', buffer: Buffer.from('code,name\n') });
+    await page.fill('#ledgerCsvBackupPass', PASS);
+    await page.fill('#ledgerCsvBackupPass2', PASS);
+    [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }).catch(() => null), page.click('#importLedgerCsvBtn')]);
+    await page.waitForSelector('.pl-confirm-backdrop:not([hidden]) [data-plc="cancel"]', { timeout: 30000 }).catch(() => {});
+    c = await calls();
+    check('the Ledger List import\'s safety backup is saved, and the backup reminder (201) is removed', !!dl && /\.db\.enc$/.test(dl.suggestedFilename()) && JSON.stringify(c.filter((x) => x.startsWith('removeDelivered'))) === '["removeDelivered [201]"]',
+      `${dl ? dl.suggestedFilename() : 'no download'} / ${c.join(', ')}`);
+    await page.click('.pl-confirm-backdrop:not([hidden]) [data-plc="cancel"]').catch(() => {});
+    await page.waitForFunction(() => /Import cancelled/.test(document.getElementById('ledgerCsvMsg').textContent), null, { timeout: 10000 }).catch(() => {});
+    check('…(the import itself was cancelled at the confirmation)', /Import cancelled/.test(await page.textContent('#ledgerCsvMsg')), await page.textContent('#ledgerCsvMsg'));
+
+    // ---- Home once a backup is no longer overdue: the shown reminder is removed ----
+    await reset();
+    await page.goto(`${base}/home.html`, { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => window.__ln.LocalNotifications.calls.some((x) => x.startsWith('removeDelivered')), null, { timeout: 10000 }).catch(() => {});
+    c = await calls();
+    check('Home, backed up (not overdue): the backup reminder is cancelled and removed from the shade, not shown again',
+      c.includes('cancel [201]') && c.includes('removeDelivered [201]') && !c.includes('schedule [201]') && c.indexOf('cancel [201]') < c.indexOf('removeDelivered [201]'), c.join(', '));
+    check('…without asking for permission', !c.includes('requestPermissions'), c.join(', '));
+    check('the app: no page errors', errors.length === 0, errors.join(' | '));
+    await ctx.close();
+
+    // ---- A plain browser: the same backups work, with no plugin at all ----
+    {
+      const plain = await browser.newContext({ acceptDownloads: true });
+      const p = await plain.newPage();
+      const errs = [];
+      p.on('pageerror', (e) => errs.push(e.message));
+      await p.goto(`${base}/data-backup.html`, { waitUntil: 'networkidle' });
+      const [d] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }).catch(() => null), p.click('#downloadJsonBtn')]);
+      await p.waitForFunction(() => /\bsuccess\b/.test(document.getElementById('jsonMsg').className), null, { timeout: 30000 }).catch(() => {});
+      check('plain browser: the JSON backup is saved and says so', !!d && /\bsuccess\b/.test(await p.$eval('#jsonMsg', (el) => el.className)));
+      check('plain browser: no page errors', errs.length === 0, errs.join(' | '));
+      await plain.close();
+    }
+  } catch (e) {
+    check('suite ran to the end', false, e.message);
+  } finally {
+    await browser.close();
+    await H.stopApp();
+  }
+  console.log(failures ? `\n${failures} check(s) failed` : '\nall backup-shade checks passed');
+  process.exit(failures ? 1 : 0);
+})();

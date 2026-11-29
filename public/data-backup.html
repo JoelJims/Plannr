@@ -543,6 +543,13 @@
       // fallback, after the download is triggered (there's nothing further to wait for). Best-effort: a
       // failed recording must never fail an otherwise-successful backup.
       const markBackupExported = () => fetch('/api/backup/mark-exported', { method: 'POST' }).catch(() => {});
+      // The owner's decision 3 (2026-11-29): once a backup is made, the backup reminder already in the
+      // notification shade (id 201) goes, at the same point: after an encrypted backup (recorded just
+      // above; this covers the Ledger List import's safety backup and the storage move's backup, which
+      // are saved here too) and after a JSON backup (plannr-backup-<date>.json). A CSV export is not a
+      // backup. notifications.js clearBackupReminder never asks for permission and is a no-op outside
+      // the app; a failure must never fail the backup either.
+      const clearBackupReminder = () => import('/notifications.js').then((n) => n.clearBackupReminder()).catch(() => {});
       async function saveFile(blob, fname, dialogTitle, msg) {
         return saveFiles([{ blob, fname }], dialogTitle, msg);
       }
@@ -564,6 +571,7 @@
 
         const names = items.map((it) => it.fname);
         const isBackup = names.some((n) => n.endsWith('.db.enc'));
+        const isJsonBackup = names.some((n) => /^plannr-backup-.*\.json$/.test(n));
         ok('starting save: ' + names.join(', '));
 
         let Capacitor;
@@ -583,6 +591,7 @@
           ok((items.length > 1 ? `browser download() triggered for ${items.length} files (your browser may ask to allow multiple downloads)` : 'browser download() triggered')
             + ' — cannot verify a file actually landed from in-page JS');
           if (isBackup) await markBackupExported();
+          if (isBackup || isJsonBackup) await clearBackupReminder();
           report('success');
           return;
         }
@@ -639,6 +648,7 @@
         } finally { clearTimeout(stillWaiting); }
         ok(uris.length > 1 ? `share sheet invoked with ${uris.length} files` : 'share sheet invoked');
         if (isBackup) await markBackupExported();
+        if (isBackup || isJsonBackup) await clearBackupReminder();
 
         report('success');
       }

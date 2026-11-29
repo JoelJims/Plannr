@@ -175,15 +175,73 @@ export async function onTimesChanged(times) {
   return { scheduled: true, exact }; // exact: false -> Home offers "Allow on-time reminders"
 }
 
+// The owner's decision 3 (2026-11-29): a notification already in the notification shade that no
+// longer fits is removed by itself. @capacitor/local-notifications 8.3.1, Android source
+// (node_modules/@capacitor/local-notifications/android/src/main/kotlin/.../localnotifications/):
+// - cancel() does not do it: it stops the alarm, and a notification already shown keeps its record,
+//   marked cancelled, and stays in the shade (LocalNotificationManager.kt 380-400).
+// - removeDeliveredNotifications({ notifications }) does (LocalNotificationsPlugin.kt 363-392): for
+//   each entry Android reads only `id` and `tag` (lines 375-376; an entry without an id is skipped)
+//   and calls NotificationManager.cancel(id), or cancel(tag, id) when there is a tag (377-381).
+//   The plugin shows every notification with notify(id, ...) and no tag (LocalNotificationManager.kt
+//   234, TimedNotificationPublisher.kt 41), so { id } is all Android needs. (The TypeScript type,
+//   dist/esm/definitions.d.ts 130 and 1051-1078, also lists title and body; Android never reads them.)
+// - It then forgets the stored record only when nothing is left to come (line 382,
+//   removeFromStorageIfRemovable, 439-444, and LocalNotificationManager.isSafeToForget, 525-528), so
+//   a daily reminder that is still scheduled keeps coming.
+// It asks for no permission. A failure (a native side without the method, or a rejection) is caught
+// here and changes nothing else: the reminder is still saved, the backup still made, and the page
+// says so as before. Answers the ids it removed ([] when nothing was removed).
+async function removeShown(ids) {
+  if (!ids.length) return [];
+  try {
+    await LocalNotifications.removeDeliveredNotifications({ notifications: ids.map((id) => ({ id })) });
+    return ids;
+  } catch { return []; }
+}
+
+// Which daily report reminders' shown notifications no longer fit after Home changed the list from
+// `before` to `after` (both as GET /api/notification-times answers them, sorted by time). A shown
+// notification has its slot's id (SLOT_IDS, by position in the list) and carries the PDF of the
+// reminder that was in that slot (extra). So a slot is stale when its reminder changed (time, part or
+// theme), or when the list no longer reaches it. Removing a time moves every later reminder up a
+// slot, and adding an earlier time moves them down, so those slots are stale too. A slot whose
+// reminder is the same keeps its notification: a still-correct reminder's notification is never removed.
+function staleReminderIds(before, after) {
+  const same = (a, b) => a.time === b.time && a.part === b.part && a.theme === b.theme;
+  return SLOT_IDS.filter((id, i) => i < before.length
+    && !(i < after.length && same(toReminder(before[i]), toReminder(after[i]))));
+}
+
+// Home calls this after a saved change to the reminders (an added time, a PDF or Theme change, a
+// removed time), before it schedules them again. Never throws, never asks for permission; a no-op
+// outside the app.
+export async function removeStaleReminders(before, after) {
+  if (!Capacitor.isNativePlatform()) return [];
+  let ids;
+  try { ids = staleReminderIds(before || [], after || []); } catch { return []; }
+  return removeShown(ids);
+}
+
+// Data Backup calls this once a backup is made (the JSON backup, the encrypted backup, and the
+// automatic safety backups that record a backup), so the backup reminder in the shade goes. Never
+// throws, never asks for permission; a no-op outside the app.
+export async function clearBackupReminder() {
+  if (!Capacitor.isNativePlatform()) return [];
+  return removeShown([BACKUP_REMINDER_ID]);
+}
+
 // Phase 15 — called on app start with the current overdue state (home.html computes it from
 // /api/backup/reminder). `daysSince` is null when not overdue (reminder off, or last export within
-// the configured window) — cancel and stop. Otherwise the literal string 'never' or a day count.
+// the configured window) — cancel, remove the one already shown (decision 3: cancel alone leaves it
+// in the shade), and stop. Otherwise the literal string 'never' or a day count: the new one is shown
+// in the old one's place (the same id).
 // Same rule as onAppStart above: launch is never the moment to prompt for permission — only fires if
 // already granted from an earlier "set a time" action; the in-app banner is the fallback otherwise.
 export async function checkBackupReminder(daysSince) {
   if (!Capacitor.isNativePlatform()) return;
   await LocalNotifications.cancel({ notifications: [{ id: BACKUP_REMINDER_ID }] });
-  if (daysSince == null) return;
+  if (daysSince == null) { await removeShown([BACKUP_REMINDER_ID]); return; }
   const perm = await LocalNotifications.checkPermissions();
   if (perm.display !== 'granted') return;
   const body = daysSince === 'never'

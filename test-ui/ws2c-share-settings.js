@@ -8,7 +8,10 @@
 // listed reminder can change its own; the choice is keyboard usable, labelled, has the same field
 // border as the other fields, and fits a 320 px phone (inside the screen, reachable, no sideways scroll).
 // And in the app, a reschedule that fails after a PDF change is said on screen and does not stop the
-// next change from being saved (public/home.html, the notifSaving queue).
+// next change from being saved (public/home.html, the notifSaving queue). And the owner's decision 3
+// (2026-11-29): a change, a removal or an added time removes exactly the reminders' notifications
+// already in the shade that no longer fit (removeDeliveredNotifications), keeps the others, and a
+// failed removal changes nothing else.
 const H = require('../test/helpers');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -167,6 +170,15 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
         const ln = {
           calls,
           failSchedules: 0,
+          // Decision 3: every removeDeliveredNotifications call's ids, in order; failRemoves rejects the next ones.
+          removed: [],
+          failRemoves: 0,
+          async removeDeliveredNotifications(o) {
+            const ids = o.notifications.map((n) => n.id);
+            if (ln.failRemoves > 0) { ln.failRemoves--; calls.push('removeDelivered:rejected'); throw new Error('stand-in removeDeliveredNotifications() failed'); }
+            ln.removed.push(ids);
+            calls.push('removeDelivered ' + JSON.stringify(ids));
+          },
           async registerActionTypes() { calls.push('registerActionTypes'); },
           async cancel() { calls.push('cancel'); },
           async checkPermissions() { calls.push('checkPermissions'); return { display: 'granted' }; },
@@ -201,7 +213,11 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
       const msgText = async () => ((await p.textContent('#notifMsg')) || '').trim();
       const row = (time) => p.locator(`#notifList li:has(select[data-time="${time}"])`);
 
+      const removedNow = () => p.evaluate(() => window.__ln.LocalNotifications.removed.slice());
+      const resetRemoved = () => p.evaluate(() => { window.__ln.LocalNotifications.removed.length = 0; });
+
       await p.evaluate(() => { window.__ln.LocalNotifications.failSchedules = 1; });
+      await resetRemoved();
       await clear();
       await row('07:30').locator('select.notif-theme').selectOption('light');
       await p.waitForFunction((t) => document.getElementById('notifMsg').textContent.trim() === t, RESCHEDULE_FAILED, { timeout: 5000 }).catch(() => {});
@@ -210,7 +226,13 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
         && await msgText() === RESCHEDULE_FAILED && await p.$eval('#notifMsg', (el) => el.classList.contains('error') && !el.hidden),
         `"${await msgText()}" / ${JSON.stringify(await reminders())}`);
       check('…(the stand-in did reject that schedule)', (await lnCalls()).includes('schedule:rejected'), (await lnCalls()).join(', '));
+      // Decision 3: the 7:30 reminder (slot 101) changed, so its notification already in the shade is
+      // removed, also when scheduling again fails afterwards; the 6:00 PM one (102) is unchanged and kept.
+      await p.waitForFunction(() => window.__ln.LocalNotifications.removed.length > 0, null, { timeout: 5000 }).catch(() => {});
+      check('in the app (decision 3): a reminder\'s Theme changed: its shown notification (101) is removed, the other one kept',
+        JSON.stringify(await removedNow()) === '[[101]]', JSON.stringify(await removedNow()));
 
+      await resetRemoved();
       await clear();
       await row('07:30').locator('select.notif-part').selectOption('pie');
       await p.waitForFunction(() => document.getElementById('notifMsg').textContent.trim() === 'Saved.', null, { timeout: 5000 }).catch(() => {});
@@ -219,6 +241,48 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
         `"${await msgText()}" / ${JSON.stringify(await reminders())}`);
       const lastDaily = (await lnCalls()).filter((c) => c.startsWith('schedule:daily')).pop() || '';
       check('…and the reminders are scheduled again with it', lastDaily.includes('{"openTarget":"overview","part":"pie","theme":"light"}'), lastDaily);
+      check('…and its shown notification (101) is removed', JSON.stringify(await removedNow()) === '[[101]]', JSON.stringify(await removedNow()));
+
+      // ---- Decision 3 (the owner, 2026-11-29): which shown reminders a change removes from the shade ----
+      // One action, then its result once Home has scheduled the reminders again (a removal comes
+      // before that): the ids removed, and the message.
+      const act = async (fn) => {
+        await p.evaluate(() => { const ln = window.__ln.LocalNotifications; ln.removed.length = 0; ln.mark = ln.calls.length; });
+        await clear();
+        await fn();
+        await p.waitForFunction(() => { const ln = window.__ln.LocalNotifications; return ln.calls.slice(ln.mark).some((c) => c.startsWith('schedule:daily')); }, null, { timeout: 5000 }).catch(() => {});
+        await p.waitForFunction(() => document.getElementById('notifMsg').textContent.trim() !== '', null, { timeout: 5000 }).catch(() => {});
+        return { removed: JSON.stringify(await removedNow()), msg: await msgText(), calls: await p.evaluate(() => { const ln = window.__ln.LocalNotifications; return ln.calls.slice(ln.mark); }) };
+      };
+      const listNow = async () => JSON.stringify((await reminders()).map((x) => x.time));
+
+      let r = await act(() => row('18:00').locator('select.notif-theme').selectOption('light'));
+      check('in the app (decision 3): the 6:00 PM reminder\'s Theme changed: only 102 is removed; 101 (unchanged) is kept',
+        r.removed === '[[102]]' && r.msg === 'Saved.' && await reminderOf('18:00') === JSON.stringify({ time: '18:00', part: 'full', theme: 'light' }), `${r.removed} / "${r.msg}"`);
+      check('…and nothing asked for permission', !r.calls.includes('requestPermissions'), r.calls.join(', '));
+
+      await p.evaluate(() => { window.__ln.LocalNotifications.failRemoves = 1; });
+      r = await act(() => row('18:00').locator('select.notif-part').selectOption('table'));
+      check('in the app (decision 3): a removal that fails is harmless: the change is saved, says "Saved." and is scheduled',
+        r.calls.includes('removeDelivered:rejected') && r.msg === 'Saved.' && r.calls.some((c) => c.startsWith('schedule:daily'))
+        && await reminderOf('18:00') === JSON.stringify({ time: '18:00', part: 'table', theme: 'light' }), `${r.calls.join(', ')} / "${r.msg}"`);
+
+      r = await act(() => p.click('#notifList .notif-del[data-time="07:30"]'));
+      check('in the app (decision 3): the first reminder deleted: 101 (gone) and 102 (the 6:00 PM one moved to 101) are removed',
+        r.removed === '[[101,102]]' && r.msg === 'Removed.' && await listNow() === '["18:00"]', `${r.removed} / "${r.msg}" / ${await listNow()}`);
+      check('…and nothing asked for permission', !r.calls.includes('requestPermissions'), r.calls.join(', '));
+
+      r = await act(async () => { await p.fill('#notifTimeInput', '07:30'); await p.click('#notifAddBtn'); });
+      check('in the app (decision 3): an earlier time added: the 6:00 PM reminder moves to 102, so 101 is removed',
+        r.removed === '[[101]]' && await listNow() === '["07:30","18:00"]', `${r.removed} / "${r.msg}" / ${await listNow()}`);
+
+      r = await act(() => p.click('#notifList .notif-del[data-time="18:00"]'));
+      check('in the app (decision 3): the last reminder deleted: only 102 is removed; 101 (unchanged) is kept',
+        r.removed === '[[102]]' && r.msg === 'Removed.' && await listNow() === '["07:30"]', `${r.removed} / "${r.msg}" / ${await listNow()}`);
+
+      r = await act(async () => { await p.fill('#notifTimeInput', '18:00'); await p.click('#notifAddBtn'); });
+      check('in the app (decision 3): a later time added at the end: nothing is removed',
+        r.removed === '[]' && !r.calls.some((c) => c.startsWith('removeDelivered')) && await listNow() === '["07:30","18:00"]', `${r.removed} / ${r.calls.join(', ')} / ${await listNow()}`);
       check('in the app: no page errors (no unhandled rejection)', errs.length === 0, errs.join(' | '));
       await ctx.close();
     }

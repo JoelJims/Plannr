@@ -390,6 +390,7 @@
       if (!val) { showNotifMsg('Pick a time first.', 'error'); return; }
       if (reminderTimes().includes(val)) { showNotifMsg('That time is already set.', 'error'); return; }
       if (notifReminders.length >= 5) { showNotifMsg('Up to 5 reminders — remove one first.', 'error'); return; }
+      const before = notifReminders; // the list the shown notifications came from (decision 3, below)
       const next = [...notifReminders, { time: val, part: notifPartInput.value, theme: notifThemeInput.value }].sort(byTime);
       const saved = await persistReminders(next);
       if (!saved) { showNotifMsg('Could not save — try again.', 'error'); return; }
@@ -398,6 +399,11 @@
       notifTimeInput.value = '';
       notifPartInput.value = 'full'; // the next reminder starts from the defaults again
       notifThemeInput.value = 'light';
+      // The owner's decision 3 (2026-11-29): an earlier time moves the later reminders to the next
+      // slot, so their notifications already in the shade no longer fit and go. Never asks for
+      // permission and never throws (notifications.js removeStaleReminders); a time added at the end
+      // removes nothing.
+      await notif.removeStaleReminders(before, notifReminders);
       const result = await notif.onTimesChanged(notifReminders); // the "user first sets a time" moment — may prompt for permission
       const { text, kind } = describeDegrade(result);
       showNotifMsg(text, kind);
@@ -428,6 +434,7 @@
       const key = sel.classList.contains('notif-part') ? 'part' : 'theme';
       const value = sel.value;
       notifSaving = notifSaving.then(async () => {
+        const before = notifReminders;
         const next = notifReminders.map((r) => (r.time === sel.dataset.time ? { ...r, [key]: value } : r));
         const saved = await persistReminders(next);
         if (!saved) {
@@ -438,6 +445,10 @@
         }
         notifReminders = saved;
         showNotifMsg('Saved.', 'info');
+        // Decision 3 (2026-11-29): this reminder's notification already in the shade carries the old
+        // PDF, so it goes; the other reminders' stay. Never asks, never throws, even when scheduling
+        // again fails below.
+        await notif.removeStaleReminders(before, notifReminders);
         // The scheduled notification carries its PDF, so reschedule it (never prompts for permission).
         try {
           await notif.onReminderPdfChanged(notifReminders);
@@ -465,11 +476,15 @@
     notifList.addEventListener('click', async (e) => {
       const del = e.target.closest('.notif-del');
       if (!del) return;
+      const before = notifReminders;
       const next = notifReminders.filter((r) => r.time !== del.dataset.time);
       const saved = await persistReminders(next);
       if (!saved) { showNotifMsg('Could not save — try again.', 'error'); return; }
       notifReminders = saved;
       renderNotifList();
+      // Decision 3 (2026-11-29): the removed reminder's notification already in the shade goes, and so
+      // do the later reminders' (each moved up a slot); the earlier ones stay. Never asks, never throws.
+      await notif.removeStaleReminders(before, notifReminders);
       await notif.onTimesChanged(notifReminders); // cancel-and-reschedule from the new (shorter) list; never prompts on removal
       if (!notifReminders.length) notifExactBtn.hidden = true;
       showNotifMsg('Removed.', 'info');
