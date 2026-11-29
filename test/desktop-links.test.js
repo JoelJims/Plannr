@@ -23,6 +23,8 @@ const OUTSIDE = [
   'http://example.com/page',
   'https://example.com:8443/x',
   'https://xn--80ak6aa92e.com/',
+  // ALWAYS the system browser, whatever the host: a local address too, and any letter case.
+  'http://localhost:3000/', 'http://127.0.0.1/', 'https://[::1]/', 'HTTPS://EXAMPLE.COM/',
 ];
 const BLOCKED = [
   // Another app: host, a port, a user name, no host, another scheme that only looks alike.
@@ -31,7 +33,8 @@ const BLOCKED = [
   'app://evil.example/?app://plannr/', 'appx://plannr/home.html', 'app2://plannr/',
   // Local files and pages made from script or data.
   'file:///etc/passwd', 'file://server/share/x', 'FILE:///x', 'javascript:alert(1)', 'JavaScript:alert(1)',
-  'data:text/html,<b>x</b>', 'blob:app://plannr/0b1c2d3e', 'about:blank', 'vbscript:x',
+  'data:text/html,<b>x</b>', 'blob:app://plannr/0b1c2d3e', 'about:blank', 'about:srcdoc', 'vbscript:x',
+  'filesystem:app://plannr/temporary/x', 'chrome-error://chromewebdata/', 'chrome-extension://abcdefghijklmnop/x',
   // Other programs and protocols.
   'mailto:someone@example.com', 'tel:+911234567890', 'sms:123', 'ftp://example.com/x', 'ws://example.com/',
   'wss://example.com/', 'chrome://settings', 'devtools://devtools/', 'smb://server/share', 'ms-settings:privacy',
@@ -326,6 +329,38 @@ test('window.open / target=_blank: never a new window; an own page loads in the 
   await settle();
   assert.deepEqual(opened, [], 'nothing blocked reaches the system browser');
   assert.deepEqual(contents.loaded, ['app://plannr/cash-flow.html'], 'nothing blocked loads in the window');
+});
+
+test('window.open: features, noopener, a name, the click disposition and a form POST change nothing', async () => {
+  const { lockDownContents } = await importSecurity();
+  const { contents, opened, logged } = lockedDown(lockDownContents);
+  // The details Electron 45 passes (HandlerDetails), as a real window gave them: window.open with
+  // 'noopener,noreferrer', with a name and size features, without a user gesture, a target="_blank"
+  // link (foreground-tab) and a <form method="post" target="_blank"> (postBody set).
+  const variants = [
+    { frameName: '', features: 'noopener,noreferrer', disposition: 'foreground-tab' },
+    { frameName: 'w1', features: 'width=300,height=200', disposition: 'new-window' },
+    { frameName: '', features: '', disposition: 'background-tab' },
+    { frameName: '', features: '', disposition: 'other' },
+    { frameName: '', features: '', disposition: 'foreground-tab', postBody: { data: [{ type: 'rawData', bytes: Buffer.from('q=x') }], contentType: 'application/x-www-form-urlencoded' } },
+  ];
+  for (const v of variants) {
+    const label = JSON.stringify({ ...v, postBody: !!v.postBody });
+    const outside = contents.windowOpen({ url: 'https://example.com/help', referrer: { url: '', policy: 'no-referrer' }, ...v });
+    assert.deepEqual(outside.answer, { action: 'deny' }, label);
+    assert.equal(outside.window, null, label);
+    assert.deepEqual(opened.splice(0), ['https://example.com/help'], `http(s) opens outside: ${label}`);
+    const own = contents.windowOpen({ url: 'app://plannr/cash-flow.html', ...v });
+    assert.deepEqual(own.answer, { action: 'deny' }, label);
+    const blocked = contents.windowOpen({ url: 'file:///C:/x', ...v });
+    assert.deepEqual(blocked.answer, { action: 'deny' }, label);
+    const withPassword = contents.windowOpen({ url: 'https://user:pw@example.com/', ...v });
+    assert.deepEqual(withPassword.answer, { action: 'deny' }, label);
+  }
+  await settle();
+  assert.deepEqual(opened, [], 'only the http(s) address was opened, once per window.open');
+  assert.deepEqual(contents.loaded, variants.map(() => 'app://plannr/cash-flow.html'), 'an own page loads in the same window (as a plain GET)');
+  assert.equal(logged.length, 2 * variants.length, logged.join('\n'));
 });
 
 test('link handlers: a failing system browser does not break the window; openExternal must be passed', async () => {
