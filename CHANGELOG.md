@@ -45,8 +45,10 @@ on `ws2-c-share`, merged in again (next section).
   Pie chart, Transaction table, Spending by Ledger) and **Theme** (Light, Dark); Whole overview and
   Light by default. A change is saved at once ("Saved.") and the reminders are scheduled again
   with it, without asking for any permission. If scheduling them again fails, the page says
-  "Saved, but the reminders could not be set again, so they may not come. Reopen Plannr to set
-  them again." and the next change is still saved.
+  "Saved, but the reminders could not be set again, so they may not come. Change it again, or
+  close Plannr (swipe it away) and open it again." and the next change is still saved (the next
+  PDF or Theme change schedules them again, and so does Home on a fresh start; coming back to
+  Plannr from the recent apps keeps the same page and does not).
 - The reminder's PDF covers all transactions (the range the Overview opens with). If it cannot be
   made, the page says "Couldn't make the PDF, so nothing was sent. Try again from Overview." with
   the reason, and no app opens. A reload or Back afterwards makes and sends nothing again. In a

@@ -160,7 +160,7 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
     // a native platform, and a LocalNotifications that records its calls and, when told, rejects the
     // next schedule() of the daily report reminders (ids 101-105).
     {
-      const RESCHEDULE_FAILED = 'Saved, but the reminders could not be set again, so they may not come. Reopen Plannr to set them again.';
+      const RESCHEDULE_FAILED = 'Saved, but the reminders could not be set again, so they may not come. Change it again, or close Plannr (swipe it away) and open it again.';
       const ctx = await browser.newContext();
       await ctx.addInitScript(() => {
         const calls = [];
