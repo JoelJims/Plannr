@@ -291,6 +291,20 @@ test('main.js: in self-test mode an outside link goes to a recorder, never to sh
   assert.deepEqual(recorder.opened, ['https://plannr-selftest.invalid/?link']);
 });
 
+test('self-test redirect: one own address redirects to the .invalid address; main.js serves it only in self-test mode', async () => {
+  const { selfTestRedirect, SELF_TEST_REDIRECT_PATH } = await importDesktop('self-test.js');
+  assert.equal(typeof selfTestRedirect, 'function', 'self-test.js exports selfTestRedirect');
+  assert.equal(SELF_TEST_REDIRECT_PATH, '/__plannr-self-test/redirect-outside');
+  assert.equal(selfTestRedirect(SELF_TEST_REDIRECT_PATH), 'https://plannr-selftest.invalid/?redirect');
+  for (const other of ['/', '/home.html', '/__plannr-self-test/redirect-outside/', '/__PLANNR-SELF-TEST/redirect-outside',
+    '/api/cash-in', '', null, undefined]) {
+    assert.equal(selfTestRedirect(other), null, String(other));
+  }
+  const main = fs.readFileSync(path.join(DESKTOP, 'main.js'), 'utf8');
+  assert.equal((main.match(/selfTestRedirect\(/g) || []).length, 1, 'main.js asks for the self-test redirect in one place');
+  assert.match(main, /selfTest \? selfTestRedirect\(url\.pathname\) : null/, 'only when a self-test runs');
+});
+
 test('main process: no remote debugging, no inspector, no open port, no network module (source check)', () => {
   const mainProcess = fs.readdirSync(DESKTOP)
     .filter((f) => /\.(c|m)?js$/.test(f) && f !== 'smoke.js' && f !== 'self-test-page.js');

@@ -127,7 +127,8 @@ function lockedDown(lockDownContents, openExternal, log) {
   return { contents, opened, logged };
 }
 
-for (const event of ['will-navigate', 'will-redirect']) {
+// will-redirect has its own rule (below): a redirect is never opened outside.
+for (const event of ['will-navigate']) {
   test(`${event}: an own page goes ahead; http(s) is stopped and opened outside; anything else is stopped and not opened`, async () => {
     const { lockDownContents } = await importSecurity();
     const { contents, opened } = lockedDown(lockDownContents);
@@ -160,6 +161,43 @@ for (const event of ['will-navigate', 'will-redirect']) {
     assert.deepEqual(contents.loaded, [], 'the handler never loads anything itself');
   });
 }
+
+test('will-redirect: an own page goes ahead; anything else is stopped and logged, never opened outside (nobody clicked it)', async () => {
+  const { lockDownContents } = await importSecurity();
+  const { contents, opened, logged } = lockedDown(lockDownContents);
+  assert.equal(typeof contents.handlers['will-redirect'], 'function', 'a will-redirect handler is set');
+  for (const mainFrame of [true, false]) {
+    assert.equal(contents.redirects('app://plannr/cash-flow.html', { mainFrame }), 'goes ahead', `own page (main frame: ${mainFrame})`);
+  }
+  assert.deepEqual(logged, []);
+
+  // A redirect to an outside site, in the main frame (after a click, or a webContents.loadURL that
+  // nobody clicked, such as the first page at start-up) or in a frame: stopped, NOT opened in the
+  // system browser, logged with why.
+  const outside = ['https://example.com/help?q=1', 'http://example.com/page'];
+  for (const mainFrame of [true, false]) {
+    for (const url of outside) assert.equal(contents.redirects(url, { mainFrame }), 'stopped', `${url} (main frame: ${mainFrame})`);
+  }
+  const other = ['file:///etc/passwd', 'javascript:alert(1)', 'mailto:someone@example.com', 'data:text/html,x',
+    'ftp://example.com/', 'app://plannr.evil/home.html', 'app://other/', 'https://user:pass@example.com/', 'not a url'];
+  for (const url of other) assert.equal(contents.redirects(url), 'stopped', url);
+  await settle();
+  assert.deepEqual(opened, [], 'a redirect never opens the system browser');
+  assert.deepEqual(contents.loaded, [], 'the handler never loads anything itself');
+  assert.equal(logged.length, 2 * outside.length + other.length, logged.join('\n'));
+  assert.match(logged[0], /^Plannr: blocked a redirect to https:\/\/example\.com, because a redirect is not a link anyone clicked, so it is not opened in the system browser\.$/);
+  assert.match(logged[1], /^Plannr: blocked a redirect to http:\/\/example\.com, because a redirect is not a link/);
+  assert.match(logged[4], /^Plannr: blocked a redirect to file:, because file: addresses are never opened\.$/);
+  assert.match(logged[11], /^Plannr: blocked a redirect to https:\/\/example\.com, because it has a user name or password in it\.$/);
+  for (const line of logged) assert.doesNotMatch(line, /help|q=1|\/page|passwd|alert|someone|pass@/, line);
+
+  // The URL is on the event; the deprecated second argument counts only when the event has none.
+  const e = { defaultPrevented: false, preventDefault() { e.defaultPrevented = true; } };
+  contents.emit('will-redirect', e, 'https://example.com/');
+  assert.equal(e.defaultPrevented, true);
+  await settle();
+  assert.deepEqual(opened, []);
+});
 
 test('will-frame-navigate: a sub-frame loads only own pages; anything else is stopped, logged, never opened outside', async () => {
   const { lockDownContents } = await importSecurity();

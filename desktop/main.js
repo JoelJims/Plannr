@@ -9,7 +9,7 @@ import path from 'node:path';
 import { resolvePublicFile } from './paths.js';
 import { windowOptions, allowRequest, lockDownContents, denyPermissions } from './security.js';
 import { createDesktopApi } from './core-api.js';
-import { parseSelfTest, selfTestRefusal, runSelfTest, selfTestLine, linkRecorder } from './self-test.js';
+import { parseSelfTest, selfTestRefusal, runSelfTest, selfTestLine, linkRecorder, selfTestRedirect } from './self-test.js';
 
 const PUBLIC_DIR = path.join(import.meta.dirname, '..', 'public');
 const PRELOAD = path.join(import.meta.dirname, 'preload.cjs');
@@ -60,6 +60,9 @@ async function start() {
   protocol.handle('app', async (request) => {
     const url = new URL(request.url);
     if (url.host !== 'plannr') return new Response('Not found', { status: 404 });
+    // Self-test mode only: one own address that redirects outside (self-test.js selfTestRedirect).
+    const redirectTo = selfTest ? selfTestRedirect(url.pathname) : null;
+    if (redirectTo) return new Response(null, { status: 302, headers: { ...COMMON_HEADERS, location: redirectTo } });
     if (url.pathname.startsWith('/api/')) {
       const body = ['GET', 'HEAD'].includes(request.method) ? '' : await request.text();
       const a = await api.handle({ method: request.method, url: url.pathname + url.search, body });

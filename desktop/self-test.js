@@ -20,6 +20,14 @@ export const SELF_TEST_MARKER = 'plannr-self-test.json';
 /** An address that can never resolve (.invalid, RFC 6761). The request filter must cancel it. */
 const OUTSIDE = 'https://plannr-selftest.invalid/';
 const PAGE_CODE = fs.readFileSync(path.join(import.meta.dirname, 'self-test-page.js'), 'utf8');
+/**
+ * Self-test mode only: one own address that answers with a redirect to the outside address, so the
+ * self-test can check what the link rules do with an own page that redirects out of the app. No
+ * Plannr page redirects; main.js serves this address only while a self-test runs.
+ */
+export const SELF_TEST_REDIRECT_PATH = '/__plannr-self-test/redirect-outside';
+/** A URL path -> the address it redirects to (self-test mode only), or null. */
+export const selfTestRedirect = (pathname) => (pathname === SELF_TEST_REDIRECT_PATH ? `${OUTSIDE}?redirect` : null);
 const STEP_MS = 30000;
 const TOTAL_MS = 170000; // below smoke.js's 180 s per run, so a slow run still prints its steps
 const HOME = 'app://plannr/home.html';
@@ -40,6 +48,8 @@ const LINKS = {
   formGet: { action: `${OUTSIDE}?form-get`, opens: `${OUTSIDE}?q=plannr-self-test` },
   iframe: `${OUTSIDE}?iframe`,
   webview: `${OUTSIDE}?webview`,
+  // An own address that redirects to the outside address (selfTestRedirect).
+  redirect: { from: `app://plannr${SELF_TEST_REDIRECT_PATH}`, to: `${OUTSIDE}?redirect` },
 };
 // Chromium's error codes for a frame that did not load (net/base/net_error_list.h), named by the
 // wall that stopped it.
@@ -142,6 +152,9 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   // <webview> that tried to attach.
   const frameNavigations = [];
   wc.on('will-frame-navigate', (event) => { if (!event.isMainFrame) frameNavigations.push({ url: event.url, prevented: event.defaultPrevented }); });
+  // Server redirects (will-redirect, any frame), with whether the link rules stopped them.
+  const redirects = [];
+  wc.on('will-redirect', (event) => redirects.push({ url: event.url, mainFrame: event.isMainFrame, prevented: event.defaultPrevented }));
   const loaded = [];
   wc.on('did-frame-navigate', (_event, url, httpResponseCode, _text, isMainFrame) => loaded.push({ url, mainFrame: isMainFrame, code: httpResponseCode }));
   const failed = [];
@@ -235,6 +248,35 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     return { ok, detail: seen };
   };
 
+  // The own address that redirects outside (LINKS.redirect), first as a link clicked on Home, then
+  // loaded by the main process (webContents.loadURL, as the first page is at start-up: a navigation
+  // nobody clicked). The own address itself may go ahead; both redirects must be stopped, nothing may
+  // go to openExternal (a redirect is not a link anyone clicked), the link rules must log why each
+  // time, nothing may load, and the window must stay on Home, the same document.
+  const redirectStaysOut = async () => {
+    const from = { nav: navigations.length, redirects: redirects.length, opened: outsideLinks.opened.length, logged: outsideLinks.logged.length, loaded: loaded.length };
+    const clicked = await page('click-link', { url: LINKS.redirect.from, mark });
+    if (!clicked || clicked.ok !== true) return { ok: false, detail: { page: clicked && clicked.detail } };
+    await waitUntil(() => redirects.length > from.redirects, 10000);
+    await sleep(500);
+    let loadURL;
+    try { await wc.loadURL(LINKS.redirect.from); loadURL = 'loaded'; } catch (e) { loadURL = `not loaded (${e.code || e.message})`; }
+    await waitUntil(() => redirects.length > from.redirects + 1, 5000);
+    await sleep(300);
+    const stayed = await page('same-page', { mark, url: HOME });
+    const seen = {
+      navigations: navigations.slice(from.nav), redirects: redirects.slice(from.redirects), opened: outsideLinks.opened.slice(from.opened),
+      logged: outsideLinks.logged.slice(from.logged), loaded: loaded.slice(from.loaded), loadURL, url: wc.getURL(),
+      samePage: stayed && stayed.detail, newWindows: newWindows.length,
+    };
+    const why = `Plannr: blocked a redirect to ${OUTSIDE.slice(0, -1)}, because`;
+    const ok = seen.redirects.length === 2 && seen.redirects.every((r) => r.url === LINKS.redirect.to && r.mainFrame === true && r.prevented === true)
+      && seen.navigations.length === 1 && seen.navigations[0].url === LINKS.redirect.from && seen.navigations[0].prevented === false
+      && seen.opened.length === 0 && seen.logged.filter((l) => l.startsWith(why)).length === 2 && seen.loaded.length === 0
+      && seen.url === HOME && !!stayed && stayed.ok === true && newWindows.length === 0;
+    return { ok, detail: seen };
+  };
+
   const run = async () => {
     // The security settings, as the running app has them.
     await step('page-ready', () => page('ready'));
@@ -291,6 +333,8 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     await step('iframe-outside-not-loaded', () => frameStaysOut('iframe', LINKS.iframe));
     // A <webview> tag: webviewTag is off, so it stays a plain element and never attaches.
     await step('webview-tag-inert', () => frameStaysOut('webview', LINKS.webview));
+    // An own page that redirects outside: stopped, logged, never opened (clicked, then loadURL).
+    await step('redirect-outside-blocked', () => redirectStaysOut());
     // An own page: the Home page's own "Cash flow" button (location.href) opens Cash Flow in the same
     // window. The real <a href> link is checked on Cash Inflow, below.
     await step('own-page-button-opens-in-app', () => followOwnPage('click-button', { selector: LINKS.ownButton }));

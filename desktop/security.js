@@ -88,19 +88,32 @@ export function lockDownContents(contents, { openExternal, log = (message) => co
   const blocked = (what, url, reason) => {
     try { log(`Plannr: blocked ${what} to ${describeUrl(url)}, because ${reason}.`); } catch { /* a log that fails changes nothing */ }
   };
-  // will-navigate (a link click, location.href = ...) and will-redirect: an own page goes ahead in
-  // this window; anything else is stopped, and an http(s) link goes to the system browser instead.
   // The URL is on the event; the second argument is Electron's deprecated copy of it.
-  const onNavigate = (event, deprecatedUrl) => {
-    const url = event && typeof event.url === 'string' ? event.url : deprecatedUrl;
+  const urlOf = (event, deprecatedUrl) => (event && typeof event.url === 'string' ? event.url : deprecatedUrl);
+  // will-navigate, the main frame (a link click, location.href = ..., a form, <meta refresh>): an
+  // own page goes ahead in this window; anything else is stopped, and an http(s) link goes to the
+  // system browser instead.
+  contents.on('will-navigate', (event, deprecatedUrl) => {
+    const url = urlOf(event, deprecatedUrl);
     const { action, reason } = linkDecision(url);
     if (action === 'app') return;
     event.preventDefault();
     if (action === 'external') openOutside(openExternal, url);
     else blocked('a link', url, reason);
-  };
-  contents.on('will-navigate', onNavigate);
-  contents.on('will-redirect', onNavigate);
+  });
+  // will-redirect: a server redirect, in any frame, for any navigation, also one nobody clicked (a
+  // webContents.loadURL, such as the first page at start-up). An own page goes ahead; anything else
+  // is stopped and logged, and an http(s) address is NOT opened in the system browser: a redirect
+  // is not a link anyone clicked. (No Plannr page redirects.)
+  contents.on('will-redirect', (event, deprecatedUrl) => {
+    const url = urlOf(event, deprecatedUrl);
+    const { action, reason } = linkDecision(url);
+    if (action === 'app') return;
+    event.preventDefault();
+    blocked('a redirect', url, action === 'external'
+      ? 'a redirect is not a link anyone clicked, so it is not opened in the system browser'
+      : reason);
+  });
   // will-frame-navigate: Electron sends it for every frame, before will-navigate. The main frame is
   // left to will-navigate above. In a sub-frame (an <iframe src>, a frame's own link or location, a
   // form or window.open aimed at a frame's name) only an own page may load. Anything else is
