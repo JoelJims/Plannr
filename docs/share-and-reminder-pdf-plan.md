@@ -320,7 +320,8 @@ real-phone part is check 10 in `docs/PHONE-TEST-CHECKLIST.md`.
 8. Emulator run of the new checks; add them to `docs/PHONE-TEST-CHECKLIST.md`. The checks are
    written (check 10, 2026-11-28). **The emulator run is not done yet**: the orchestrator runs it
    after this build. An APK from this branch has `ACCESS_NETWORK_STATE` (`f417ab6`, through the
-   merge of `ws2-c-share`), so 10.4's offline note can show (see the top).
+   merge of `ws2-c-share`), so 10.4's offline note can show (section 5, and the Offline item under
+   Built on 2026-11-25).
 9. Desktop equivalent: only after Phase 4 step 4.2 exists. Later.
 
 Decided:
