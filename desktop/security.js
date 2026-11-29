@@ -29,7 +29,8 @@ export const allowRequest = (url) => typeof url === 'string' && url.startsWith('
 
 // Where a link may go (the owner's decision, 2026-11-28; desktop/README.md, "Links"):
 //   'app'      Plannr's own pages (app://plannr/...) open in the app window;
-//   'external' http and https links open in the system browser, never inside the app;
+//   'external' http and https links open in the system browser, never inside the app (from
+//              will-navigate and window.open only right after a person's click: lockDownContents);
 //   'block'    everything else: file:, javascript:, data:, blob:, mailto:, tel:, ftp:, ws:, any
 //              other scheme, another app: host (app://plannr.evil/, app://other/) and anything that
 //              is not a valid absolute URL.
@@ -63,6 +64,23 @@ export function describeUrl(url) {
   return u.host ? `${u.protocol}//${u.host}` : u.protocol;
 }
 
+// Outside links nobody clicked. Electron 45's navigation events and window-open details do not say
+// whether a person started them (electron.d.ts: WebContentsWillNavigateEventParams, HandlerDetails),
+// but the main process sees real input before the page acts on it: 'before-mouse-event' and
+// 'before-input-event' on the window's contents. A page's own script or markup (location.href,
+// el.click(), form.submit(), window.open, a <meta refresh>) makes no such input. So an http(s)
+// address from will-navigate or window.open opens in the system browser only if a real click (left
+// or middle button up), Enter or Space came at most USER_INPUT_MS before it; otherwise it is stopped
+// and logged. This is a heuristic: a script that runs within that time after a real click (or
+// markup that a click makes the page show) still gets through.
+/** How long after a real click, Enter or Space an http(s) link may still open outside, in ms. */
+export const USER_INPUT_MS = 1000;
+const NOBODY_CLICKED = 'nobody clicked it just before (a page or a script started it), so it is not opened in the system browser';
+const isClick = (mouse) => !!mouse && mouse.type === 'mouseUp' && (mouse.button === 'left' || mouse.button === 'middle');
+// Enter follows a link, sends a form and presses a button on key down; Space presses a button on
+// key up. Electron reports a raw key down as 'keyDown' in before-input-event.
+const isPress = (input) => !!input && (input.type === 'keyDown' || input.type === 'keyUp') && (input.key === 'Enter' || input.key === ' ');
+
 // Hand a link to the system browser. If that fails (no browser, the system refuses), the app window
 // stays as it is: the link simply does not open.
 function openOutside(openExternal, url) {
@@ -79,27 +97,40 @@ function openOutside(openExternal, url) {
  * The link rules (linkAction) on a window's contents. `openExternal` opens a URL in the system
  * browser: shell.openExternal in the app, a recorder in the self-test, so no real browser opens there.
  * `log` gets one line for every address the rules block, with why (default: console.warn). The line
- * names only the address's scheme and host (describeUrl).
+ * names only the address's scheme and host (describeUrl). `now` is a millisecond clock for the
+ * "nobody clicked" check (default: performance.now; the tests pass their own).
  */
-export function lockDownContents(contents, { openExternal, log = (message) => console.warn(message) } = {}) {
+export function lockDownContents(contents, { openExternal, log = (message) => console.warn(message), now = () => performance.now() } = {}) {
   if (typeof openExternal !== 'function') {
     throw new TypeError('lockDownContents needs openExternal (shell.openExternal, or the self-test recorder).');
   }
   if (typeof log !== 'function') throw new TypeError('lockDownContents: log must be a function.');
+  if (typeof now !== 'function') throw new TypeError('lockDownContents: now must be a function.');
   const blocked = (what, url, reason) => {
     try { log(`Plannr: blocked ${what} to ${describeUrl(url)}, because ${reason}.`); } catch { /* a log that fails changes nothing */ }
+  };
+  // The last real click, Enter or Space in this window (see USER_INPUT_MS above).
+  let lastInput = -Infinity;
+  contents.on('before-mouse-event', (_event, mouse) => { if (isClick(mouse)) lastInput = now(); });
+  contents.on('before-input-event', (_event, input) => { if (isPress(input)) lastInput = now(); });
+  const someoneClicked = () => now() - lastInput <= USER_INPUT_MS;
+  // An http(s) address from will-navigate or window.open: to the system browser if a person just
+  // clicked, else blocked and logged.
+  const outsideLink = (what, url) => {
+    if (someoneClicked()) openOutside(openExternal, url);
+    else blocked(what, url, NOBODY_CLICKED);
   };
   // The URL is on the event; the second argument is Electron's deprecated copy of it.
   const urlOf = (event, deprecatedUrl) => (event && typeof event.url === 'string' ? event.url : deprecatedUrl);
   // will-navigate, the main frame (a link click, location.href = ..., a form, <meta refresh>): an
-  // own page goes ahead in this window; anything else is stopped, and an http(s) link goes to the
-  // system browser instead.
+  // own page goes ahead in this window; anything else is stopped, and an http(s) link a person just
+  // clicked goes to the system browser instead.
   contents.on('will-navigate', (event, deprecatedUrl) => {
     const url = urlOf(event, deprecatedUrl);
     const { action, reason } = linkDecision(url);
     if (action === 'app') return;
     event.preventDefault();
-    if (action === 'external') openOutside(openExternal, url);
+    if (action === 'external') outsideLink('a link', url);
     else blocked('a link', url, reason);
   });
   // will-redirect: a server redirect, in any frame, for any navigation, also one nobody clicked (a
@@ -148,14 +179,15 @@ export function lockDownContents(contents, { openExternal, log = (message) => co
   // window.open and target=_blank never make a second window: the app is one window on one
   // database (the single-instance lock). An own page loads in the same window instead, so it opens
   // as a plain link would (a page can already go to its own pages with location.href, so this
-  // allows nothing new); an http(s) link goes to the system browser; anything else does nothing.
+  // allows nothing new); an http(s) link a person just clicked goes to the system browser;
+  // anything else does nothing.
   contents.setWindowOpenHandler(({ url } = {}) => {
     const { action, reason } = linkDecision(url);
     if (action === 'app') {
       // After the handler has answered, so the load does not run inside Chromium's window-open call.
       Promise.resolve().then(() => contents.loadURL(url)).catch((e) => console.error('Plannr: the page could not be opened:', e && e.message));
     } else if (action === 'external') {
-      openOutside(openExternal, url);
+      outsideLink('window.open', url);
     } else {
       blocked('window.open', url, reason);
     }

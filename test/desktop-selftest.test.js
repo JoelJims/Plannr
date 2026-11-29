@@ -70,6 +70,13 @@ export class BrowserWindow {
     rec.loaded.push(u); save();
     if (process.env.T_LINK && rec.navigations.length === 0) {
       const url = process.env.T_LINK;
+      // A person's click comes first (the main process sees it as before-mouse-event), unless
+      // T_NO_CLICK: then the page itself started the navigation (a script, a <meta refresh>).
+      if (!process.env.T_NO_CLICK) {
+        for (const type of ['mouseDown', 'mouseUp']) {
+          for (const fn of this.contentsHandlers['before-mouse-event'] || []) fn({ preventDefault() {} }, { type, button: 'left', x: 10, y: 10, clickCount: 1 });
+        }
+      }
       const event = { url, defaultPrevented: false, preventDefault() { event.defaultPrevented = true; } };
       for (const fn of this.contentsHandlers['will-navigate'] || []) fn(event, url);
       await new Promise((resolve) => setImmediate(resolve));
@@ -97,8 +104,9 @@ registerHooks({ resolve(specifier, context, next) {
 }
 
 // One main.js run under the fake electron. `userData` = PLANNR_DESKTOP_USERDATA (undefined = unset).
-// `link`: a link the page follows once the first page has loaded (see FAKE_ELECTRON).
-function runMain({ args = [], userData, link } = {}) {
+// `link`: a link the page follows once the first page has loaded (see FAKE_ELECTRON), after a click,
+// or with `noClick`, without one.
+function runMain({ args = [], userData, link, noClick = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plannr-desktop-main-'));
   const register = hookFiles(dir);
   const record = path.join(dir, 'record.json');
@@ -107,8 +115,10 @@ function runMain({ args = [], userData, link } = {}) {
   delete env.PLANNR_DB;
   delete env.PLANNR_DESKTOP_USERDATA;
   delete env.T_LINK;
+  delete env.T_NO_CLICK;
   if (userData !== undefined) env.PLANNR_DESKTOP_USERDATA = userData;
   if (link !== undefined) env.T_LINK = link;
+  if (noClick) env.T_NO_CLICK = '1';
   const r = spawnSync(process.execPath, ['--import', pathToFileURL(register).href, path.join(DESKTOP, 'main.js'), ...args],
     { env, encoding: 'utf8', cwd: ROOT, timeout: 60000 });
   const rec = JSON.parse(fs.readFileSync(record, 'utf8'));
@@ -238,6 +248,20 @@ test('main.js: an https link goes to the system browser (shell.openExternal); an
     assert.deepEqual(blocked.rec.shellOpened, [], 'a mailto: link is blocked, not handed to the system');
   } finally {
     for (const r of [outside, own, blocked]) fs.rmSync(r.dir, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('main.js: an https link nobody clicked is stopped and logged, not handed to shell.openExternal', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plannr-desktop-ud-'));
+  const noClick = runMain({ userData: path.join(tmp, 'no-click'), link: 'https://example.com/help?q=secret', noClick: true });
+  try {
+    assert.deepEqual(noClick.rec.navigations, [{ url: 'https://example.com/help?q=secret', prevented: true }], 'it does not load in the window');
+    assert.deepEqual(noClick.rec.shellOpened, [], 'shell.openExternal is not called without a click');
+    assert.match(noClick.stderr, /Plannr: blocked a link to https:\/\/example\.com, because nobody clicked it just before/, noClick.stderr);
+    assert.doesNotMatch(noClick.stderr, /help|secret/, 'the log names the scheme and host only');
+  } finally {
+    fs.rmSync(noClick.dir, { recursive: true, force: true });
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -4,9 +4,11 @@
 //
 // It uses the page the way a person does: it fills the Cash Inflow form and presses its buttons.
 // Its only requests are the page's own /api and OUTSIDE, an address that can never resolve (.invalid,
-// RFC 6761) and must be blocked. For the link checks it clicks links (and calls window.open) with
-// the addresses self-test.js hands it, and the pages' own button and <a href> links; the link rules
-// decide where they go. Every step answers { ok, detail }.
+// RFC 6761) and must be blocked. For the link checks it puts visible links, buttons and forms on the
+// page for the main process to click with real input ('place'), follows links on its own with nobody
+// clicking (a <meta refresh>, location.href, el.click(), form.submit(), window.open) with the
+// addresses self-test.js hands it, and clicks the pages' own button and <a href> links; the link
+// rules decide where they go. Every step answers { ok, detail }.
 async function selfTestPage(op, arg) {
   const OUTSIDE = 'https://plannr-selftest.invalid/';
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -49,8 +51,82 @@ async function selfTestPage(op, arg) {
         && visible(el) && (!arg.text || seen.element === arg.text);
       return { ok, detail: seen };
     }
+    case 'place': {
+      // A visible control a person can click, put at the top left above everything else: a link
+      // (control 'link'), a button whose click calls window.open ('window-open'), or a form's submit
+      // button ('form-post', 'form-get', with one hidden field). With arg.focus it is focused, for a
+      // key press. The main process clicks its centre (detail.at) with real input; this code never
+      // clicks it. 'same-page' removes it again.
+      window.__plannrSelfTestMark = arg.mark;
+      delete window.__plannrSelfTestWindowOpen;
+      const old = document.querySelector('[data-plannr-self-test-control]');
+      if (old) old.remove();
+      const box = document.createElement('div');
+      box.setAttribute('data-plannr-self-test-control', '');
+      box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;margin:0;padding:0;background:#fff';
+      let target = null;
+      if (arg.control === 'link') {
+        target = document.createElement('a');
+        target.href = arg.url;
+        target.textContent = 'Plannr self-test link';
+        box.appendChild(target);
+      } else if (arg.control === 'window-open') {
+        target = document.createElement('button');
+        target.type = 'button';
+        target.textContent = 'Plannr self-test window.open';
+        target.addEventListener('click', () => {
+          const w = window.open(arg.url);
+          // The window-open handler always denies, and then window.open answers null.
+          window.__plannrSelfTestWindowOpen = w === null ? null : typeof w;
+        });
+        box.appendChild(target);
+      } else if (arg.control === 'form-post' || arg.control === 'form-get') {
+        const form = document.createElement('form');
+        form.method = arg.control === 'form-post' ? 'post' : 'get';
+        form.action = arg.url;
+        const field = document.createElement('input');
+        field.type = 'hidden';
+        field.name = 'q';
+        field.value = arg.field;
+        target = document.createElement('button');
+        target.type = 'submit';
+        target.textContent = 'Plannr self-test form';
+        form.append(field, target);
+        box.appendChild(form);
+      }
+      if (!target) return { ok: false, detail: `unknown control ${arg.control}` };
+      target.style.cssText = 'display:block;box-sizing:border-box;width:240px;height:48px;margin:0;font-size:16px;line-height:48px';
+      document.body.appendChild(box);
+      if (arg.focus) target.focus();
+      const r = target.getBoundingClientRect();
+      const at = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      const hit = document.elementFromPoint(at.x, at.y);
+      const seen = {
+        control: arg.control, tag: target.tagName, at, onTop: !!hit && (hit === target || target.contains(hit)),
+        focused: document.activeElement === target,
+      };
+      return { ok: seen.onTop && (!arg.focus || seen.focused), detail: seen };
+    }
+    case 'meta-refresh': {
+      // Markup only, no script, as an unescaped value put into innerHTML would be: a <meta refresh>
+      // to arg.url. The browser follows it at once, and nobody clicked anything.
+      window.__plannrSelfTestMark = arg.mark;
+      const holder = document.createElement('div');
+      holder.setAttribute('data-plannr-self-test-control', '');
+      document.body.appendChild(holder);
+      const escaped = String(arg.url).replace(/[&"<>]/g, (ch) => `&#${ch.charCodeAt(0)};`);
+      holder.insertAdjacentHTML('beforeend', `<meta http-equiv="refresh" content="0;url=${escaped}">`);
+      return { ok: !!holder.querySelector('meta'), detail: { inserted: 'meta http-equiv=refresh' } };
+    }
+    case 'script-location': {
+      // A script sends the page to arg.url on its own, a moment later (no click).
+      window.__plannrSelfTestMark = arg.mark;
+      setTimeout(() => { location.href = arg.url; }, 0);
+      return { ok: true, detail: { location: 'set by a timer' } };
+    }
     case 'click-link': {
-      // A link as a person would click it. The mark shows later whether this is still the same page.
+      // A link clicked by this script (el.click(), no real input). The mark shows later whether this
+      // is still the same page.
       window.__plannrSelfTestMark = arg.mark;
       const a = document.createElement('a');
       a.href = arg.url;
@@ -67,7 +143,8 @@ async function selfTestPage(op, arg) {
       return { ok: w === null, detail: { returned: w === null ? null : typeof w } };
     }
     case 'submit-form': {
-      // A form as a person would send it (method arg.method, one field), to the address it is given.
+      // A form sent by this script (form.submit(), no real input; method arg.method, one field), to
+      // the address it is given.
       window.__plannrSelfTestMark = arg.mark;
       const form = document.createElement('form');
       form.method = arg.method;
@@ -130,7 +207,13 @@ async function selfTestPage(op, arg) {
       return { ok: true, detail: seen };
     }
     case 'same-page': {
-      const seen = { url: location.href, sameDocument: window.__plannrSelfTestMark === arg.mark, readyState: document.readyState };
+      // Still the same document? Also what a placed window.open button got back; then any control
+      // 'place' or 'meta-refresh' put on the page is removed.
+      const seen = {
+        url: location.href, sameDocument: window.__plannrSelfTestMark === arg.mark, readyState: document.readyState,
+        windowOpen: window.__plannrSelfTestWindowOpen === undefined ? 'not called' : window.__plannrSelfTestWindowOpen,
+      };
+      for (const el of document.querySelectorAll('[data-plannr-self-test-control]')) el.remove();
       return { ok: seen.sameDocument && seen.url === arg.url && seen.readyState === 'complete', detail: seen };
     }
     case 'no-node': {

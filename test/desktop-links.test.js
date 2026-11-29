@@ -73,7 +73,12 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 //   - a server redirect, in any frame and for any navigation (loadURL too): 'will-redirect';
 //   - window.open, target="_blank" and a form with target="_blank": the window-open handler, and
 //     'did-create-window' only when it answers allow;
-//   - a <webview> about to attach: 'will-attach-webview' (preventDefault destroys it).
+//   - a <webview> about to attach: 'will-attach-webview' (preventDefault destroys it);
+//   - real input (the OS's mouse and keyboard, or webContents.sendInputEvent), before the page gets
+//     it: 'before-mouse-event' (electron.d.ts:17100) or 'before-input-event' (:17070, keys:
+//     keyDown and keyUp only), then 'input-event' (:18167). A page's own script (el.click(),
+//     location.href, form.submit(), window.open, <meta refresh>) makes none of these.
+// The contents also hold a clock (`now`) that the tests move by hand.
 function fakeWindow() {
   const w = { destroyed: false, closed: false };
   w.destroy = () => { w.destroyed = true; };
@@ -116,6 +121,22 @@ function fakeContents() {
     c.emit('will-attach-webview', e, webPreferences, params);
     return e.defaultPrevented ? 'destroyed' : 'attached';
   };
+  c.time = 5000;
+  c.now = () => c.time;
+  c.wait = (ms) => { c.time += ms; };
+  const inputEvent = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+  // One mouse event (type, button) as the main process sees it.
+  c.mouse = (type, button = 'left') => {
+    c.emit('before-mouse-event', inputEvent(), { type, button, x: 20, y: 20, clickCount: 1, modifiers: [] });
+    c.emit('input-event', inputEvent(), { type, modifiers: [] });
+  };
+  c.click = (button = 'left') => { c.mouse('mouseDown', button); c.mouse('mouseUp', button); };
+  // One key event: Electron reports a raw key down as 'keyDown' in before-input-event.
+  c.key = (key, type = 'keyDown', code = key === ' ' ? 'Space' : key) => {
+    c.emit('before-input-event', inputEvent(), { type, key, code, isAutoRepeat: false, isComposing: false, shift: false, control: false, alt: false, meta: false, location: 0, modifiers: [] });
+    c.emit('input-event', inputEvent(), { type: type === 'keyDown' ? 'rawKeyDown' : type, modifiers: [] });
+  };
+  c.press = (key) => { c.key(key, 'keyDown'); c.key(key, 'keyUp'); };
   return c;
 }
 
@@ -126,6 +147,7 @@ function lockedDown(lockDownContents, openExternal, log) {
   lockDownContents(contents, {
     openExternal: openExternal || ((url) => { opened.push(url); return Promise.resolve(); }),
     log: log || ((message) => { logged.push(String(message)); }),
+    now: contents.now,
   });
   return { contents, opened, logged };
 }
@@ -147,6 +169,7 @@ for (const event of ['will-navigate']) {
 
     for (const url of ['https://example.com/help?q=1', 'http://example.com/page']) {
       const e = navEvent(url);
+      contents.click(); // a person clicked it (see the gate's own test below)
       handler(e); // the current form: the URL only on the event
       assert.equal(e.defaultPrevented, true, `${url} does not load inside the app`);
       assert.deepEqual(opened.splice(0), [url], `${url} goes to the system browser, exactly as given`);
@@ -232,6 +255,7 @@ test('will-frame-navigate: a sub-frame loads only own pages; anything else is st
   // The main frame is left to will-navigate (Electron sends will-frame-navigate first, then
   // will-navigate): an http(s) link opens outside exactly once, an own page goes ahead.
   logged.length = 0;
+  contents.click();
   assert.equal(contents.pageNavigates('https://example.com/help'), 'stopped');
   assert.equal(contents.pageNavigates('app://plannr/home.html'), 'goes ahead');
   await settle();
@@ -318,6 +342,7 @@ test('window.open / target=_blank: never a new window; an own page loads in the 
   assert.deepEqual(opened, []);
 
   for (const url of ['https://example.com/help', 'http://example.com/']) {
+    contents.click();
     assert.deepEqual(contents.openHandler({ url, disposition: 'new-window' }), { action: 'deny' }, url);
     assert.deepEqual(opened.splice(0), [url], `${url} goes to the system browser, exactly as given`);
   }
@@ -346,6 +371,7 @@ test('window.open: features, noopener, a name, the click disposition and a form 
   ];
   for (const v of variants) {
     const label = JSON.stringify({ ...v, postBody: !!v.postBody });
+    contents.click();
     const outside = contents.windowOpen({ url: 'https://example.com/help', referrer: { url: '', policy: 'no-referrer' }, ...v });
     assert.deepEqual(outside.answer, { action: 'deny' }, label);
     assert.equal(outside.window, null, label);
@@ -368,8 +394,10 @@ test('link handlers: a failing system browser does not break the window; openExt
   for (const openExternal of [() => { throw new Error('no browser'); }, () => Promise.reject(new Error('no browser'))]) {
     const { contents } = lockedDown(lockDownContents, openExternal);
     const e = navEvent('https://example.com/');
+    contents.click();
     assert.doesNotThrow(() => contents.handlers['will-navigate'](e));
     assert.equal(e.defaultPrevented, true);
+    contents.click();
     assert.deepEqual(contents.openHandler({ url: 'https://example.com/' }), { action: 'deny' });
   }
   await settle(); // a rejected openExternal is handled (an unhandled rejection would fail this file)
@@ -415,7 +443,9 @@ test('a blocked link is logged with why; the log names only the scheme and host,
   // Own pages and http(s) links are not blocked, so they are not logged.
   logged.length = 0;
   assert.equal(contents.pageNavigates('app://plannr/cash-flow.html'), 'goes ahead');
+  contents.click();
   assert.equal(contents.pageNavigates('https://example.com/help'), 'stopped');
+  contents.click();
   contents.windowOpen({ url: 'https://example.com/help', disposition: 'foreground-tab' });
   contents.windowOpen({ url: 'app://plannr/cash-flow.html', disposition: 'foreground-tab' });
   await settle();
@@ -435,4 +465,96 @@ test('a blocked link is logged with why; the log names only the scheme and host,
   }
   assert.equal(warned.length, 1, warned.join('\n'));
   assert.match(warned[0], /^Plannr: blocked .*mailto:/);
+});
+
+// Outside links nobody clicked (2026-11-29). Electron 45's navigation events and window-open
+// details do not say whether a person started them (electron.d.ts:25651-25740,
+// WebContentsWill*NavigateEventParams; :23034, HandlerDetails), but the main process sees real
+// input before the page acts on it (before-mouse-event, before-input-event). So an http(s) address
+// from will-navigate or window.open is opened in the system browser only within USER_INPUT_MS of a
+// real click (left or middle button up), Enter or Space; otherwise it is stopped and logged.
+test('an http(s) link nobody clicked is stopped and logged, never opened: will-navigate and window.open', async () => {
+  const security = await importSecurity();
+  const { lockDownContents } = security;
+  const USER_INPUT_MS = 1000; // checked against security.js's export at the end
+  const { contents, opened, logged } = lockedDown(lockDownContents);
+  const URL_ = 'https://example.com/help?q=secret';
+  const ways = {
+    'a link': () => contents.pageNavigates(URL_),
+    'window.open': () => {
+      const { answer, window } = contents.windowOpen({ url: URL_, frameName: '', features: '', disposition: 'foreground-tab' });
+      assert.deepEqual(answer, { action: 'deny' });
+      assert.equal(window, null);
+      return 'stopped';
+    },
+  };
+  // [what came just before, whether the link opens]
+  const cases = [
+    ['nothing (a script or <meta refresh>)', () => {}, false],
+    ['a left click', () => contents.click('left'), true],
+    ['a middle click', () => contents.click('middle'), true],
+    ['a right click', () => contents.click('right'), false],
+    ['a left button down only', () => contents.mouse('mouseDown'), false],
+    ['mouse moves and a wheel', () => { contents.mouse('mouseMove'); contents.mouse('mouseEnter'); contents.mouse('mouseWheel'); }, false],
+    ['Enter, key down', () => contents.key('Enter', 'keyDown'), true],
+    ['Enter on the number pad', () => contents.key('Enter', 'keyDown', 'NumpadEnter'), true],
+    ['Space, key up (a button)', () => contents.key(' ', 'keyUp'), true],
+    ['other keys', () => { contents.press('a'); contents.press('Escape'); contents.press('Tab'); contents.press('Shift'); }, false],
+    ['empty input events', () => { contents.emit('before-mouse-event', {}, undefined); contents.emit('before-input-event', {}, null); contents.emit('input-event', {}, undefined); }, false],
+    [`a click ${USER_INPUT_MS} ms before`, () => { contents.click(); contents.wait(USER_INPUT_MS); }, true],
+    [`a click ${USER_INPUT_MS + 1} ms before`, () => { contents.click(); contents.wait(USER_INPUT_MS + 1); }, false],
+    [`Enter ${USER_INPUT_MS + 1} ms before`, () => { contents.press('Enter'); contents.wait(USER_INPUT_MS + 1); }, false],
+  ];
+  for (const [way, follow] of Object.entries(ways)) {
+    for (const [before, input, opens] of cases) {
+      contents.wait(USER_INPUT_MS + 1); // earlier input no longer counts
+      opened.length = 0;
+      logged.length = 0;
+      input();
+      assert.equal(follow(), 'stopped', `${way} after ${before}: never loads in the window`);
+      await settle();
+      assert.deepEqual(contents.loaded, [], `${way} after ${before}: nothing loads in the window`);
+      if (opens) {
+        assert.deepEqual(opened, [URL_], `${way} after ${before}: opened in the system browser`);
+        assert.deepEqual(logged, [], `${way} after ${before}: not logged`);
+      } else {
+        assert.deepEqual(opened, [], `${way} after ${before}: NOT opened in the system browser`);
+        assert.equal(logged.length, 1, `${way} after ${before}: logged once: ${logged.join(' | ')}`);
+        assert.equal(logged[0], `Plannr: blocked ${way} to https://example.com, because nobody clicked it just before (a page or a script started it), so it is not opened in the system browser.`);
+      }
+    }
+  }
+
+  // The gate is only for http(s): an own page needs no click, and a click does not open anything
+  // else (another scheme, a user name or password).
+  contents.wait(USER_INPUT_MS + 1);
+  opened.length = 0;
+  logged.length = 0;
+  assert.equal(contents.pageNavigates('app://plannr/cash-flow.html'), 'goes ahead', 'an own page, nobody clicked');
+  contents.windowOpen({ url: 'app://plannr/home.html', disposition: 'foreground-tab' });
+  await settle();
+  assert.deepEqual(contents.loaded, ['app://plannr/home.html'], 'window.open of an own page, nobody clicked');
+  for (const url of ['mailto:someone@example.com', 'file:///C:/x', 'https://user:pw@example.com/']) {
+    contents.click();
+    assert.equal(contents.pageNavigates(url), 'stopped', url);
+    contents.click();
+    contents.windowOpen({ url, disposition: 'foreground-tab' });
+  }
+  await settle();
+  assert.deepEqual(opened, [], 'a click opens no blocked address');
+  assert.equal(logged.length, 6, logged.join('\n'));
+  for (const line of logged) assert.doesNotMatch(line, /nobody clicked/, line);
+
+  // now must be a function when given; without it, the real clock is used.
+  assert.throws(() => lockDownContents(fakeContents(), { openExternal: () => {}, now: 'soon' }), /now/);
+  const realOpened = [];
+  const realLogged = [];
+  const real = fakeContents();
+  lockDownContents(real, { openExternal: (url) => { realOpened.push(url); }, log: (m) => realLogged.push(m) });
+  assert.equal(real.pageNavigates('https://example.com/a'), 'stopped');
+  real.click();
+  assert.equal(real.pageNavigates('https://example.com/b'), 'stopped');
+  assert.deepEqual(realOpened, ['https://example.com/b'], 'with the real clock: only the clicked link opens');
+  assert.equal(realLogged.length, 1, realLogged.join('\n'));
+  assert.equal(security.USER_INPUT_MS, USER_INPUT_MS, 'security.js exports USER_INPUT_MS (the self-test waits it out)');
 });

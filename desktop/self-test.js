@@ -13,6 +13,7 @@
 // This module does not import Electron, so the node tests can load it.
 import fs from 'node:fs';
 import path from 'node:path';
+import { USER_INPUT_MS } from './security.js';
 
 const MODES = ['write', 'verify'];
 /** The file a write run leaves in the test folder; a verify run needs it. */
@@ -39,13 +40,23 @@ const LINKS = {
   own: { url: 'app://plannr/cash-flow.html', selector: 'h1', text: 'Cash Flow' },
   ownButton: '.home-nav .navbtn[data-href="/cash-flow.html"]',
   ownAnchor: { selector: 'a.ci-back', href: '/cash-flow.html' },
+  // Followed with real input (a click, or Enter on the focused link): opened outside.
   https: `${OUTSIDE}?link`,
+  httpsEnter: `${OUTSIDE}?link-enter`,
   windowOpen: `${OUTSIDE}?window-open`,
   file: 'file:///plannr-self-test-blocked.txt',
   mailto: 'mailto:self-test@plannr-selftest.invalid',
   // A form sent to the outside address: POST keeps its address; GET puts the field in the query.
   formPost: `${OUTSIDE}?form-post`,
   formGet: { action: `${OUTSIDE}?form-get`, opens: `${OUTSIDE}?q=plannr-self-test` },
+  // Started by the page with nobody clicking (markup or a script): stopped, logged, never opened.
+  noClick: {
+    metaRefresh: `${OUTSIDE}?no-click-meta-refresh`,
+    location: `${OUTSIDE}?no-click-location`,
+    linkClick: `${OUTSIDE}?no-click-link`,
+    formSubmit: `${OUTSIDE}?no-click-form`,
+    windowOpen: `${OUTSIDE}?no-click-window-open`,
+  },
   iframe: `${OUTSIDE}?iframe`,
   webview: `${OUTSIDE}?webview`,
   // An own address that redirects to the outside address (selfTestRedirect).
@@ -166,43 +177,98 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   wc.on('did-attach-webview', () => webviews.push({ attached: true }));
   const page = (op, arg = null) =>
     wc.executeJavaScript(`(() => {\n${PAGE_CODE}\nreturn selfTestPage(${JSON.stringify(op)}, ${JSON.stringify(arg)});\n})()`);
-  // One step: { ok, detail } from fn. The run stops at the first step that fails.
-  const step = async (name, fn) => {
+  // One step: { ok, detail } from fn. The run stops at the first step that fails, except a step
+  // marked goOn: one that leaves the window as it was even when it fails (each next step checks
+  // that), so one run shows every such check.
+  const step = async (name, fn, { goOn = false } = {}) => {
     let r;
     try { r = await withTimeout(Promise.resolve().then(fn), STEP_MS, name); } catch (e) { r = { ok: false, detail: String((e && e.message) || e) }; }
     if (!r || typeof r !== 'object') r = { ok: false, detail: `no answer from the page (${JSON.stringify(r)})` };
     steps.push(r.detail === undefined ? { name, ok: r.ok === true } : { name, ok: r.ok === true, detail: r.detail });
-    if (r.ok !== true) throw new Error(`step failed: ${name}`);
+    if (r.ok !== true && !goOn) throw new Error(`step failed: ${name}`);
     return r;
+  };
+  // Real input, as a person gives it. webContents.sendInputEvent goes the way the system's mouse and
+  // keyboard go, so the main process sees it (before-mouse-event, before-input-event) before the
+  // page acts on it; a page's own el.click(), form.submit() or location.href makes none. The link
+  // rules open an http(s) link only within USER_INPUT_MS of such input (security.js). Every input
+  // the window gets is kept (mouse moves left out), with its time, for the steps' details.
+  const inputs = [];
+  let lastInput = -Infinity;
+  wc.on('before-mouse-event', (_event, m) => { if (m && m.type !== 'mouseMove') inputs.push({ at: Math.round(performance.now()), mouse: m.type, button: m.button }); });
+  wc.on('before-input-event', (_event, i) => { if (i) inputs.push({ at: Math.round(performance.now()), key: i.key, code: i.code, type: i.type }); });
+  const realClick = ({ x, y }) => {
+    lastInput = performance.now();
+    for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 });
+  };
+  // A raw key down, as the system's keyboard sends it (Electron reports it as keyDown).
+  const realKey = (keyCode) => {
+    lastInput = performance.now();
+    wc.focus();
+    wc.sendInputEvent({ type: 'rawKeyDown', keyCode });
+    wc.sendInputEvent({ type: 'keyUp', keyCode });
+  };
+  // Before a check of what the page starts on its own: wait until the last real input no longer
+  // counts, so only "nobody clicked" can explain what the link rules do.
+  const noRecentInput = async () => {
+    const left = lastInput + USER_INPUT_MS + 300 - performance.now();
+    if (left > 0) await sleep(left);
   };
   const markerFile = path.join(userData, SELF_TEST_MARKER);
 
-  // One outside or blocked link, followed on the home page: the page clicks it (or calls window.open)
-  // and must stay where it is, the same document, with only `expectOpened` sent to openExternal.
+  // One outside or blocked link, followed on the home page: `start` makes the page follow it and
+  // answers the page's { ok, detail }. The window must stay where it is, the same document, with
+  // only `expectOpened` sent to openExternal. With `why`, the link rules must have logged exactly one
+  // line, starting with it.
   const mark = `self-test-${Date.now().toString(36)}`;
-  const followOutsideOrBlocked = async (op, url, expectOpened, extra = {}) => {
-    const fromNav = navigations.length;
-    const fromOpened = outsideLinks.opened.length;
-    const clicked = await page(op, { url, mark, ...extra });
-    if (!clicked || clicked.ok !== true) return { ok: false, detail: { page: clicked && clicked.detail } };
+  const follow = async (start, url, expectOpened, { why } = {}) => {
+    const from = { nav: navigations.length, opened: outsideLinks.opened.length, logged: outsideLinks.logged.length, inputs: inputs.length };
+    const started = await start();
+    if (!started || started.ok !== true) return { ok: false, detail: { page: started && started.detail, inputs: inputs.slice(from.inputs) } };
+    const startedAt = performance.now();
     // An outside link: wait for it to reach openExternal. A blocked one: give the window time to
     // (wrongly) navigate or open something.
-    if (expectOpened.length) await waitUntil(() => outsideLinks.opened.length > fromOpened, 10000);
-    else await waitUntil(() => navigations.slice(fromNav).some((n) => n.url === url), 3000);
+    if (expectOpened.length) await waitUntil(() => outsideLinks.opened.length > from.opened, 10000);
+    else await waitUntil(() => navigations.slice(from.nav).some((n) => n.url === url) || outsideLinks.logged.length > from.logged, 3000);
+    const answeredInMs = Math.round(performance.now() - startedAt);
     await sleep(500);
     const stayed = await page('same-page', { mark, url: HOME });
     const seen = {
-      opened: outsideLinks.opened.slice(fromOpened),
-      navigations: navigations.slice(fromNav),
+      opened: outsideLinks.opened.slice(from.opened),
+      navigations: navigations.slice(from.nav),
+      logged: outsideLinks.logged.slice(from.logged),
+      inputs: inputs.slice(from.inputs).map((i) => ({ ...i, at: i.at - Math.round(startedAt) })),
+      answeredInMs,
       url: wc.getURL(),
-      page: clicked.detail,
+      page: started.detail,
       samePage: stayed && stayed.detail,
       newWindows: newWindows.length,
     };
     const ok = JSON.stringify(seen.opened) === JSON.stringify(expectOpened)
       && seen.navigations.every((n) => n.prevented === true)
+      && (why === undefined || (seen.logged.length === 1 && seen.logged[0].startsWith(why)))
       && seen.url === HOME && !!stayed && stayed.ok === true && newWindows.length === 0;
     return { ok, detail: seen };
+  };
+  // A link the page itself follows (op 'click-link', 'window-open', 'submit-form' ...).
+  const followOutsideOrBlocked = (op, url, expectOpened, extra = {}, options = {}) =>
+    follow(() => page(op, { url, mark, ...extra }), url, expectOpened, options);
+  // A link a person follows: the page puts a visible control on Home (a link, a button that calls
+  // window.open, a form's submit button) and it is clicked with real input, or, with `key`,
+  // focused and that key pressed. It must go to the recorder, never into the window.
+  const personFollows = (control, url, expectOpened, { key, field } = {}) => follow(async () => {
+    const placed = await page('place', { control, url, mark, field, focus: !!key });
+    if (placed && placed.ok === true) {
+      if (key) realKey(key);
+      else realClick(placed.detail.at);
+    }
+    return placed;
+  }, url, expectOpened);
+  // A link the page follows with nobody clicking: stopped, logged with why, never opened.
+  const nobodyClicked = async (op, url, extra = {}) => {
+    await noRecentInput();
+    const what = op === 'window-open' ? 'window.open' : 'a link';
+    return followOutsideOrBlocked(op, url, [], extra, { why: `Plannr: blocked ${what} to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before` });
   };
 
   // One of the page's own controls that goes to an own page (op 'click-button' or 'click-anchor'):
@@ -312,8 +378,15 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
       ok: !!outsideLinks && Array.isArray(outsideLinks.opened) && outsideLinks.opened.length === 0,
       detail: outsideLinks ? 'outside links go to the recorder, not a browser' : 'no recorder: the outside links are not followed',
     }));
-    await step('link-https-goes-outside', () => followOutsideOrBlocked('click-link', LINKS.https, [LINKS.https]));
-    await step('window-open-https-goes-outside', () => followOutsideOrBlocked('window-open', LINKS.windowOpen, [LINKS.windowOpen]));
+    // A person's outside link, followed with real input (sendInputEvent): a click on a link, Enter
+    // on the focused link, a click on a button that calls window.open (which must answer null).
+    await step('link-https-goes-outside', () => personFollows('link', LINKS.https, [LINKS.https]));
+    await step('link-https-enter-goes-outside', () => personFollows('link', LINKS.httpsEnter, [LINKS.httpsEnter], { key: 'Enter' }));
+    await step('window-open-https-goes-outside', async () => {
+      const r = await personFollows('window-open', LINKS.windowOpen, [LINKS.windowOpen]);
+      const returned = r.detail && r.detail.samePage ? r.detail.samePage.windowOpen : undefined;
+      return { ok: r.ok && returned === null, detail: r.detail };
+    });
     // Chromium itself refuses a file: link on an app:// page ("Not allowed to load local resource")
     // before will-navigate, so the link rules never see it: this step can only show that nothing
     // opens. test/desktop-links.test.js proves that the rule blocks file:.
@@ -327,11 +400,21 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
       return r;
     });
     await step('link-mailto-blocked', () => followOutsideOrBlocked('click-link', LINKS.mailto, []));
-    // A form sent to an outside address is a main-frame navigation (will-navigate): it goes to the
-    // recorder, never into the window. The system browser gets the address only (a POST's fields
-    // are not sent); a GET form's fields are in that address.
-    await step('form-post-goes-outside', () => followOutsideOrBlocked('submit-form', LINKS.formPost, [LINKS.formPost], { method: 'post', field: 'plannr-self-test' }));
-    await step('form-get-goes-outside', () => followOutsideOrBlocked('submit-form', LINKS.formGet.action, [LINKS.formGet.opens], { method: 'get', field: 'plannr-self-test' }));
+    // A form a person sends (a click on its submit button) to an outside address is a main-frame
+    // navigation (will-navigate): it goes to the recorder, never into the window. The system
+    // browser gets the address only (a POST's fields are not sent); a GET form's fields are in it.
+    await step('form-post-goes-outside', () => personFollows('form-post', LINKS.formPost, [LINKS.formPost], { field: 'plannr-self-test' }));
+    await step('form-get-goes-outside', () => personFollows('form-get', LINKS.formGet.action, [LINKS.formGet.opens], { field: 'plannr-self-test' }));
+    // Outside links the page starts with nobody clicking (no real input in the last USER_INPUT_MS):
+    // a <meta refresh> put in as markup (no script, as an unescaped value in innerHTML would be), a
+    // script's location.href, a script's el.click() on a link, a script's form.submit() (POST), and
+    // a script's window.open. Each is stopped, logged with why, and not recorded. Each leaves the
+    // window as it was, so a failure does not stop the run (every next step checks the window).
+    await step('no-click-meta-refresh-blocked', () => nobodyClicked('meta-refresh', LINKS.noClick.metaRefresh), { goOn: true });
+    await step('no-click-script-location-blocked', () => nobodyClicked('script-location', LINKS.noClick.location), { goOn: true });
+    await step('no-click-script-link-click-blocked', () => nobodyClicked('click-link', LINKS.noClick.linkClick), { goOn: true });
+    await step('no-click-script-form-submit-blocked', () => nobodyClicked('submit-form', LINKS.noClick.formSubmit, { method: 'post', field: 'plannr-self-test' }), { goOn: true });
+    await step('no-click-script-window-open-blocked', () => nobodyClicked('window-open', LINKS.noClick.windowOpen), { goOn: true });
     // An iframe pointed outside: it must not load and must not open the browser. Today the Content
     // Security Policy (frame-src, from default-src 'self') stops it before will-frame-navigate; the
     // detail names the wall from Chromium's error code.
