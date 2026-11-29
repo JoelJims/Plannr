@@ -33,21 +33,23 @@ test('budget: set, read back, clear; a bad value is refused and changes nothing'
 });
 
 test('reminder times: saved sorted without repeats, read back; bad lists refused; a damaged row reads as none', async () => {
-  assert.deepStrictEqual((await H.get('/api/notification-times')).json, { times: [] }, 'none saved yet');
+  // The answer also lists each reminder with its PDF (test/ws4d-reminder-pdf.test.js); plain times are Full and Light.
+  const answer = (times) => ({ times, reminders: times.map((time) => ({ time, part: 'full', theme: 'light' })) });
+  assert.deepStrictEqual((await H.get('/api/notification-times')).json, answer([]), 'none saved yet');
   const set = await H.put('/api/notification-times', { times: ['21:00', '08:30', ' 08:30 '] });
   assert.strictEqual(set.status, 200);
-  assert.deepStrictEqual(set.json, { times: ['08:30', '21:00'] });
-  assert.deepStrictEqual((await H.get('/api/notification-times')).json, { times: ['08:30', '21:00'] });
+  assert.deepStrictEqual(set.json, answer(['08:30', '21:00']));
+  assert.deepStrictEqual((await H.get('/api/notification-times')).json, answer(['08:30', '21:00']));
 
   for (const times of [['24:00'], ['8:30'], ['01:00', '02:00', '03:00', '04:00', '05:00', '06:00'], 'not a list']) {
     const r = await H.put('/api/notification-times', { times });
     assert.strictEqual(r.status, 400, JSON.stringify(times));
   }
-  assert.deepStrictEqual((await H.get('/api/notification-times')).json, { times: ['08:30', '21:00'] }, 'unchanged after refused lists');
+  assert.deepStrictEqual((await H.get('/api/notification-times')).json, answer(['08:30', '21:00']), 'unchanged after refused lists');
 
   H.db.prepare("UPDATE settings SET value = 'not json' WHERE key = 'daily_report_times'").run();
-  assert.deepStrictEqual((await H.get('/api/notification-times')).json, { times: [] });
+  assert.deepStrictEqual((await H.get('/api/notification-times')).json, answer([]));
   const empty = await H.put('/api/notification-times', { times: [] });
-  assert.deepStrictEqual(empty.json, { times: [] });
+  assert.deepStrictEqual(empty.json, answer([]));
   assert.strictEqual(stored('daily_report_times').value, '[]');
 });

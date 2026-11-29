@@ -15,7 +15,121 @@ next versionCode, when the owner builds the release. User notes: `docs/release-n
   environment. A `keystore.properties` that still has password lines stops the release
   (`SETUP.md` §2).
 
-## In review — release docs and key backups (branch `ws3-c-release`)
+## In review — the reminder's Send PDF (branch `ws4-d-remind-send`, built on `ws2-c-share`)
+
+Built on 2026-11-28 on top of pull request #13 (the next section). No pull request yet; not
+merged, not released. Plan: `docs/share-and-reminder-pdf-plan.md`, build steps 2 and 7. The
+emulator run (step 8) and the real-phone checks (`docs/PHONE-TEST-CHECKLIST.md`, check 10) are
+still to do. The offline note needs `ACCESS_NETWORK_STATE`, which is in this branch: `f417ab6`
+on `ws2-c-share`, merged in again (next section).
+
+### Added
+- **Send PDF on the daily report reminders.** Each daily report reminder (ids 101–105) has a
+  **Send PDF** button. It opens Plannr on the Overview, which makes that reminder's PDF (with no
+  Light or Dark question) and opens WhatsApp, the mail app or the share sheet with it, as
+  "Send PDFs to" says (Home → Sending PDFs), with the same fallbacks and offline note as the
+  Overview's Send buttons. Nothing is sent until you tap Send there. The button is on every daily
+  report reminder, whatever "Send PDFs to" says: "Ask each time", or settings that cannot be read,
+  opens the share sheet. The backup reminder (id 201) has no button. Tapping a reminder itself
+  still opens the Overview and makes nothing.
+- It also works when Plannr was closed (swiped away) and after the phone restarts: a tap that
+  starts Plannr is kept until Plannr listens for it, and Android's restore after a restart keeps
+  the button. This was checked in the plugin's source code only; the emulator and phone checks are
+  still to do.
+- One tap runs once. If Android later rebuilds Plannr's screen (Plannr was closed in the
+  background while WhatsApp or the mail app was open, the font size changed, or Plannr was
+  reopened from the recent apps), the tap that started it is not handled again, so the PDF is not
+  made or handed over a second time
+  (`android/app/src/main/java/com/plannr/app/MainActivity.java`).
+- **A PDF per reminder.** On Home, each daily report reminder has its own **PDF** (Whole overview,
+  Pie chart, Transaction table, Spending by Ledger) and **Theme** (Light, Dark); Whole overview and
+  Light by default. A change is saved at once ("Saved.") and the reminders are scheduled again
+  with it, without asking for any permission. If scheduling them again fails, the page says
+  "Saved, but the reminders could not be set again, so they may not come. Change it again, or
+  close Plannr (swipe it away) and open it again." and the next change is still saved (the next
+  PDF or Theme change schedules them again, and so does Home on a fresh start; coming back to
+  Plannr from the recent apps or its icon usually keeps the same page and then does not, unless
+  Android had closed Plannr in the meantime, for example to free memory or after a system font
+  size change: then Plannr opens on Home again, and Home schedules them).
+- The reminder's PDF covers all transactions (the range the Overview opens with). If it cannot be
+  made, the page says "Couldn't make the PDF, so nothing was sent. Try again from Overview." with
+  the reason, and no app opens. A reload or Back afterwards makes and sends nothing again. In a
+  plain browser it only says "Send PDF from a reminder works in the Plannr app on the phone. Here,
+  use Download PDF." Overview's PDF section then shows the reminder's part (also when the PDF
+  failed, and in a plain browser), so if the share sheet was closed, tapping Download PDF again
+  makes the same part; it still asks Light or Dark.
+- For the owner to confirm (`docs/share-and-reminder-pdf-plan.md`, section 10): the button on
+  every daily report reminder rather than only when a target is set, all transactions as the
+  range, and the Whole overview, Light PDF when a reminder's part or theme is unknown.
+
+### Changed
+- **Reminder data.** The `daily_report_times` setting holds a list of `{ time, part, theme }`. A
+  plain `"HH:MM"` (older settings and older JSON backups) reads as Whole overview and Light, with
+  no migration. `GET /api/notification-times` answers `{ times, reminders }` (`times` as before);
+  `PUT` takes `{ reminders }` or the older `{ times }`, and refuses an unknown part or theme with a
+  plain message and saves nothing. A build without this change reads the new list as no
+  reminders, so once a reminder is saved with this build, do not go back to an older one.
+
+### Tests
+- `test/ws4d-reminder-pdf.test.js` (both passes), `test/notifications.test.js` (the action type,
+  which reminders get it, where a tap goes, and the guard in `MainActivity` against running the
+  same tap again), `npm run test:share-settings` (the PDF per reminder)
+  and `npm run test:remind-send` (new, `test-ui/ws4d-remind-send.js`: the Overview side, with
+  recording stand-ins for the plugins). `test/ws4d-docs.test.js` checks that these notes, the
+  README, the phone checklist and the plan quote only texts the app has.
+
+## In review — Send the PDF to WhatsApp or by email (branch `ws2-c-share`, pull request #13, not merged)
+
+Built from 2026-11-25 to 2026-11-28. Not released. Plan: `docs/share-and-reminder-pdf-plan.md`.
+
+### Added
+- **Send to WhatsApp and Send by email** on the Overview, next to **Download PDF**, in the app
+  only (a plain browser shows Download PDF alone). Each asks Light or Dark, makes the PDF of the
+  part chosen there, and opens WhatsApp (or WhatsApp Business) with the PDF attached, where you
+  pick the chat, or the mail app with To, Subject and the PDF attached. Nothing is sent until you
+  tap Send there.
+- **Sending PDFs** settings on Home: "Send PDFs to" (Ask each time, WhatsApp or Email; its button
+  is the filled one on the Overview), up to 5 email recipients, and the subject (up to 120
+  characters; by default "Plannr report – {date}", where {date} becomes the phone's date).
+- **Fallbacks.** WhatsApp not installed, no mail app, or either plugin failing: the share sheet
+  opens instead and the page says why, for example "WhatsApp is not installed, so the share sheet
+  opened instead."
+- **Offline.** The PDF is still made and handed over, with a short note, for example "You're
+  offline: WhatsApp will send it when you're back online." On a phone the note needs Android's
+  network-state permission (`ACCESS_NETWORK_STATE`, granted at install, no prompt): without it the
+  WebView never reports offline, so no note shows (found on the emulator on 2026-11-28). The app
+  now requests it (`f417ab6`, also in `ws4-d-remind-send` through its merge of `ws2-c-share`). An
+  emulator re-check on 2026-11-28, with the permission, showed the note in airplane mode and no
+  note when online.
+
+### Changed
+- The PDF's file name (`plannr-overview-<part>-<date>.pdf`, from Download PDF and both Send
+  buttons) uses the phone's own date, the same date as the subject's {date} (owner's decision).
+  Before, it used the UTC date, so between midnight and 05:30 in India it said the day before.
+- `package.json` `engines` asks for Node 22.13.0, where `node:sqlite` needs no flag (F20).
+
+### Safety
+- New settings keys only (`share_target`, `share_email_to`, `share_email_subject`); the retired
+  `daily_report_*` contact keys are never read, so no address is used that you did not type here.
+  `share_email_to` is contact data: a JSON backup has it only when you tick the contacts box. No
+  WhatsApp number is stored.
+
+### Project
+- **New dependency:** `@capawesome/capacitor-mail-composer`, pinned to exactly 0.2.2 (run
+  `npm ci` after merging). WhatsApp needs no dependency: a small local plugin
+  (`android/app/src/main/java/com/plannr/app/ShareToPlugin.java`) opens it, and the manifest lists
+  WhatsApp and WhatsApp Business under `<queries>`.
+
+### Tests
+- `test/ws2c-share-settings.test.js` (both passes), `test/ws2c-share-pdf.test.js`,
+  `test/ws2c-pdf-file-name.test.js`, `test/ws2c-mail-composer.test.js`,
+  `test/ws2c-share-to-plugin.test.js`, `test/ws2c-field-border.test.js`,
+  `test/ws2c-engines.test.js`; `npm run test:share-settings` and `npm run test:share-pdf` (both
+  new).
+
+## Merged into `main` — release docs and key backups (branch `ws3-c-release`, pull request #18)
+
+Merged on 2026-11-27. Not released.
 
 ### Changed
 - **`.gitignore`: key backups and copies.** Names such as `plannr-release.keystore.bak`,
@@ -33,12 +147,12 @@ next versionCode, when the owner builds the release. User notes: `docs/release-n
 - **The strict stop on password lines in `keystore.properties` stays** (owner's decision),
   recorded in `docs/release-plan.md` §6.
 
-## In review — Phase 3 (branch `plannr-phase3`, pull request #3 into `main`, open)
+## Merged into `main` — Phase 3 (branch `plannr-phase3`, pull request #3)
 
 Fixes from the security and quality review of 2026-11-21
 (`docs/security-quality-review-2026-11-21.md`; finding ids in brackets). Pull requests #4 to #8
-were merged into `plannr-phase3` on 2026-11-23. Pull request #3 (`plannr-phase3` into `main`) is
-still open. Not released.
+were merged into `plannr-phase3` on 2026-11-23. Pull request #3 (`plannr-phase3` into `main`) was
+merged on 2026-11-27. Not released.
 
 ### Changed
 - **Overview budget (F4, option (b), decided by the owner).** The budget bar, its "Spent" caption

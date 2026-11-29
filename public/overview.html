@@ -12,6 +12,7 @@
       "@capacitor/share": "/node_modules/@capacitor/share/dist/esm/index.js",
       "@capacitor/filesystem": "/node_modules/@capacitor/filesystem/dist/esm/index.js",
       "@capacitor/synapse": "/node_modules/@capacitor/synapse/dist/synapse.mjs",
+      "@capawesome/capacitor-mail-composer": "/node_modules/@capawesome/capacitor-mail-composer/dist/esm/index.js",
       "node:fs": "/node-builtins-browser-stub.js",
       "node:path": "/node-builtins-browser-stub.js",
       "node:sqlite": "/node-builtins-browser-stub.js"
@@ -122,6 +123,15 @@
     .ov-pdf-sel { font-family: var(--font-body); font-size: 12.5px; color: var(--text); background: var(--panel-2); border: 1px solid var(--field-border); border-radius: 0; padding: 8px 10px; cursor: pointer; }
     .ov-pdf-sel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .ov-pdf-sel option { background: #15161a; color: var(--text); }
+    /* Send to WhatsApp / Send by email: the app only (hidden in a plain browser). The target chosen
+       in Home's "Sending PDFs" settings is the filled (primary) one; "Ask each time" shows both outlined. */
+    .ov-send { display: inline-flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    .ov-send[hidden] { display: none; }
+    .ov-send-btn { display: inline-flex; align-items: center; font-family: var(--font-head); font-weight: 600; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); background: transparent; border: 1px solid var(--accent); padding: 9px 14px; cursor: pointer; }
+    .ov-send-btn.primary { color: #1a1a1a; background: var(--accent); }
+    .ov-send-btn:hover { filter: brightness(1.06); }
+    .ov-send-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .ov-send-btn:disabled { opacity: 0.6; cursor: progress; }
 
     .ov-head .chip { margin-bottom: 10px; }
     .ov-head h1 { font-family: var(--font-head); font-weight: 600; font-size: 28px; letter-spacing: 0.02em; text-transform: uppercase; margin: 0 0 4px; line-height: 1; }
@@ -319,6 +329,10 @@
             <option value="ledger">Spending by Ledger</option>
           </select>
           <button type="button" class="ov-pdf" id="ovPdfBtn">Download PDF</button>
+          <span class="ov-send" id="ovSendRow" hidden>
+            <button type="button" class="ov-send-btn" id="ovSendWaBtn">Send to WhatsApp</button>
+            <button type="button" class="ov-send-btn" id="ovSendMailBtn">Send by email</button>
+          </span>
           <a class="ov-back" href="/">&larr; Back</a>
         </div>
       </div>
@@ -464,6 +478,21 @@
 
   <script src="/plannr-ui.js"></script>
   <script>
+  // "Send PDF" on a daily report reminder opens this page with ?send=1&part=<part>&theme=<theme>
+  // (public/notifications.js). Read it, then take it out of the address at once, before anything
+  // else runs (history.replaceState), so a reload or Back shows Overview without building or sending
+  // again. sendFromReminder below acts on it. An unknown part or theme is the Full, Light PDF.
+  const reminderSend = (() => {
+    const q = new URLSearchParams(location.search);
+    if (!q.has('send')) return null;
+    const part = ['full', 'pie', 'table', 'ledger'].includes(q.get('part')) ? q.get('part') : 'full';
+    const theme = q.get('theme') === 'dark' ? 'dark' : 'light';
+    ['send', 'part', 'theme'].forEach((k) => q.delete(k));
+    const rest = q.toString();
+    history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    return { part, theme };
+  })();
+
   // Phase 10b: the ledger taxonomy is DB-backed now, not the static ledgers.js file, so it's fetched
   // from /api/ledgers instead of relying on a <script type="module" src="/ledgers.js"> tag's
   // window.LEDGERS side effect. Works identically under server.js (a real HTTP round trip) and
@@ -853,20 +882,14 @@
       return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
     }
     const errText = (err) => (err && err.message) ? err.message : String(err);
-    // @capacitor/filesystem's writeFile *declares* data: string | Blob, but on-device a raw Blob
-    // failed native validation ("the 'writeFile' input parameters aren't valid") — a Blob isn't
-    // JSON-serializable across the bridge, so nothing meaningful was actually crossing it. Per the
-    // plugin's own docs, omitting `encoding` means data is read as base64 — so convert here instead.
-    function blobToBase64(blob) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
-        reader.onerror = () => reject(reader.error || new Error('Could not read the PDF data.'));
-        reader.readAsDataURL(blob);
-      });
+    // Home's "Sending PDFs" settings (GET /api/share-settings), or null when they cannot be read.
+    async function readShareSettings() {
+      try { const r = await fetch('/api/share-settings'); return r.ok ? await r.json() : null; }
+      catch { return null; }
     }
-
-    async function downloadPdf(part) {
+    // target: 'sheet' (Download PDF, today's path), 'whatsapp' (Send to WhatsApp) or 'email' (Send by
+    // email). The last two exist only in the app; share-pdf.js falls back to the share sheet and says why.
+    async function downloadPdf(part, target = 'sheet') {
       ovMsg.clear();
       // Light/dark theme choice before rendering (cancel aborts).
       const theme = await window.PlannrUI.choiceModal({
@@ -875,17 +898,14 @@
         options: [{ label: 'Light', value: 'light' }, { label: 'Dark', value: 'dark' }],
       });
       if (!theme) return;
-      const btn = $('ovPdfBtn'); btn.disabled = true;
+      const btns = ['ovPdfBtn', 'ovSendWaBtn', 'ovSendMailBtn'].map($);
+      btns.forEach((b) => { b.disabled = true; });
       try {
-        let res;
-        try {
-          res = await withTimeout(fetch(`/api/overview/pdf?part=${encodeURIComponent(part)}&theme=${theme}${pdfRangeQuery()}`), 30000, 'PDF request');
-        } catch (err) { ovMsg.show('Could not reach the PDF endpoint: ' + errText(err), 'error'); return; }
-
-        if (!res.ok) { const d = await res.json().catch(() => ({})); ovMsg.show(d.error || `Could not generate the PDF (HTTP ${res.status}).`, 'error'); return; }
-        const blob = await res.blob();
-        if (!blob || blob.size === 0) { ovMsg.show('The PDF came back empty — nothing to share.', 'error'); return; }
-        const fname = `plannr-overview-${part}-${new Date().toISOString().slice(0, 10)}.pdf`;
+        // The PDF, its file name and the one clock read (buildReportPdf, below). A failure says what failed.
+        let pdf;
+        try { pdf = await buildReportPdf(part, theme); }
+        catch (err) { ovMsg.show(errText(err), 'error'); return; }
+        const { blob, fname, now } = pdf;
 
         // Phase 6a — native Android: the WebView doesn't support the Web Share API's `files` member
         // the way a full Chrome tab does, so canShare({files}) below would just be false there anyway
@@ -897,20 +917,13 @@
         catch (err) { ovMsg.show('Could not load the native bridge: ' + errText(err), 'error'); return; }
 
         if (Capacitor.isNativePlatform()) {
-          try {
-            const [{ Filesystem, Directory }, { Share }] = await Promise.all([import('@capacitor/filesystem'), import('@capacitor/share')]);
-            const base64Data = await blobToBase64(blob);
-            const written = await withTimeout(Filesystem.writeFile({ path: fname, data: base64Data, directory: Directory.Cache }), 20000, 'Writing the PDF file');
-            // Both `url` and `files` set to the same file:// URI — some Android/OEM combinations have
-            // only honoured one or the other for attaching an actual file (vs. sharing a link).
-            // No timeout here: Share.share() resolves only once the user has chosen where the PDF goes,
-            // which can take any length of time (a 20 s timeout reported failure while the sheet was
-            // still open — seen on the emulator, Phase 2 Step 9). Closing the sheet is not an error.
-            await Share.share({ url: written.uri, files: [written.uri], title: 'Plannr', dialogTitle: 'Share report' });
-          } catch (err) {
-            if (/cancel/i.test(errText(err))) ovMsg.show('PDF not shared: the share sheet was closed. Tap the button again to share it.', 'info');
-            else ovMsg.show('Generated the PDF but could not share it: ' + errText(err), 'error');
-          }
+          // The share sheet path lives in share-pdf.js (docs/share-and-reminder-pdf-plan.md).
+          let sharePdf;
+          try { sharePdf = await import('/share-pdf.js'); }
+          catch (err) { ovMsg.show('Could not load the PDF sharing code: ' + errText(err), 'error'); return; }
+          if (target === 'whatsapp') await sharePdf.sendPdfToWhatsApp({ blob, fname, msg: ovMsg });
+          else if (target === 'email') await sharePdf.sendPdfByEmail({ blob, fname, msg: ovMsg, settings: await readShareSettings(), now });
+          else await sharePdf.sharePdfSheet({ blob, fname, msg: ovMsg });
           return;
         }
 
@@ -924,9 +937,79 @@
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
       } catch (err) { ovMsg.show('Unexpected error generating the PDF: ' + errText(err), 'error'); }
-      finally { btn.disabled = false; }
+      finally { btns.forEach((b) => { b.disabled = false; }); }
+    }
+    // The Overview PDF of one part and theme, for the date range shown: { blob, fname, now }. Throws an
+    // Error that says what failed. Used by downloadPdf and by a reminder's Send PDF (sendFromReminder).
+    async function buildReportPdf(part, theme) {
+      let res;
+      try {
+        res = await withTimeout(fetch(`/api/overview/pdf?part=${encodeURIComponent(part)}&theme=${theme}${pdfRangeQuery()}`), 30000, 'PDF request');
+      } catch (err) { throw new Error('Could not reach the PDF endpoint: ' + errText(err)); }
+      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || `Could not generate the PDF (HTTP ${res.status}).`); }
+      const blob = await res.blob();
+      if (!blob || blob.size === 0) throw new Error('The PDF came back empty — nothing to share.');
+      // The phone's own date, not the UTC date (a day behind between 00:00 and 05:30 in India): the
+      // one helper in core/local-date.js, which also gives the email subject's {date} (share-pdf.js).
+      // The clock is read once per send: the file name and the subject both use `now`, so a send
+      // started just before midnight cannot give them two dates.
+      let overviewPdfName;
+      try { ({ overviewPdfName } = await import('/core/local-date.js')); }
+      catch (err) { throw new Error('Could not load the PDF naming code: ' + errText(err)); }
+      const now = new Date();
+      const fname = overviewPdfName(part, now);
+      return { blob, fname, now };
+    }
+    // "Send PDF" on a daily report reminder (reminderSend, read from the address and taken out of it
+    // before anything else): build that reminder's part and theme, then follow the "Send PDFs to"
+    // setting through share-pdf.js (WhatsApp, the mail app with the saved recipients and subject, or the
+    // share sheet), with the same fallbacks and offline note as the buttons. Nothing is sent: the user
+    // taps Send in the app that opens. If the PDF cannot be made, nothing is handed to any app. In a
+    // plain browser there is no app to hand it to: only a short note.
+    async function sendFromReminder({ part, theme }) {
+      ovMsg.clear();
+      // The PDF section shows the reminder's part first (only a listed option: reminderSend already
+      // turned an unknown part into 'full'), so Download PDF or a Send button tapped afterwards (the
+      // share sheet was closed, the PDF failed, or a plain browser) makes that part again. Download PDF
+      // still asks the theme. Setting .value fires no change event: nothing is built or shared here.
+      const partSel = $('ovPdfPart');
+      if ([...partSel.options].some((o) => o.value === part)) partSel.value = part;
+      let native = false;
+      try { native = (await import('@capacitor/core')).Capacitor.isNativePlatform(); } catch { native = false; }
+      if (!native) { ovMsg.show('Send PDF from a reminder works in the Plannr app on the phone. Here, use Download PDF.', 'info'); return; }
+      const btns = ['ovPdfBtn', 'ovSendWaBtn', 'ovSendMailBtn'].map($);
+      btns.forEach((b) => { b.disabled = true; });
+      try {
+        let pdf;
+        try { pdf = await buildReportPdf(part, theme); }
+        catch (err) { ovMsg.show(`Couldn't make the PDF, so nothing was sent. Try again from Overview. (${errText(err)})`, 'error'); return; }
+        let sharePdf;
+        try { sharePdf = await import('/share-pdf.js'); }
+        catch (err) { ovMsg.show('Could not load the PDF sharing code, so nothing was sent: ' + errText(err), 'error'); return; }
+        const settings = await readShareSettings();
+        await sharePdf.sendPdfToTarget({ target: settings && settings.target, blob: pdf.blob, fname: pdf.fname, msg: ovMsg, settings, now: pdf.now });
+      } catch (err) { ovMsg.show('Unexpected error sending the PDF: ' + errText(err), 'error'); }
+      finally { btns.forEach((b) => { b.disabled = false; }); }
     }
     $('ovPdfBtn').addEventListener('click', () => downloadPdf($('ovPdfPart').value));
+    $('ovSendWaBtn').addEventListener('click', () => downloadPdf($('ovPdfPart').value, 'whatsapp'));
+    $('ovSendMailBtn').addEventListener('click', () => downloadPdf($('ovPdfPart').value, 'email'));
+    // Send to WhatsApp / Send by email are shown only in the app. In a plain browser they stay hidden
+    // and Download PDF keeps today's download/share behaviour. The settings' target is the primary
+    // button; "Ask each time" (or settings that cannot be read) shows both the same.
+    (async () => {
+      const row = $('ovSendRow');
+      let native = false;
+      try { native = (await import('@capacitor/core')).Capacitor.isNativePlatform(); } catch { native = false; }
+      if (native) {
+        row.hidden = false;
+        const s = await readShareSettings();
+        const primary = s && s.target === 'whatsapp' ? 'ovSendWaBtn' : s && s.target === 'email' ? 'ovSendMailBtn' : null;
+        if (primary) $(primary).classList.add('primary');
+      }
+      row.dataset.state = native ? 'native' : 'browser'; // read by test-ui/ws2c-share.js
+    })();
+    if (reminderSend) sendFromReminder(reminderSend);
 
     // ===================== Editable outflow table (bulk edit + Save All) =====================
     // ONE shared table (PlannrUI.createEditableCashOutTable) — same component as the
