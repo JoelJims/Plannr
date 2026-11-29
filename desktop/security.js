@@ -137,6 +137,13 @@ export function lockDownContents(contents, { openExternal, log = (message) => co
     event.preventDefault();
     blocked('a <webview>', params && params.src, 'the app never shows a <webview> (webviewTag is off)');
   });
+  // did-create-window: the window-open handler below always denies, so Electron never makes a
+  // child window and never sends this. Should a window be made anyway, it is destroyed at once and
+  // logged: the app is one window on one database.
+  contents.on('did-create-window', (window, details) => {
+    blocked('a new window', details && details.url, 'the app is one window (window.open is always denied)');
+    try { window.destroy(); } catch { /* already gone */ }
+  });
   // window.open and target=_blank never make a second window: the app is one window on one
   // database (the single-instance lock). An own page loads in the same window instead, so it opens
   // as a plain link would (a page can already go to its own pages with location.href, so this

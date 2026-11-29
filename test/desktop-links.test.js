@@ -265,6 +265,38 @@ test('will-attach-webview: a <webview> never attaches, whatever its address (the
   for (const line of logged) assert.doesNotMatch(line, /page|x=1|home\.html/, line);
 });
 
+test('did-create-window: a window made in spite of the deny is destroyed at once and logged', async () => {
+  const { lockDownContents } = await importSecurity();
+  const { contents, opened, logged } = lockedDown(lockDownContents);
+  assert.equal(typeof contents.handlers['did-create-window'], 'function', 'a did-create-window handler is set');
+  // The window-open handler always denies, so Electron never makes a window and never sends
+  // did-create-window.
+  for (const url of ['https://example.com/', 'app://plannr/cash-flow.html', 'mailto:someone@example.com']) {
+    const { answer, window } = contents.windowOpen({ url, frameName: 'w', features: 'noopener,width=300', disposition: 'new-window' });
+    assert.deepEqual(answer, { action: 'deny' }, url);
+    assert.equal(window, null, `no window for ${url}`);
+  }
+  await settle();
+  opened.length = 0;
+  logged.length = 0;
+  // Should a window be made anyway (an 'allow' in some later code), it does not stay.
+  for (const url of ['https://example.com/x?y=1', 'app://plannr/home.html', undefined]) {
+    const win = fakeWindow();
+    contents.emit('did-create-window', win, { url, frameName: '', options: {}, disposition: 'new-window' });
+    assert.equal(win.destroyed, true, `the window for ${url} is destroyed`);
+  }
+  // A window that cannot be destroyed (already gone) does not break the handler.
+  const gone = fakeWindow();
+  gone.destroy = () => { throw new Error('Object has been destroyed'); };
+  assert.doesNotThrow(() => contents.emit('did-create-window', gone, { url: 'https://example.com/' }));
+  await settle();
+  assert.deepEqual(opened, [], 'nothing is opened outside');
+  assert.equal(logged.length, 4, logged.join('\n'));
+  assert.match(logged[0], /^Plannr: blocked a new window to https:\/\/example\.com, because the app is one window \(window\.open is always denied\)\.$/);
+  assert.match(logged[1], /^Plannr: blocked a new window to app:\/\/plannr, because/);
+  for (const line of logged) assert.doesNotMatch(line, /x\?y=1|home\.html/, line);
+});
+
 test('window.open / target=_blank: never a new window; an own page loads in the same window; http(s) opens outside', async () => {
   const { lockDownContents } = await importSecurity();
   const { contents, opened } = lockedDown(lockDownContents);
