@@ -508,10 +508,11 @@ restore fails in any other way, stop and ask.
 
 ##### If a restore says the storage is full
 
-The restore did not go through, and nothing was changed. A build with the owner's Q11 wording
-answers "Your phone's storage is full. Free up some space and try again. Nothing was changed." for
-either storage; an older build answered "Storage is full — …" and its ending named the storage. To
-tell which storage is full, look at **Where your data is kept** on Data Backup:
+The restore did not go through, and nothing was changed. A build with the owner's wording of
+2026-11-29 (decision 5) answers "Plannr has run out of storage space." for either storage. A build
+from 2026-11-28 answered "Your phone's storage is full. Free up some space and try again. Nothing
+was changed.", and an older build answered "Storage is full — …" with an ending that named the
+storage. To tell which storage is full, look at **Where your data is kept** on Data Backup:
 
 - If it still says Plannr keeps your data inside the app's web storage (older builds: the message
   ends "… permanently delete items you no longer need from the Recycle Bin to make room."), the
@@ -909,9 +910,9 @@ adb -s emulator-5554 shell run-as com.plannr.app cat files/plannr-storage.json
 - [ ] `limitChars` is about 5,242,880 (what `public/local-api.js` assumes). If not, change
       `LOCALSTORAGE_LIMIT_CHARS` and tell the maintainer.
 - [ ] After the probe, the app still opens and the meter is back to where it was.
-- [ ] Optional: keep adding entries until the app says **"Your phone's storage is full. …"** (older
-      builds: **"Storage is full"**; before the move it is Plannr's own space in the app that is full,
-      not the phone); the last entry is not saved, everything before it is still there, and the meter
+- [ ] Optional: keep adding entries until the app says **"Plannr has run out of storage space."**
+      (builds from 2026-11-28: **"Your phone's storage is full. …"**; older builds: **"Storage is
+      full"**; before the move it is Plannr's own space in the app that is full, not the phone); the last entry is not saved, everything before it is still there, and the meter
       shows the strong warning.
 
 ## 3. Backups and restores, with categories present

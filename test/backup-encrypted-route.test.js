@@ -16,9 +16,9 @@ const SQLITE = new Uint8Array([...Buffer.from('SQLite format 3\0'), ...new Array
 const PASS = 'right-passphrase';
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
 // Q11 wording (the owner's exact text, request-rules.js): a restore that failed after the file passed
-// its checks, and a full storage.
+// its checks, and a full storage (the owner's decision 5 of 2026-11-29, the same on every platform).
 const RESTORE_FAILED = "Couldn't restore this backup. Your data hasn't changed.";
-const STORAGE_FULL = "Your phone's storage is full. Free up some space and try again. Nothing was changed.";
+const STORAGE_FULL = 'Plannr has run out of storage space.';
 
 function res() {
   return {

@@ -69,9 +69,12 @@ export const SAVE_FAILED = "Couldn't save – try again.";
 //     file passed its checks: no safety copy (not started), or the restore failed and the data from
 //     just before it was put back. Not when putting it back failed too: that answer says so.
 //   STORAGE_FULL: every save, import or restore that hit a full storage (db.js isStorageFullError).
+//     The owner's decision 5 (2026-11-29): one text on every platform (the phone, the dev server and
+//     the desktop all answer this constant), which names no device. It replaced 2026-11-28's
+//     "Your phone's storage is full. Free up some space and try again. Nothing was changed."
 export const IMPORT_FAILED = "Couldn't import this file. Nothing was changed. Please try again.";
 export const RESTORE_FAILED = "Couldn't restore this backup. Your data hasn't changed.";
-export const STORAGE_FULL = "Your phone's storage is full. Free up some space and try again. Nothing was changed.";
+export const STORAGE_FULL = 'Plannr has run out of storage space.';
 export const serverError = (method) => ({ error: method === 'GET' || method === 'HEAD' ? 'Something went wrong.' : SAVE_FAILED });
 export const notFound = (method, path) => ({ error: `Not found: ${method} ${path}` });
 

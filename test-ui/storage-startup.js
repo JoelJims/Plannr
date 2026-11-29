@@ -153,8 +153,8 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
       await page.evaluate(() => sessionStorage.setItem('fakefs-full', '1'));
       const full = await addCashIn(page, 'D: the phone is full');
       await page.evaluate(() => sessionStorage.removeItem('fakefs-full'));
-      // Q11 wording (the owner's exact text, request-rules.js STORAGE_FULL).
-      check('a full phone on the file says the phone\'s storage is full', full.status === 500 && (full.json && full.json.error) === "Your phone's storage is full. Free up some space and try again. Nothing was changed.", JSON.stringify(full.json));
+      // Q11 wording (the owner's exact text, request-rules.js STORAGE_FULL; decision 5, 2026-11-29).
+      check('a full phone on the file says Plannr has run out of storage space', full.status === 500 && (full.json && full.json.error) === 'Plannr has run out of storage space.', JSON.stringify(full.json));
       check('…and nothing was saved', !(await reasons(page)).includes('D: the phone is full') && !(await fileReasons(page)).includes('D: the phone is full'));
       enc = await exportEncrypted(page);
       check('an encrypted backup can be made from the file', Array.isArray(enc) && enc.length > 100);

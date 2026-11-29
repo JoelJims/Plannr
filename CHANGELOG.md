@@ -15,6 +15,17 @@ next versionCode, when the owner builds the release. User notes: `docs/release-n
   environment. A `keystore.properties` that still has password lines stops the release
   (`SETUP.md` §2).
 
+## Not merged yet — the owner's decisions of 2026-11-29 (branch `ws5-a-decisions`)
+
+The owner decided five open points on 2026-11-29; each change is its own commit, with a test that
+failed on the code before it. Not released.
+
+### Changed
+- **Full storage.** A save, import or restore that hits a full storage now says "Plannr has run
+  out of storage space." on every platform: the phone and the dev server answer the same constant
+  (`STORAGE_FULL` in `request-rules.js`), and it names no device (decision 5). Before, it said
+  "Your phone's storage is full. Free up some space and try again. Nothing was changed."
+
 ## In review — the reminder's Send PDF (branch `ws4-d-remind-send`, built on `ws2-c-share`)
 
 Built on 2026-11-28 on top of pull request #13 (the next section). No pull request yet; not
