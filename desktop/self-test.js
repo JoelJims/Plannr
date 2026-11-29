@@ -295,10 +295,15 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     });
     await step('no-node-in-page', () => page('no-node'));
     await step('preload-is-only-plannrDesktop', () => page('preload'));
+    // (Electron 45's getLastWebPreferences does not report navigateOnDragDrop, even when it is set,
+    // so that option is checked by test/desktop-links.test.js only.)
     await step('web-preferences', () => {
       const p = typeof wc.getLastWebPreferences === 'function' ? wc.getLastWebPreferences() : null;
-      const seen = p && { contextIsolation: p.contextIsolation, sandbox: p.sandbox, nodeIntegration: p.nodeIntegration };
-      return { ok: !!p && p.contextIsolation === true && p.sandbox === true && p.nodeIntegration === false, detail: seen };
+      const seen = p && { contextIsolation: p.contextIsolation, sandbox: p.sandbox, nodeIntegration: p.nodeIntegration, webviewTag: p.webviewTag };
+      return {
+        ok: !!p && p.contextIsolation === true && p.sandbox === true && p.nodeIntegration === false && p.webviewTag === false,
+        detail: seen,
+      };
     });
     await step('page-request-outside-blocked', () => page('outside'));
 

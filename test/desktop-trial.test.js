@@ -102,7 +102,8 @@ test('window: the security options are set explicitly', async () => {
   assert.deepEqual(
     { ...o.webPreferences },
     { preload: '/x/preload.cjs', contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: false,
-      nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, webviewTag: false, allowRunningInsecureContent: false },
+      nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, webviewTag: false, allowRunningInsecureContent: false,
+      navigateOnDragDrop: false },
   );
 });
 

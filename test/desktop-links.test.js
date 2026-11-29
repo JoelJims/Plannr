@@ -265,6 +265,13 @@ test('will-attach-webview: a <webview> never attaches, whatever its address (the
   for (const line of logged) assert.doesNotMatch(line, /page|x=1|home\.html/, line);
 });
 
+test('drag and drop: a file or link dropped on the window never navigates it (navigateOnDragDrop: false, set explicitly)', async () => {
+  const { windowOptions } = await importSecurity();
+  const p = windowOptions('/x/preload.cjs').webPreferences;
+  assert.equal(p.navigateOnDragDrop, false, 'navigateOnDragDrop is set, to false');
+  assert.equal(p.webviewTag, false);
+});
+
 test('did-create-window: a window made in spite of the deny is destroyed at once and logged', async () => {
   const { lockDownContents } = await importSecurity();
   const { contents, opened, logged } = lockedDown(lockDownContents);

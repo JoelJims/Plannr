@@ -19,6 +19,7 @@ export function windowOptions(preloadPath) {
       nodeIntegrationInSubFrames: false,
       webviewTag: false,
       allowRunningInsecureContent: false,
+      navigateOnDragDrop: false, // a file or link dropped on the window never navigates it
     },
   };
 }
