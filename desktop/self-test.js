@@ -35,7 +35,21 @@ const LINKS = {
   windowOpen: `${OUTSIDE}?window-open`,
   file: 'file:///plannr-self-test-blocked.txt',
   mailto: 'mailto:self-test@plannr-selftest.invalid',
+  // A form sent to the outside address: POST keeps its address; GET puts the field in the query.
+  formPost: `${OUTSIDE}?form-post`,
+  formGet: { action: `${OUTSIDE}?form-get`, opens: `${OUTSIDE}?q=plannr-self-test` },
+  iframe: `${OUTSIDE}?iframe`,
+  webview: `${OUTSIDE}?webview`,
 };
+// Chromium's error codes for a frame that did not load (net/base/net_error_list.h), named by the
+// wall that stopped it.
+const STOPPED_BY = {
+  '-3': 'the link rules (the navigation was cancelled)',
+  '-20': 'the request filter (ERR_BLOCKED_BY_CLIENT)',
+  '-27': "the page's own frame-ancestors (ERR_BLOCKED_BY_RESPONSE)",
+  '-30': 'the Content Security Policy (ERR_BLOCKED_BY_CSP)',
+};
+const isOwn = (url) => typeof url === 'string' && url.startsWith('app://plannr/');
 
 /**
  * Stands in for shell.openExternal in self-test mode (main.js): it records the URL and opens
@@ -122,6 +136,21 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   wc.on('will-navigate', (event) => navigations.push({ url: event.url, prevented: event.defaultPrevented }));
   const newWindows = [];
   wc.on('did-create-window', (_child, details) => newWindows.push(details && details.url));
+  // The same for sub-frames (will-frame-navigate; the main frame is in `navigations`). Then what
+  // really loaded in any frame (did-frame-navigate fires for a loaded page, never for an error page)
+  // and what did not load, with Chromium's error code, which says which wall stopped it. And any
+  // <webview> that tried to attach.
+  const frameNavigations = [];
+  wc.on('will-frame-navigate', (event) => { if (!event.isMainFrame) frameNavigations.push({ url: event.url, prevented: event.defaultPrevented }); });
+  const loaded = [];
+  wc.on('did-frame-navigate', (_event, url, httpResponseCode, _text, isMainFrame) => loaded.push({ url, mainFrame: isMainFrame, code: httpResponseCode }));
+  const failed = [];
+  wc.on('did-fail-provisional-load', (_event, code, description, url, isMainFrame) => {
+    failed.push({ url, mainFrame: isMainFrame, code, description, stoppedBy: STOPPED_BY[String(code)] || null });
+  });
+  const webviews = [];
+  wc.on('will-attach-webview', (event, _webPreferences, params) => webviews.push({ attaching: params && params.src, prevented: event.defaultPrevented }));
+  wc.on('did-attach-webview', () => webviews.push({ attached: true }));
   const page = (op, arg = null) =>
     wc.executeJavaScript(`(() => {\n${PAGE_CODE}\nreturn selfTestPage(${JSON.stringify(op)}, ${JSON.stringify(arg)});\n})()`);
   // One step: { ok, detail } from fn. The run stops at the first step that fails.
@@ -138,10 +167,10 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   // One outside or blocked link, followed on the home page: the page clicks it (or calls window.open)
   // and must stay where it is, the same document, with only `expectOpened` sent to openExternal.
   const mark = `self-test-${Date.now().toString(36)}`;
-  const followOutsideOrBlocked = async (op, url, expectOpened) => {
+  const followOutsideOrBlocked = async (op, url, expectOpened, extra = {}) => {
     const fromNav = navigations.length;
     const fromOpened = outsideLinks.opened.length;
-    const clicked = await page(op, { url, mark });
+    const clicked = await page(op, { url, mark, ...extra });
     if (!clicked || clicked.ok !== true) return { ok: false, detail: { page: clicked && clicked.detail } };
     // An outside link: wait for it to reach openExternal. A blocked one: give the window time to
     // (wrongly) navigate or open something.
@@ -180,6 +209,29 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     };
     const ok = !!arrived && !!at && at.ok === true && at.detail.url === LINKS.own.url && seen.opened.length === 0
       && seen.navigations.some((n) => n.url === LINKS.own.url && n.prevented === false) && newWindows.length === 0;
+    return { ok, detail: seen };
+  };
+
+  // An <iframe> or <webview> (tag) pointed at an outside address, on the home page. Nothing may load
+  // in any frame but Plannr's own pages, nothing may go to openExternal (the user clicked nothing),
+  // no window or webview may appear, and the page must stay the same document. An iframe must also
+  // have failed to load, and the detail says which wall stopped it.
+  const frameStaysOut = async (tag, url) => {
+    const from = { loaded: loaded.length, failed: failed.length, frames: frameNavigations.length, opened: outsideLinks.opened.length, webviews: webviews.length };
+    const added = await page('add-frame', { tag, url, mark });
+    if (!added || added.ok !== true) return { ok: false, detail: { page: added && added.detail } };
+    if (tag === 'iframe') await waitUntil(() => failed.slice(from.failed).some((f) => f.url === url && !f.mainFrame), 5000);
+    await sleep(tag === 'iframe' ? 300 : 1500);
+    const state = await page('frame-state', { mark, url: HOME });
+    const seen = {
+      loaded: loaded.slice(from.loaded), failed: failed.slice(from.failed), frameNavigations: frameNavigations.slice(from.frames),
+      opened: outsideLinks.opened.slice(from.opened), webviews: webviews.slice(from.webviews), newWindows: newWindows.length,
+      url: wc.getURL(), page: state && state.detail,
+    };
+    const ok = seen.loaded.every((l) => isOwn(l.url)) && seen.opened.length === 0 && seen.webviews.length === 0
+      && seen.frameNavigations.every((n) => isOwn(n.url) || n.prevented === true) && newWindows.length === 0
+      && seen.url === HOME && !!state && state.ok === true
+      && (tag === 'iframe' ? seen.failed.some((f) => f.url === url && !f.mainFrame) : state.detail.plainElement === true);
     return { ok, detail: seen };
   };
 
@@ -228,6 +280,17 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
       return r;
     });
     await step('link-mailto-blocked', () => followOutsideOrBlocked('click-link', LINKS.mailto, []));
+    // A form sent to an outside address is a main-frame navigation (will-navigate): it goes to the
+    // recorder, never into the window. The system browser gets the address only (a POST's fields
+    // are not sent); a GET form's fields are in that address.
+    await step('form-post-goes-outside', () => followOutsideOrBlocked('submit-form', LINKS.formPost, [LINKS.formPost], { method: 'post', field: 'plannr-self-test' }));
+    await step('form-get-goes-outside', () => followOutsideOrBlocked('submit-form', LINKS.formGet.action, [LINKS.formGet.opens], { method: 'get', field: 'plannr-self-test' }));
+    // An iframe pointed outside: it must not load and must not open the browser. Today the Content
+    // Security Policy (frame-src, from default-src 'self') stops it before will-frame-navigate; the
+    // detail names the wall from Chromium's error code.
+    await step('iframe-outside-not-loaded', () => frameStaysOut('iframe', LINKS.iframe));
+    // A <webview> tag: webviewTag is off, so it stays a plain element and never attaches.
+    await step('webview-tag-inert', () => frameStaysOut('webview', LINKS.webview));
     // An own page: the Home page's own "Cash flow" button (location.href) opens Cash Flow in the same
     // window. The real <a href> link is checked on Cash Inflow, below.
     await step('own-page-button-opens-in-app', () => followOwnPage('click-button', { selector: LINKS.ownButton }));

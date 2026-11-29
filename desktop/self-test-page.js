@@ -66,6 +66,49 @@ async function selfTestPage(op, arg) {
       // The window-open handler always denies, and then window.open answers null.
       return { ok: w === null, detail: { returned: w === null ? null : typeof w } };
     }
+    case 'submit-form': {
+      // A form as a person would send it (method arg.method, one field), to the address it is given.
+      window.__plannrSelfTestMark = arg.mark;
+      const form = document.createElement('form');
+      form.method = arg.method;
+      form.action = arg.url;
+      const field = document.createElement('input');
+      field.name = 'q';
+      field.value = arg.field;
+      form.appendChild(field);
+      document.body.appendChild(form);
+      setTimeout(() => { form.submit(); form.remove(); }, 0);
+      return { ok: true, detail: { action: form.action, method: form.method } };
+    }
+    case 'add-frame': {
+      // An <iframe> or <webview> pointed at arg.url. Content Security Policy refusals are kept, so
+      // the step can say which wall stopped it.
+      window.__plannrSelfTestMark = arg.mark;
+      window.__plannrSelfTestCsp = [];
+      if (!window.__plannrSelfTestCspWatch) {
+        window.__plannrSelfTestCspWatch = true;
+        document.addEventListener('securitypolicyviolation', (e) => window.__plannrSelfTestCsp.push(`${e.violatedDirective} ${e.blockedURI}`));
+      }
+      const el = document.createElement(arg.tag);
+      el.setAttribute('data-plannr-self-test-frame', '');
+      el.setAttribute('src', arg.url);
+      document.body.appendChild(el);
+      return { ok: true, detail: { tag: el.tagName, src: el.getAttribute('src') } };
+    }
+    case 'frame-state': {
+      // What the frame (or webview) added by 'add-frame' holds, then it is removed again.
+      const el = document.querySelector('[data-plannr-self-test-frame]');
+      let frameDocument = null;
+      if (el && el.tagName === 'IFRAME') {
+        try { frameDocument = el.contentDocument ? el.contentDocument.URL : 'none readable (an error page)'; } catch (e) { frameDocument = `not readable (${e.name})`; }
+      }
+      const seen = {
+        url: location.href, sameDocument: window.__plannrSelfTestMark === arg.mark, tag: el && el.tagName,
+        plainElement: el ? typeof el.getWebContentsId !== 'function' : null, frameDocument, csp: (window.__plannrSelfTestCsp || []).slice(),
+      };
+      if (el) el.remove();
+      return { ok: !!el && seen.sameDocument && seen.url === arg.url, detail: seen };
+    }
     case 'click-button': {
       const button = document.querySelector(arg.selector);
       if (!visible(button)) return { ok: false, detail: `no visible ${arg.selector}` };
