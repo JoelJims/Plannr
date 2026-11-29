@@ -161,6 +161,53 @@ for (const event of ['will-navigate', 'will-redirect']) {
   });
 }
 
+test('will-frame-navigate: a sub-frame loads only own pages; anything else is stopped, logged, never opened outside', async () => {
+  const { lockDownContents } = await importSecurity();
+  const { contents, opened, logged } = lockedDown(lockDownContents);
+  assert.equal(typeof contents.handlers['will-frame-navigate'], 'function', 'a will-frame-navigate handler is set');
+
+  // An own page may load in a frame (as far as the link rules go).
+  assert.equal(contents.pageNavigates('app://plannr/cash-flow.html', { mainFrame: false }), 'goes ahead');
+  assert.deepEqual(logged, []);
+
+  // http(s) in a sub-frame (an <iframe src>, a frame's own link or location, a form or
+  // window.open aimed at a frame's name): stopped, and NOT opened in the system browser, because
+  // nobody clicked it; logged with why.
+  const outside = ['https://example.com/', 'http://example.com/embed?x=1', 'https://plannr-selftest.invalid/?iframe'];
+  for (const url of outside) assert.equal(contents.pageNavigates(url, { mainFrame: false }), 'stopped', url);
+  // Everything else in a sub-frame is stopped too.
+  const other = ['file:///C:/x', 'data:text/html,x', 'javascript:alert(1)', 'about:blank', 'blob:app://plannr/1',
+    'mailto:someone@example.com', 'app://other/', 'app://plannr:8080/', 'https://user:pw@example.com/', 'not a url'];
+  for (const url of other) assert.equal(contents.pageNavigates(url, { mainFrame: false }), 'stopped', url);
+  await settle();
+  assert.deepEqual(opened, [], 'a sub-frame never opens the system browser');
+  assert.deepEqual(contents.loaded, []);
+  assert.equal(logged.length, outside.length + other.length, logged.join('\n'));
+  assert.match(logged[0], /^Plannr: blocked a frame to https:\/\/example\.com, because a frame may show only Plannr's own pages.*not opened in the system browser/);
+  assert.match(logged[3], /^Plannr: blocked a frame to file:, because file: addresses are never opened\.$/);
+  assert.match(logged[11], /^Plannr: blocked a frame to https:\/\/example\.com, because it has a user name or password in it\.$/);
+  for (const line of logged) assert.doesNotMatch(line, /embed|x=1|iframe|alert|someone|\bpw\b/, line);
+
+  // The main frame is left to will-navigate (Electron sends will-frame-navigate first, then
+  // will-navigate): an http(s) link opens outside exactly once, an own page goes ahead.
+  logged.length = 0;
+  assert.equal(contents.pageNavigates('https://example.com/help'), 'stopped');
+  assert.equal(contents.pageNavigates('app://plannr/home.html'), 'goes ahead');
+  await settle();
+  assert.deepEqual(opened, ['https://example.com/help'], 'one link, one browser tab');
+  assert.deepEqual(logged, []);
+
+  // An event that does not say it is the main frame is taken as a sub-frame: stopped, not opened.
+  for (const isMainFrame of [undefined, null, 'yes', 1]) {
+    const e = navEvent('https://example.com/');
+    if (isMainFrame === undefined) delete e.isMainFrame; else e.isMainFrame = isMainFrame;
+    contents.emit('will-frame-navigate', e);
+    assert.equal(e.defaultPrevented, true, `isMainFrame ${JSON.stringify(isMainFrame)}`);
+  }
+  await settle();
+  assert.deepEqual(opened, ['https://example.com/help']);
+});
+
 test('window.open / target=_blank: never a new window; an own page loads in the same window; http(s) opens outside', async () => {
   const { lockDownContents } = await importSecurity();
   const { contents, opened } = lockedDown(lockDownContents);

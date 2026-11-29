@@ -101,6 +101,23 @@ export function lockDownContents(contents, { openExternal, log = (message) => co
   };
   contents.on('will-navigate', onNavigate);
   contents.on('will-redirect', onNavigate);
+  // will-frame-navigate: Electron sends it for every frame, before will-navigate. The main frame is
+  // left to will-navigate above. In a sub-frame (an <iframe src>, a frame's own link or location, a
+  // form or window.open aimed at a frame's name) only an own page may load. Anything else is
+  // stopped and logged, and an http(s) address is NOT opened in the system browser: nobody clicked
+  // it, and opening it would open browser tabs on its own. An event that does not say it is the
+  // main frame is taken as a sub-frame. (Today the Content Security Policy's frame-src stops an
+  // outside frame even before this event; this is the wall behind it.)
+  contents.on('will-frame-navigate', (event) => {
+    if (event && event.isMainFrame === true) return;
+    const url = event && event.url;
+    const { action, reason } = linkDecision(url);
+    if (action === 'app') return;
+    event.preventDefault();
+    blocked('a frame', url, action === 'external'
+      ? "a frame may show only Plannr's own pages, and it is not opened in the system browser because nobody clicked it"
+      : reason);
+  });
   // window.open and target=_blank never make a second window: the app is one window on one
   // database (the single-instance lock). An own page loads in the same window instead, so it opens
   // as a plain link would (a page can already go to its own pages with location.href, so this
