@@ -153,14 +153,14 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
     // ---- In the app: scheduling the reminders again fails once (review, 2026-11-28) ----
     // A PDF or Theme change is saved, then the reminders are scheduled again with it
     // (notifications.js onReminderPdfChanged). If that rejects (here LocalNotifications.schedule), the
-    // page must say the choice is saved but the reminders are not set, and the NEXT change must still
-    // be saved and reported: Home runs the changes one after another, and one failure must not leave
-    // that queue stuck until a reload. Home still talks to server.js; only /notifications.js is served
-    // with its two imports replaced by stand-ins on window.__ln (as test/notifications.test.js does):
-    // a native platform, and a LocalNotifications that records its calls and, when told, rejects the
-    // next schedule() of the daily report reminders (ids 101-105).
+    // page must say the reminders could not be updated (the owner's wording, decision 4 of 2026-11-29),
+    // and the NEXT change must still be saved and reported: Home runs the changes one after another,
+    // and one failure must not leave that queue stuck until a reload. Home still talks to server.js;
+    // only /notifications.js is served with its two imports replaced by stand-ins on window.__ln (as
+    // test/notifications.test.js does): a native platform, and a LocalNotifications that records its
+    // calls and, when told, rejects the next schedule() of the daily report reminders (ids 101-105).
     {
-      const RESCHEDULE_FAILED = 'Saved, but the reminders could not be set again, so they may not come. Change it again, or close Plannr (swipe it away) and open it again.';
+      const RESCHEDULE_FAILED = "Couldn't update your reminders. Please close Plannr completely and open it again.";
       const ctx = await browser.newContext();
       await ctx.addInitScript(() => {
         const calls = [];

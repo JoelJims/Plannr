@@ -25,6 +25,11 @@ failed on the code before it. Not released.
   out of storage space." on every platform: the phone and the dev server answer the same constant
   (`STORAGE_FULL` in `request-rules.js`), and it names no device (decision 5). Before, it said
   "Your phone's storage is full. Free up some space and try again. Nothing was changed."
+- **Reminders that could not be scheduled again.** When a reminder's PDF or Theme is saved but
+  scheduling the reminders again fails, Home now says "Couldn't update your reminders. Please
+  close Plannr completely and open it again." (decision 4). Before, it said "Saved, but the
+  reminders could not be set again, so they may not come. Change it again, or close Plannr (swipe
+  it away) and open it again."
 
 ## In review — the reminder's Send PDF (branch `ws4-d-remind-send`, built on `ws2-c-share`)
 
@@ -55,13 +60,14 @@ on `ws2-c-share`, merged in again (next section).
 - **A PDF per reminder.** On Home, each daily report reminder has its own **PDF** (Whole overview,
   Pie chart, Transaction table, Spending by Ledger) and **Theme** (Light, Dark); Whole overview and
   Light by default. A change is saved at once ("Saved.") and the reminders are scheduled again
-  with it, without asking for any permission. If scheduling them again fails, the page says
-  "Saved, but the reminders could not be set again, so they may not come. Change it again, or
-  close Plannr (swipe it away) and open it again." and the next change is still saved (the next
-  PDF or Theme change schedules them again, and so does Home on a fresh start; coming back to
-  Plannr from the recent apps or its icon usually keeps the same page and then does not, unless
-  Android had closed Plannr in the meantime, for example to free memory or after a system font
-  size change: then Plannr opens on Home again, and Home schedules them).
+  with it, without asking for any permission. If scheduling them again fails, the change is still
+  saved and the page says "Couldn't update your reminders. Please close Plannr completely and open
+  it again." (the owner's wording, decision 4 of 2026-11-29), and the next change is still saved.
+  Home schedules them again on a fresh start (closing Plannr completely and opening it again), and
+  so does the next PDF or Theme change; coming back to Plannr from the recent apps or its icon
+  usually keeps the same page and then does not, unless Android had closed Plannr in the meantime,
+  for example to free memory or after a system font size change: then Plannr opens on Home again,
+  and Home schedules them.
 - The reminder's PDF covers all transactions (the range the Overview opens with). If it cannot be
   made, the page says "Couldn't make the PDF, so nothing was sent. Try again from Overview." with
   the reason, and no app opens. A reload or Back afterwards makes and sends nothing again. In a

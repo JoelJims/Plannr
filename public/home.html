@@ -408,17 +408,19 @@
     // built from the list as the last one left it, so two quick changes cannot undo each other. A
     // failed save puts the choice back to what is saved. Scheduling the reminders again can fail on
     // the phone (the plugin rejects): the choice is saved by then, but the old reminders were already
-    // cancelled, so the page says they may not come, and what schedules them again from what is saved:
-    // the next PDF or Theme change (below, every change reschedules all of them), or a fresh load of
-    // Home, which runs onAppStart (the fetch at the end of this section): a cold start, such as
-    // closing Plannr from the recent apps and opening it again, or opening Home from another page.
+    // cancelled, so the page says the reminders could not be updated and to close Plannr completely
+    // and open it again (RESCHEDULE_FAILED, the owner's wording, decision 4 of 2026-11-29). What
+    // schedules them again from what is saved: a fresh load of Home, which runs onAppStart (the fetch
+    // at the end of this section): a cold start, such as closing Plannr from the recent apps and
+    // opening it again, or opening Home from another page; and also the next PDF or Theme change
+    // (below, every change reschedules all of them).
     // Coming back to Plannr from the recent apps or its icon usually keeps the same page and then does
     // not: MainActivity is singleTask, and nothing here listens for a resume. But if Android had closed
     // Plannr in the meantime (killed in the background, "Don't keep activities", a system font size
     // change), reopening runs MainActivity.onCreate, the Bridge loads the start page (appUrl) again,
     // and Home runs onAppStart, which schedules them. The queue itself never stays
     // rejected: a rejected link would skip every later change until a reload, saving and saying nothing.
-    const RESCHEDULE_FAILED = 'Saved, but the reminders could not be set again, so they may not come. Change it again, or close Plannr (swipe it away) and open it again.';
+    const RESCHEDULE_FAILED = "Couldn't update your reminders. Please close Plannr completely and open it again.";
     let notifSaving = Promise.resolve();
     notifList.addEventListener('change', (e) => {
       const sel = e.target.closest('select[data-time]');
