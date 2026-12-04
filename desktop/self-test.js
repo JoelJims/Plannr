@@ -49,6 +49,8 @@ const LINKS = {
   windowOpen: `${OUTSIDE}?window-open`,
   // One real click on a link while the page's own script keeps calling window.open: one opens.
   oneClick: { link: `${OUTSIDE}?one-click-link`, flood: `${OUTSIDE}?one-click-flood` },
+  // A real double-click on a link: one press, so it opens once.
+  doubleClick: `${OUTSIDE}?double-click-link`,
   file: 'file:///plannr-self-test-blocked.txt',
   mailto: 'mailto:self-test@plannr-selftest.invalid',
   // A form sent to the outside address: POST keeps its address; GET puts the field in the query.
@@ -201,11 +203,13 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   // the steps' details.
   const inputs = [];
   let lastInput = -Infinity;
-  wc.on('before-mouse-event', (_event, m) => { if (m && m.type !== 'mouseMove') inputs.push({ at: Math.round(performance.now()), mouse: m.type, button: m.button }); });
+  wc.on('before-mouse-event', (_event, m) => { if (m && m.type !== 'mouseMove') inputs.push({ at: Math.round(performance.now()), mouse: m.type, button: m.button, clickCount: m.clickCount }); });
   wc.on('before-input-event', (_event, i) => { if (i) inputs.push({ at: Math.round(performance.now()), key: i.key, code: i.code, type: i.type }); });
-  const realClick = ({ x, y }, button = 'left') => {
+  // clickCount is the click's place in a run of quick clicks on one spot, as the system numbers it:
+  // 1, then 2 for a double-click's second click (on its button down and button up alike).
+  const realClick = ({ x, y }, button = 'left', clickCount = 1) => {
     lastInput = performance.now();
-    for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x, y, button, clickCount: 1 });
+    for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x, y, button, clickCount });
   };
   // A raw key down, as the system's keyboard sends it (Electron reports it as keyDown).
   const realKey = (keyCode) => {
@@ -261,16 +265,24 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     follow(() => page(op, { url, mark, ...extra }), url, expectOpened, options);
   // A link a person follows: the page puts a visible control on Home (a link, with `target` if
   // given, a button that calls window.open, a form's submit button) and it is clicked with real
-  // input (the left button, or `button`), or, with `key`, focused and that key pressed. It must go
-  // to the recorder, never into the window.
-  const personFollows = (control, url, expectOpened, { key, field, button, target } = {}) => follow(async () => {
+  // input (the left button, or `button`; with `clicks`, that many clicks on the same spot,
+  // DOUBLE_CLICK_GAP_MS apart and numbered 1, 2, ... as a double-click's are), or, with `key`,
+  // focused and that key pressed. It must go to the recorder, never into the window. `why` is
+  // follow's.
+  const DOUBLE_CLICK_GAP_MS = 120;
+  const personFollows = (control, url, expectOpened, { key, field, button, target, clicks = 1, why } = {}) => follow(async () => {
     const placed = await page('place', { control, url, mark, field, target, focus: !!key });
     if (placed && placed.ok === true) {
       if (key) realKey(key);
-      else realClick(placed.detail.at, button);
+      else {
+        for (let n = 1; n <= clicks; n += 1) {
+          if (n > 1) await sleep(DOUBLE_CLICK_GAP_MS);
+          realClick(placed.detail.at, button, n);
+        }
+      }
     }
     return placed;
-  }, url, expectOpened);
+  }, url, expectOpened, { why });
   // A link the page follows with nobody clicking: stopped, logged with why, never opened.
   const nobodyClicked = async (op, url, extra = {}) => {
     await noRecentInput();
@@ -482,6 +494,19 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     // One real click while the page's own script floods window.open: one address opens, the rest
     // are stopped and logged (security.js: a press is used up by the first outside link).
     await step('one-click-opens-one-outside-link', () => oneClickOneLink(), { goOn: true });
+    // A real double-click on a placed outside link, its clicks 120 ms apart and numbered 1 and 2 as
+    // the system numbers them: one press, so the link is recorded once; the second click's
+    // navigation reaches the link rules too and is stopped and logged as one nobody clicked. It
+    // starts with no real input in the last USER_INPUT_MS, so only its own clicks count.
+    await step('double-click-opens-one-outside-link', async () => {
+      await noRecentInput();
+      const r = await personFollows('link', LINKS.doubleClick, [LINKS.doubleClick], {
+        clicks: 2,
+        why: `Plannr: blocked a link to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before`,
+      });
+      const navigations = r.detail && Array.isArray(r.detail.navigations) ? r.detail.navigations : [];
+      return { ok: r.ok && navigations.length === 2 && navigations.every((n) => n.url === LINKS.doubleClick), detail: r.detail };
+    }, { goOn: true });
     // An iframe pointed outside: it must not load and must not open the browser. Today the Content
     // Security Policy (frame-src, from default-src 'self') stops it before will-frame-navigate; the
     // detail names the wall from Chromium's error code.

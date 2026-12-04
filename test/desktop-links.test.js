@@ -125,12 +125,15 @@ function fakeContents() {
   c.now = () => c.time;
   c.wait = (ms) => { c.time += ms; };
   const inputEvent = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
-  // One mouse event (type, button) as the main process sees it.
-  c.mouse = (type, button = 'left') => {
-    c.emit('before-mouse-event', inputEvent(), { type, button, x: 20, y: 20, clickCount: 1, modifiers: [] });
+  // One mouse event (type, button) as the main process sees it. clickCount is the click's place in
+  // a run of quick clicks on one spot: 1, then 2 for a double-click's second click and 3 for a
+  // triple-click's third, on the button down and its button up alike (as in a real Electron 45
+  // window, 2026-12-04).
+  c.mouse = (type, button = 'left', clickCount = 1) => {
+    c.emit('before-mouse-event', inputEvent(), { type, button, x: 20, y: 20, clickCount, modifiers: [] });
     c.emit('input-event', inputEvent(), { type, modifiers: [] });
   };
-  c.click = (button = 'left') => { c.mouse('mouseDown', button); c.mouse('mouseUp', button); };
+  c.click = (button = 'left', clickCount = 1) => { c.mouse('mouseDown', button, clickCount); c.mouse('mouseUp', button, clickCount); };
   // One key event: Electron reports a raw key down as 'keyDown' in before-input-event. A key held
   // down sends more key downs, with isAutoRepeat true (checked in a real window, 2026-11-29).
   c.key = (key, type = 'keyDown', code = key === ' ' ? 'Space' : key, isAutoRepeat = false) => {
@@ -684,6 +687,120 @@ test('a held key does not open the gate again; a press is one press (down and up
   await settle();
   assert.deepEqual(opened, []);
   assert.deepEqual(logged, [nobodyClickedLine('a link')]);
+});
+
+// A double-click is one press (2026-12-04, third review). Chromium numbers the clicks of a quick
+// run on one spot (clickCount 1, 2, 3, on the button up too); only the first click of a run counts.
+// Before, every click of the run counted again: in a real Electron 45 window an ordinary
+// double-click (its clicks 30 to 300 ms apart) opened the same outside link twice, and a
+// triple-click three times. The link of the first click is followed before the second click comes,
+// so the tests send them in that order.
+test('a double-click or triple-click is one press: only its first click counts', async () => {
+  const { lockDownContents } = await importSecurity();
+  const follow = (contents, url) => assert.equal(contents.pageNavigates(url), 'stopped', url);
+  {
+    // A double-click on an outside link: it opens once; the second click's navigation is logged.
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click('left', 1);
+    follow(contents, 'https://example.com/double');
+    contents.wait(120);
+    contents.click('left', 2);
+    follow(contents, 'https://example.com/double');
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/double'], 'a double-click opens the link once');
+    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
+  }
+  {
+    // A triple-click: once; the second and third clicks' navigations are logged.
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    for (const clickCount of [1, 2, 3]) {
+      contents.click('left', clickCount);
+      follow(contents, 'https://example.com/triple');
+      contents.wait(120);
+    }
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/triple'], 'a triple-click opens the link once');
+    assert.deepEqual(logged, [nobodyClickedLine('a link'), nobodyClickedLine('a link')]);
+  }
+  // A middle-button double-click on a link, and a double-click on a target="_blank" link: Chromium
+  // hands each click to the window-open handler. Once each.
+  for (const [button, disposition] of [['middle', 'background-tab'], ['left', 'foreground-tab']]) {
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    for (const clickCount of [1, 2]) {
+      contents.click(button, clickCount);
+      const { answer } = contents.windowOpen({ url: 'https://example.com/tab', frameName: '', features: '', disposition });
+      assert.deepEqual(answer, { action: 'deny' });
+      contents.wait(120);
+    }
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/tab'], `${button} double-click (${disposition})`);
+    assert.deepEqual(logged, [nobodyClickedLine('window.open')], `${button} double-click (${disposition})`);
+  }
+  {
+    // A link with a dblclick listener that calls window.open: the link opens once; its second
+    // navigation and the listener's window.open are logged.
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click('left', 1);
+    follow(contents, 'https://example.com/link');
+    contents.wait(120);
+    contents.click('left', 2);
+    follow(contents, 'https://example.com/link');
+    contents.windowOpen({ url: 'https://example.com/on-dblclick', disposition: 'foreground-tab' });
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/link']);
+    assert.deepEqual(logged, [nobodyClickedLine('a link'), nobodyClickedLine('window.open')]);
+  }
+  {
+    // Both clicks before either navigation (sent in one go): still once.
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click('left', 1);
+    contents.click('left', 2);
+    follow(contents, 'https://example.com/first');
+    follow(contents, 'https://example.com/second');
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/first']);
+    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
+  }
+  {
+    // A double-click on something that is not a link, whose dblclick listener calls window.open:
+    // the first click's press is still there (nothing used it), so that one window.open opens, once.
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click('left', 1);
+    contents.wait(120);
+    contents.click('left', 2);
+    contents.windowOpen({ url: 'https://example.com/on-dblclick', disposition: 'foreground-tab' });
+    contents.windowOpen({ url: 'https://example.com/again', disposition: 'foreground-tab' });
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/on-dblclick']);
+    assert.deepEqual(logged, [nobodyClickedLine('window.open')]);
+  }
+  {
+    // A new click after the run (clickCount 1 again: Chromium starts a new run once the system's
+    // double-click time has passed or the pointer has moved) is a new press.
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click('left', 1);
+    follow(contents, 'https://example.com/a');
+    contents.wait(120);
+    contents.click('left', 2);
+    follow(contents, 'https://example.com/a');
+    contents.wait(600);
+    contents.click('left', 1);
+    follow(contents, 'https://example.com/b');
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/a', 'https://example.com/b']);
+    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
+  }
+  {
+    // A button up that does not say its clickCount (or says 0) counts as a click, as before.
+    for (const mouse of [{ type: 'mouseUp', button: 'left' }, { type: 'mouseUp', button: 'left', clickCount: 0 }]) {
+      const { contents, opened, logged } = lockedDown(lockDownContents);
+      contents.emit('before-mouse-event', {}, mouse);
+      follow(contents, 'https://example.com/plain');
+      await settle();
+      assert.deepEqual(opened, ['https://example.com/plain'], JSON.stringify(mouse));
+      assert.deepEqual(logged, []);
+    }
+  }
 });
 
 test('own pages and blocked addresses do not use a press up; a failing system browser does', async () => {

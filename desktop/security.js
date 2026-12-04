@@ -71,20 +71,26 @@ export function describeUrl(url) {
 // 'before-input-event' on the window's contents. A page's own script or markup (location.href,
 // el.click(), form.submit(), window.open, a <meta refresh>) makes no such input. So an http(s)
 // address from will-navigate or window.open opens in the system browser only if a real click (left
-// or middle button up), Enter or Space came at most USER_INPUT_MS before it, and only the first
-// such address after that press: opening it uses the press up. Every other one is stopped and
-// logged. This is a heuristic: a script that runs within that time after a real click (or markup
-// that a click makes the page show) can still get its one address through.
+// or middle button up; of a double-click, its first click only), Enter or Space came at most
+// USER_INPUT_MS before it, and only the first such address after that press: opening it uses the
+// press up. Every other one is stopped and logged. This is a heuristic: a script that runs within
+// that time after a real click (or markup that a click makes the page show) can still get its one
+// address through.
 /** How long after a real click, Enter or Space an http(s) link may still open outside, in ms. */
 export const USER_INPUT_MS = 1000;
 const NOBODY_CLICKED = 'nobody clicked it just before (a page or a script started it), so it is not opened in the system browser';
 // One press counts once (checked in a real Electron 45 window, 2026-11-29): a click counts on its
-// button up (the page acts on the click after it), never its button down. Enter counts on its key
-// down only (a focused link follows, a form sends, on Enter's key down; its key up comes a moment
-// later from a real keyboard, and counting it too let one Enter open two addresses). Space counts on
-// its key up only (a focused button presses on Space's key up). A key the system repeats while it
-// is held down (isAutoRepeat) never counts. Electron reports a raw key down as 'keyDown'.
-const isClick = (mouse) => !!mouse && mouse.type === 'mouseUp' && (mouse.button === 'left' || mouse.button === 'middle');
+// button up (the page acts on the click after it), never its button down. A double-click or
+// triple-click is one press: Chromium numbers the clicks of a quick run on one spot (clickCount 1,
+// 2, 3, on the button up too), and only the first click of the run counts (2026-12-04: when every
+// click counted, an ordinary double-click opened the same link twice). A button up that gives no
+// clickCount counts as a first click. Enter counts on its key down only (a focused link follows, a
+// form sends, on Enter's key down; its key up comes a moment later from a real keyboard, and
+// counting it too let one Enter open two addresses). Space counts on its key up only (a focused
+// button presses on Space's key up). A key the system repeats while it is held down (isAutoRepeat)
+// never counts. Electron reports a raw key down as 'keyDown'.
+const isClick = (mouse) => !!mouse && mouse.type === 'mouseUp' && (mouse.button === 'left' || mouse.button === 'middle')
+  && !(mouse.clickCount > 1);
 const isPress = (input) => !!input && input.isAutoRepeat !== true
   && ((input.type === 'keyDown' && input.key === 'Enter') || (input.type === 'keyUp' && input.key === ' '));
 
