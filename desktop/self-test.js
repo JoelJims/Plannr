@@ -290,6 +290,36 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     return followOutsideOrBlocked(op, url, [], extra, { why: `Plannr: blocked ${what} to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before` });
   };
 
+  // A double-click is one press. A real double-click on a placed outside link, its clicks
+  // DOUBLE_CLICK_GAP_MS apart and numbered 1 and 2 as the system numbers them, after no real input
+  // for USER_INPUT_MS: the link must be recorded exactly once, and the second click's navigation
+  // must reach the link rules too and be logged as one nobody clicked. A try in which the second
+  // click made no navigation of its own proves nothing either way (two clicks sent in the same
+  // instant do that; it also happened once with the clicks 126 ms apart, in a verify run on a busy
+  // machine, 2026-12-04): it is kept in the detail and tried again, up to three tries. Any other
+  // result, such as the link recorded twice, ends the step at once.
+  const doubleClickOneLink = async () => {
+    const why = `Plannr: blocked a link to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before`;
+    const tries = [];
+    for (let n = 1; n <= 3; n += 1) {
+      await noRecentInput();
+      const r = await personFollows('link', LINKS.doubleClick, [LINKS.doubleClick], { clicks: 2, why });
+      tries.push(r.detail);
+      const seen = r.detail || {};
+      const navigations = Array.isArray(seen.navigations) ? seen.navigations : [];
+      const opened = Array.isArray(seen.opened) ? seen.opened : [];
+      const logged = Array.isArray(seen.logged) ? seen.logged : [];
+      const followedOnce = navigations.length === 1 && navigations[0].prevented === true
+        && JSON.stringify(opened) === JSON.stringify([LINKS.doubleClick]) && logged.length === 0
+        && seen.url === HOME && seen.newWindows === 0;
+      if (!followedOnce) {
+        const ok = r.ok === true && navigations.length === 2 && navigations.every((x) => x.url === LINKS.doubleClick);
+        return { ok, detail: { tries } };
+      }
+    }
+    return { ok: false, detail: { inconclusive: 'in three tries the second click never made a navigation of its own', tries } };
+  };
+
   // One press opens at most one outside link. A script in the page calls window.open every 25 ms,
   // from 300 ms before until well past USER_INPUT_MS after one real click on a placed outside link.
   // Exactly one address may reach the recorder (the link, or a window.open that came just after the
@@ -496,17 +526,8 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     await step('one-click-opens-one-outside-link', () => oneClickOneLink(), { goOn: true });
     // A real double-click on a placed outside link, its clicks 120 ms apart and numbered 1 and 2 as
     // the system numbers them: one press, so the link is recorded once; the second click's
-    // navigation reaches the link rules too and is stopped and logged as one nobody clicked. It
-    // starts with no real input in the last USER_INPUT_MS, so only its own clicks count.
-    await step('double-click-opens-one-outside-link', async () => {
-      await noRecentInput();
-      const r = await personFollows('link', LINKS.doubleClick, [LINKS.doubleClick], {
-        clicks: 2,
-        why: `Plannr: blocked a link to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before`,
-      });
-      const navigations = r.detail && Array.isArray(r.detail.navigations) ? r.detail.navigations : [];
-      return { ok: r.ok && navigations.length === 2 && navigations.every((n) => n.url === LINKS.doubleClick), detail: r.detail };
-    }, { goOn: true });
+    // navigation reaches the link rules too and is stopped and logged as one nobody clicked.
+    await step('double-click-opens-one-outside-link', () => doubleClickOneLink(), { goOn: true });
     // An iframe pointed outside: it must not load and must not open the browser. Today the Content
     // Security Policy (frame-src, from default-src 'self') stops it before will-frame-navigate; the
     // detail names the wall from Chromium's error code.

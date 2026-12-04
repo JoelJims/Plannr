@@ -119,7 +119,11 @@ npx electron . --self-test=verify
     clicks 120 ms apart and numbered 1 and 2 (`clickCount`), as the system numbers a double-click's
     clicks. The link is recorded exactly once; the second click's navigation reaches the link rules
     too and is the one line logged "because nobody clicked it just before"; the page stays the same
-    document;
+    document. A try in which the second click made no navigation of its own proves nothing either
+    way (two clicks sent in the same instant do that; it also happened once with the clicks 126 ms
+    apart, in a verify run on a busy machine in which `one-click-opens-one-outside-link` stalled
+    too): it is kept in the step's detail and tried again, up to three tries. Any other result,
+    such as the link recorded twice, ends the step at once;
   - `iframe-outside-not-loaded`: an `<iframe>` pointed at the `.invalid` address loads nothing,
     nothing is recorded, no window is made and the page stays. Its detail names the wall that stopped
     it: today the Content Security Policy (`frame-src`, `ERR_BLOCKED_BY_CSP`), before
