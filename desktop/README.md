@@ -115,6 +115,11 @@ npx electron . --self-test=verify
     "because nobody clicked it just before", and the page stays the same document. The calls run
     in the page through `executeJavaScript`, not from a timer in the page: Chromium slows a page's
     timers down while its window is covered (a first try made 79 calls in one run and 2 in the next);
+  - `double-click-opens-one-outside-link`: a real double-click on a visible outside link, its two
+    clicks 120 ms apart and numbered 1 and 2 (`clickCount`), as the system numbers a double-click's
+    clicks. The link is recorded exactly once; the second click's navigation reaches the link rules
+    too and is the one line logged "because nobody clicked it just before"; the page stays the same
+    document;
   - `iframe-outside-not-loaded`: an `<iframe>` pointed at the `.invalid` address loads nothing,
     nothing is recorded, no window is made and the page stays. Its detail names the wall that stopped
     it: today the Content Security Policy (`frame-src`, `ERR_BLOCKED_BY_CSP`), before
@@ -132,9 +137,9 @@ npx electron . --self-test=verify
     link, a real `<a class="ci-back" href="/cash-flow.html">` with no target, is clicked and must do
     the same. This is the link that did nothing while every navigation was blocked.
 - Each run prints one JSON line, `{ "selfTest": "write"|"verify", "ok": true|false, "steps": [...] }`,
-  and exits 0 or 1. It stops at the first failed step, except the five `no-click-...` steps and
-  `one-click-opens-one-outside-link`: each leaves the window as it was even when it fails (every next
-  step checks that), so one run shows all six.
+  and exits 0 or 1. It stops at the first failed step, except the five `no-click-...` steps,
+  `one-click-opens-one-outside-link` and `double-click-opens-one-outside-link`: each leaves the
+  window as it was even when it fails (every next step checks that), so one run shows all seven.
 - The link checks fail when a link rule is broken: with http(s) links let into the window,
   `link-https-goes-outside` fails (the window leaves Home for an error page and nothing is recorded);
   with own pages blocked, `own-page-button-opens-in-app` fails (the window stays on Home), and with
@@ -146,6 +151,8 @@ npx electron . --self-test=verify
   (2026-11-29): all five addresses were in the recorder and nothing was logged.
   `one-click-opens-one-outside-link` failed before a press was used up (2026-11-29): one click put 33
   addresses in the recorder (the link and 32 of the script's `window.open` calls).
+  `double-click-opens-one-outside-link` failed before only a double-click's first click counted
+  (2026-12-04): the link was in the recorder twice and nothing was logged; every other step passed.
 - It refuses to start (one JSON line, exit 1, before any window or database) without
   `PLANNR_DESKTOP_USERDATA` set to an absolute path; `write` also needs a new or empty folder, and
   `verify` needs the folder of a `write` run. So it never adds an entry to real data.
@@ -207,7 +214,14 @@ check that).
   click on its button up (left or middle), Enter on its key down (a focused link follows, a form
   sends), Space on its key up (a focused button presses). Enter's key up and Space's key down do
   not count, nor do the key downs the system repeats while a key is held down (`isAutoRepeat`).
-  Typing Space or Enter in a text field counts as a press too. A double-click is two clicks.
+  Typing Space or Enter in a text field counts as a press too.
+- A double-click or triple-click is one press. Chromium numbers the clicks of a quick run on one
+  spot (`clickCount` 1, 2, 3, on the button up too), and only a button up numbered 1 counts (one
+  that gives no number, or 0, counts as 1). So a double-click on an outside link opens it once, and the
+  second click's navigation is stopped and logged; a page's `dblclick` listener can still use the
+  first click's press if nothing else used it. Until 2026-12-04 every click of the run counted: an
+  ordinary double-click opened the same link twice and a triple-click three times (only two clicks
+  sent in the same instant opened it once).
 - A file or link dropped on the window never navigates (`navigateOnDragDrop: false`).
 - The system browser gets the URL as parsed, so what was checked is what opens. If it cannot open,
   the window stays as it is.
@@ -253,14 +267,17 @@ check that).
   down) is stopped, logged and not opened, and one at exactly one second still opens; one press
   opens one outside link (a second link or `window.open` after the same click, or 19 of a 20-call
   `window.open` flood, is stopped and logged; an own page or a blocked address does not use the
-  press up; a system browser that fails does); a sub-frame or redirect to http(s)
+  press up; a system browser that fails does); a double-click or triple-click opens one (on a
+  link, with the middle button, on a `target="_blank"` link, or a link with a `dblclick` listener
+  that calls `window.open`), a `dblclick` listener elsewhere gets the first click's unused press,
+  and a new click after the run opens again; a sub-frame or redirect to http(s)
   is stopped and not opened; `file:`, `javascript:`, `mailto:` and the rest are stopped and nothing
   is opened; window-open always answers deny, whatever its features; a webview never attaches; a
   window made anyway is destroyed; `navigateOnDragDrop` is off; and the log lines say why, with only
   the scheme and host.
 - Links between Plannr's own pages open in the window (Home's "Cash flow" button and Cash Inflow's
   "Back" link, both checked by the self-test).
-- The smoke run passes (2026-11-29, Windows 11, Electron 45.3.2): write 33 steps, verify 31 steps.
+- The smoke run passes (2026-12-04, Windows 11, Electron 45.3.2): write 34 steps, verify 32 steps.
   So the window opens, adding and editing an entry in it works, the entry is there after a restart,
   and the link rules hold in the real window.
 - The node tests for the self-test (`test/desktop-selftest.test.js`, `test/desktop-smoke.test.js`)
@@ -291,7 +308,10 @@ check that).
   still get its one http(s) address through, ahead of the link the person clicked (that link is
   then stopped and logged). The strict alternative would be a confirmation dialog from the main
   process, naming the scheme and host, before `openExternal`; that is an owner decision. A
-  double-click is two clicks, so it can open two addresses. The other way round, a real click
+  double-click counts once because Chromium numbers its clicks (`clickCount`); that was checked
+  with `sendInputEvent` in a real Electron 45 window on Windows, not with a real mouse, and not on
+  macOS or Linux. Two clicks further apart in time or place than the system takes for a
+  double-click are two presses, so they can open two addresses. The other way round, a real click
   whose navigation reaches the main process more than a second later (a very busy machine, or a
   page that waits before it follows a link) is stopped and logged. Not checked: a tap on a touch
   screen and a screen reader's "activate link" may not count as a click (the check watches mouse
