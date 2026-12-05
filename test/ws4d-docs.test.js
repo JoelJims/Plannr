@@ -256,6 +256,52 @@ test('Phone checklist: phone-test.ps1 is never called read only, and the checkli
   assert.match(all, /It force-stops Plannr, and while the data is in `localStorage` a kill can lose the last seconds of saves: wait a minute after your last entry before you run it\./);
 });
 
+// Decision 3 as built since 2026-12-05 (public/notifications.js): a change on Home keeps the shown
+// notifications of the reminders it did not change, but each Home load schedules every daily report
+// reminder again, which clears them from the shade, so that each day's reminder alerts and wakes the
+// phone. The CHANGELOG, the plan and the phone checklist say so plainly, with the cases where a
+// change clears them all, and none of them still says that opening Home keeps them.
+test('Decision 3 docs: a change keeps the other shown reminders; each Home load schedules every reminder again, and why', () => {
+  const log = flat(section(read('CHANGELOG.md'), "## Not merged yet — the owner's decisions of 2026-11-29"));
+  for (const re of [
+    /A change on Home \(a time added or removed, a PDF or Theme changed\) keeps the notifications of the reminders it did not change/,
+    /[Oo]pening Home schedules every daily report reminder again/,
+    /clears the daily report reminders from the shade each time Home opens/,
+    /each day's reminder alerts and wakes the phone/,
+    /the shade or the stored reminders cannot be read/,                     // the fallback
+    /Alarms & reminders permission for Plannr was allowed or taken away since they were last scheduled/,
+    /follow-up alarm/,                                                        // the known limit until Home opens again
+  ]) assert.match(log, re, `CHANGELOG ws5-a-decisions: ${re}`);
+  assert.doesNotMatch(log, /Opening Home no longer clears/, 'the CHANGELOG no longer says opening Home keeps them');
+  assert.doesNotMatch(log, /The one exception/, 'a change clears them all in more than one case');
+
+  const order = section(read('docs/share-and-reminder-pdf-plan.md'), '## 10. ');
+  const d3 = flat(order.slice(order.indexOf('**A notification already in the shade that no longer fits goes by itself**'), order.indexOf('**When scheduling the reminders again fails**')));
+  for (const re of [
+    /after a change on Home, a reminder that is showing and still scheduled exactly as wanted is neither cancelled nor scheduled again/,
+    /if either cannot be read, every reminder is scheduled again/,
+    /[Ee]ach time Home opens, every reminder is scheduled again/,
+    /clears the daily report reminders from the shade/,
+    /alerts and wakes the phone/,
+    /allowed or taken away since it was last scheduled/,
+    /`docs\/PHONE-TEST-CHECKLIST\.md` 10\.13/,
+  ]) assert.match(d3, re, `plan, decision 3: ${re}`);
+
+  const doc = read('docs/PHONE-TEST-CHECKLIST.md');
+  const c10 = section(doc, "## 10. Sending the PDF, and the reminder's Send PDF");
+  const check = flat(c10.split(/\r?\n(?=- \[ \] )/).find((c) => c.startsWith('- [ ] **10.13.')) || '');
+  for (const re of [
+    /\*\*10\.13\. A change keeps the other reminders in the shade; loading Home clears them\*\*/,
+    /Before you add the times, .*allow \*\*Alarms & reminders\*\* for Plannr/,  // or the reminders come late
+    /since the times were added/,
+    /each time Home loads it schedules every reminder again/,
+    /You should see/,
+  ]) assert.match(check, re, `checklist 10.13: ${re}`);
+  assert.doesNotMatch(check, /after the reminders came/, '10.13: the exception is about a change since the times were added');
+  assert.match(flat(section(doc, '### Check 10: sending the PDF')),
+    /\| 10\.13\. A change keeps the other reminders in the shade; loading Home clears them \| \(a\) Theme change: only that one goes; \(b\) the last time removed: the other stays; \(c\) Home again: it goes too; the backup reminder stays \|/);
+});
+
 test('Plan: the status, build steps 2 and 7 done, what is left, and the open question decided', () => {
   const plan = read('docs/share-and-reminder-pdf-plan.md');
   const top = plan.slice(0, plan.indexOf('## 1. '));

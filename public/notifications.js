@@ -91,12 +91,15 @@ async function cancelSlots(ids) {
 // The owner's decision 3 (2026-11-29): a reminder that did not change keeps its notification in the
 // shade. But @capacitor/local-notifications 8.3.1's schedule() first removes the shown notification
 // of EVERY id it schedules (android/src/main/kotlin/.../localnotifications/LocalNotificationManager.kt
-// 135-143; dismissVisibleNotification, 435-437, is NotificationManager.cancel(id)), and cancel()
-// stops that reminder's alarm. Found on the emulator on 2026-12-04: a Theme change, and opening Home,
-// took an unchanged reminder's notification out of the shade. So after a change on Home
-// (onTimesChanged, onReminderPdfChanged) the reminders that are showing AND still scheduled exactly
-// as wanted are left alone (neither cancelled nor scheduled again); this answers their ids. A Home
-// load (onAppStart) does not use it: it schedules every reminder again (onAppStart says why).
+// 135-143; dismissVisibleNotification, 435-437, is NotificationManagerCompat.cancel(id)), and
+// cancel() stops that reminder's alarm. Found on the emulator on 2026-12-04: a Theme change, and
+// opening Home, took an unchanged reminder's notification out of the shade. So after a change on
+// Home (onTimesChanged, onReminderPdfChanged) the reminders that are showing AND still scheduled
+// exactly as wanted are left alone (neither cancelled nor scheduled again); this answers their ids.
+// A Home load (onAppStart) does not use it: it schedules every reminder again (onAppStart says why).
+// So a reminder kept here runs on the plugin's follow-up alarm (the one its last fire set:
+// AlarmManager.RTC, no wakeup, not while idle; TimedNotificationPublisher.kt 62-73) only until the
+// next Home load, which sets the alarm schedule() sets.
 // - Showing: getDeliveredNotifications(), the ids in the shade (LocalNotificationsPlugin.kt 231-240).
 // - Still scheduled: getAll({ state: 'SCHEDULED' }) (LocalNotificationsPlugin.kt 305-335). A daily
 //   reminder that cancel() kept because it was showing is marked cancelled and is not in it
@@ -104,15 +107,18 @@ async function cancelSlots(ids) {
 //   title, body, schedule.on, extra and isExactNotification (LocalNotification.kt 224-255), not
 //   actionTypeId: the Send PDF button came in the same change as part and theme in extra, so a
 //   reminder scheduled before it differs in extra and is scheduled again (and gets the button). A
-//   later change to what a reminder shows that getAll() cannot see (its buttons, say) needs a mark
-//   in extra too, or a reminder showing at the update keeps the old one until it is scheduled again.
+//   later change to what a reminder shows that getAll() cannot see (its buttons, say) reaches a
+//   showing reminder at the next Home load (the first one after the update), not at a change.
 // - Exactly as wanted: the same time, title, body, extra and isExactNotification. A different
-//   isExactNotification means "Alarms & reminders" was allowed or taken away since it was scheduled
-//   (Android drops the exact alarms when it is taken away), so that reminder is scheduled again even
-//   while showing: the one case where an unchanged reminder's notification goes, as the plugin
-//   cannot set an alarm without removing it.
+//   isExactNotification means "Alarms & reminders" was allowed or taken away since it was last
+//   scheduled (Android drops the exact alarms when it is taken away), so after a change that
+//   reminder is scheduled again even while showing, as the plugin cannot set an alarm without
+//   removing the notification. Taken away and allowed again with no Home load in between, it
+//   matches again although Android dropped its exact alarm: a reminder kept then may have no alarm
+//   until the next Home load schedules it again (a fresh start of Plannr loads Home).
 // After a change, a reminder that is not showing is scheduled again as before. If the shade or the
-// records cannot be read, none is kept: every reminder is scheduled again, as before.
+// records cannot be read, none is kept (the fallback): every reminder is scheduled again, as before,
+// and the shown ones leave the shade.
 function sameDaily(record, n) {
   if (!record) return false;
   const on = (record.schedule && record.schedule.on) || {};
@@ -277,8 +283,8 @@ async function removeShown(ids) {
 // theme), or when the list no longer reaches it. Removing a time moves every later reminder up a
 // slot, and adding an earlier time moves them down, so those slots are stale too. A slot whose
 // reminder is the same is not removed here, and scheduling the reminders again afterwards leaves it
-// alone too (keptShowing), so it keeps its notification. The one exception is there: a change to
-// "Alarms & reminders" since it was scheduled.
+// alone too (keptShowing, which also says when it does not), so it keeps its notification until
+// the next Home load schedules every reminder again.
 function staleReminderIds(before, after) {
   const same = (a, b) => a.time === b.time && a.part === b.part && a.theme === b.theme;
   return SLOT_IDS.filter((id, i) => i < before.length

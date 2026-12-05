@@ -26,19 +26,34 @@ failed on the code before it. Not released.
   already showing (its Send PDF would make the old PDF). Removing a time removes that reminder's
   notification and the later reminders' (the ids are 101–105 by position, so each later reminder
   moves up one), and adding an earlier time removes the later reminders' (each moves down one). A
-  reminder that did not change keeps its notification (the next point says how, and the one
-  exception); a time added at the end removes nothing.
-- **Opening Home no longer clears the daily report reminders from the shade.** On Android the
-  plugin's `schedule()` first removes the shown notification of every reminder it schedules
-  (`LocalNotificationManager.kt` line 140 in `@capacitor/local-notifications` 8.3.1), and Home
-  scheduled every reminder again each time it opened and after every change. So, before this, every
-  change, and every time Home opened, also cleared the notifications of reminders that had not
-  changed (found on the emulator on 2026-12-04). Now a reminder that is showing and still
+  reminder that did not change keeps its notification at that moment (the next point says until
+  when, and when it does not); a time added at the end removes nothing.
+- **A change on Home (a time added or removed, a PDF or Theme changed) keeps the notifications of
+  the reminders it did not change.** On Android the plugin's `schedule()` first removes the shown
+  notification of every reminder it schedules (`LocalNotificationManager.kt` line 140 in
+  `@capacitor/local-notifications` 8.3.1), and Home scheduled every reminder again after every
+  change, so every change also cleared the notifications of reminders that had not changed (found
+  on the emulator on 2026-12-04). Now, after a change, a reminder that is showing and still
   scheduled exactly as wanted is neither cancelled nor scheduled again; the others are scheduled
-  again as before. The one exception: once Android's Alarms & reminders permission for Plannr has
-  been allowed or taken away, the next time Home schedules the reminders it sets each one's alarm
-  again, and that removes its notification from the shade (the plugin cannot set an alarm without
-  doing so).
+  again as before. A change still schedules every reminder again, and so clears them all from the
+  shade, when the shade or the stored reminders cannot be read, and it schedules a showing one again
+  when Android's Alarms & reminders permission for Plannr was allowed or taken away since they were
+  last scheduled (the plugin cannot set an alarm again without removing the notification).
+- **Opening Home schedules every daily report reminder again, as before, and so clears the daily
+  report reminders from the shade each time Home opens.** This is on purpose, so that each day's
+  reminder alerts and wakes the phone. The plugin shows each reminder so that it alerts only once
+  while it is showing, and each day's reminder is posted again under the same id: a reminder left in
+  the shade would make every later day's reminder come with no sound, no vibration and no pop-up.
+  And the alarm the plugin sets for the next day after each reminder does not wake the phone and may
+  wait while the phone is idle, where the alarm set when Home schedules the reminders does both.
+  Scheduling them all again also sets again any alarm Android dropped. (Decided for this branch on
+  2026-12-05, for the owner to confirm in the pull request; keeping a shown reminder on Home loads
+  too, as an earlier commit of this branch did, is one revert away.)
+- Known limit: between a change and the next time Home opens, a reminder kept in the shade runs on
+  the plugin's follow-up alarm (no wakeup, not while the phone is idle), and if it is still showing
+  when its next day's reminder comes, that one comes silently. If Alarms & reminders is taken away
+  and allowed again in that time, a kept reminder may have no alarm until Home opens again. Opening
+  Home ends both.
 - The backup reminder (id 201) leaves the shade once a backup is made on Data Backup: the JSON
   backup, the encrypted backup, and the safety backups that record a backup (the Ledger List
   import's and the storage move's). Home also removes it whenever a backup is no longer overdue
@@ -71,7 +86,7 @@ failed on the code before it. Not released.
   are recorded too) and in the Send PDF section below. The release certificate's fingerprint is
   still not recorded (the owner skipped it for now).
 - **A device check for decision 3**: the phone checklist's check 10.13 shows two reminders, then
-  loads Home again, changes one reminder's Theme and removes the other time, and says which
+  changes one reminder's Theme, removes a later time and loads Home again, and says which
   notifications should still be in the shade after each step. Not run yet.
 
 ### Tests
@@ -82,6 +97,10 @@ failed on the code before it. Not released.
   way the plugin does on Android: scheduling a reminder again removes its shown notification, and
   `cancel()` leaves it there. Before, the stand-ins' `schedule()` left the shade alone, so the tests
   passed while the emulator lost the unchanged reminders' notifications.
+- `test/notifications.test.js` also checks each field a kept reminder is compared on, one at a time
+  (its hour, minute, part, theme, tap target, title and body), that each Home load schedules every
+  reminder again (its stand-in says when a post alerts and which alarm a reminder is on), and that
+  the installed plugin's Android source still does what the stand-in copies.
 
 ## Merged into `main` — the reminder's Send PDF (branch `ws4-d-remind-send`, pull request #22)
 

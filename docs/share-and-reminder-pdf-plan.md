@@ -349,12 +349,23 @@ Decided:
   Keeping an unchanged one needs more than not removing it: the plugin's `schedule()` first removes
   the shown notification of every id it schedules (`LocalNotificationManager.kt` line 140), and Home
   scheduled every reminder again after each change and each time it opened, so on the emulator
-  (2026-12-04) a Theme change, and opening Home, also cleared the unchanged reminders. Since then a
-  reminder that is showing and still scheduled exactly as wanted is neither cancelled nor
-  scheduled again (`getDeliveredNotifications`, `getAll` with state SCHEDULED). The one exception:
-  after Android's Alarms & reminders permission for Plannr was allowed or taken away, each
-  reminder's alarm is set again, which removes its notification. The device check is
-  `docs/PHONE-TEST-CHECKLIST.md` 10.13; it has not been run yet.
+  (2026-12-04) a Theme change, and opening Home, also cleared the unchanged reminders. Since then,
+  after a change on Home, a reminder that is showing and still scheduled exactly as wanted is
+  neither cancelled nor scheduled again (`getDeliveredNotifications`, `getAll` with state
+  SCHEDULED); if either cannot be read, every reminder is scheduled again. A change also schedules
+  a showing reminder again when Android's Alarms & reminders permission for Plannr was allowed or
+  taken away since it was last scheduled (the plugin cannot set an alarm again without removing
+  the notification). Each time Home opens, every reminder is scheduled again, as before, which
+  clears the daily report reminders from the shade, so that each day's reminder alerts and wakes the
+  phone: the plugin builds each reminder with `setOnlyAlertOnce(true)` and posts each day's
+  reminder again under the same id, so a reminder left in the shade would make every later day's
+  reminder come with no sound, vibration or pop-up; and the alarm the plugin sets after each
+  reminder (`AlarmManager.RTC`) does not wake the phone and is not allowed while it is idle, where
+  `schedule()` sets an `RTC_WAKEUP` alarm allowed while idle. Until Home opens again, a reminder
+  kept after a change runs on that follow-up alarm. (Decided for this branch on 2026-12-05,
+  reliability first, for the owner to confirm in the pull request; keeping shown reminders on Home
+  loads too is one revert away.) The device check is `docs/PHONE-TEST-CHECKLIST.md` 10.13; it has
+  not been run yet.
 - **When scheduling the reminders again fails** (owner, 2026-11-29, decision 4), Home says
   "Couldn't update your reminders. Please close Plannr completely and open it again."
 - **A full storage** (owner, 2026-11-29, decision 5) says Plannr has run out of storage space, the

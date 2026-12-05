@@ -1291,18 +1291,25 @@ is the phone's date as YYYY-MM-DD.
       back, Plannr shows again (with this option Android often starts its screen anew, so Home may
       show), and WhatsApp, the mail app or the share sheet does not open a second time: no new PDF
       is made without a new tap.
-- [ ] **10.13. Only a reminder that no longer fits leaves the shade** (decision 3). Add two times,
-      3 and 4 minutes ahead (any PDF and Theme), and let both reminders come. Do not tap them or
-      swipe them away, and do not touch **Allow on-time reminders** during this check. Then: (a)
-      open the Overview and tap **← Back** at its top, which loads Home again; (b) change the later reminder's **Theme**; (c)
-      **Remove** the earlier time. After each step, pull the notification shade down and look.
-      **You should see:** after (a), both reminders are still in the shade. After (b), only the
-      later one has gone and the earlier one is still there. After (c), both have gone: the later
-      reminder moves into the earlier one's place, so the notification still showing there no
-      longer fits. The backup reminder, if it shows, is still there after each step. One
-      exception is expected: if **Alarms & reminders** for Plannr was allowed or taken away after
-      the reminders came, the next step that schedules the reminders removes every reminder's
-      notification once (the plugin cannot set an alarm again without doing so).
+- [ ] **10.13. A change keeps the other reminders in the shade; loading Home clears them**
+      (decision 3). Before you add the times, make sure Android lets the reminders come on time:
+      if Home shows **Allow on-time reminders**, tap it and allow **Alarms & reminders** for Plannr,
+      or allow it in Android's settings for Plannr (without it, Android 14 and later can deliver a
+      reminder minutes late). Then add three times, 3, 4 and 30 minutes ahead (any PDF and Theme),
+      one right after the other (a change made in a reminder's own minute, before it came, moves it
+      to the next day), stay on Home, and let the first two reminders come. Do not tap them or swipe them away, and do
+      not touch **Allow on-time reminders** again during this check. Then: (a) change the 4-minute reminder's **Theme**; (b) **Remove** the
+      30-minute time; (c) open the Overview and tap **← Back** at its top, which loads Home again.
+      After each step, pull the notification shade down and look. **You should see:** after (a),
+      only the changed reminder has gone and the 3-minute one is still there. After (b), the
+      3-minute one is still there: a change keeps the reminders it did not change. After (c), it
+      has gone too: each time Home loads it schedules every reminder again, with the alarm that
+      wakes the phone, so that the next day's reminder sounds again. The backup reminder, if it
+      shows, is still there after each step. Expected exceptions: if **Alarms & reminders** for
+      Plannr was allowed or taken away since the times were added, step (a) or (b) also removes
+      the 3-minute one (the plugin cannot set an alarm again without removing the notification);
+      and when Plannr cannot read the shade or its stored reminders, a change schedules every
+      reminder again, which removes them all (nothing on screen says so).
 
 Afterwards: **Remove** the test times under **Daily report reminders**, set **Sending PDFs** back as
 it was, and delete any draft the mail app kept.
@@ -1509,4 +1516,4 @@ date with each result.
 | 10.10. Send PDF follows Send PDFs to | Email: the mail app; Ask each time: the share sheet | | | |
 | 10.11. A failed PDF | Not a device check (`npm run test:remind-send`, `PDF fails: …`, and CI); only if seen: the message, and no app opens | | | |
 | 10.12. One tap, one Send PDF | With Don't keep activities on: WhatsApp opens once; coming back (BACK, then the recent apps) opens nothing again | | | |
-| 10.13. Only a reminder that no longer fits leaves the shade | (a) Home again: both stay; (b) Theme change: only that one goes; (c) the earlier time removed: both go; the backup reminder stays | | | |
+| 10.13. A change keeps the other reminders in the shade; loading Home clears them | (a) Theme change: only that one goes; (b) the last time removed: the other stays; (c) Home again: it goes too; the backup reminder stays | | | |
