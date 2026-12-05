@@ -14,9 +14,9 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 
 // One fixed id per slot (max 5 configured times), by position in the list sorted by time. Every
 // reschedule cancels and schedules again every slot (whether or not it is used), so reminders never
-// pile up as duplicates; except a reminder that is showing in the notification shade and still
-// scheduled exactly as wanted, which is left alone so its notification stays (decision 3,
-// keptShowing below).
+// pile up as duplicates; except, after a change on Home, a reminder that is showing in the
+// notification shade and still scheduled exactly as wanted, which is left alone so its notification
+// stays (decision 3, keptShowing below). Each Home load schedules every slot again.
 const SLOT_IDS = [101, 102, 103, 104, 105];
 
 // Phase 15 — the backup-overdue reminder. A single fixed id, well clear of SLOT_IDS above.
@@ -93,9 +93,10 @@ async function cancelSlots(ids) {
 // of EVERY id it schedules (android/src/main/kotlin/.../localnotifications/LocalNotificationManager.kt
 // 135-143; dismissVisibleNotification, 435-437, is NotificationManager.cancel(id)), and cancel()
 // stops that reminder's alarm. Found on the emulator on 2026-12-04: a Theme change, and opening Home,
-// took an unchanged reminder's notification out of the shade. So the reminders that are showing AND
-// still scheduled exactly as wanted are left alone (neither cancelled nor scheduled again); this
-// answers their ids.
+// took an unchanged reminder's notification out of the shade. So after a change on Home
+// (onTimesChanged, onReminderPdfChanged) the reminders that are showing AND still scheduled exactly
+// as wanted are left alone (neither cancelled nor scheduled again); this answers their ids. A Home
+// load (onAppStart) does not use it: it schedules every reminder again (onAppStart says why).
 // - Showing: getDeliveredNotifications(), the ids in the shade (LocalNotificationsPlugin.kt 231-240).
 // - Still scheduled: getAll({ state: 'SCHEDULED' }) (LocalNotificationsPlugin.kt 305-335). A daily
 //   reminder that cancel() kept because it was showing is marked cancelled and is not in it
@@ -110,9 +111,8 @@ async function cancelSlots(ids) {
 //   (Android drops the exact alarms when it is taken away), so that reminder is scheduled again even
 //   while showing: the one case where an unchanged reminder's notification goes, as the plugin
 //   cannot set an alarm without removing it.
-// A reminder that is not showing is scheduled again as before, on every start: that keeps mending
-// alarms Android dropped (a force stop drops the alarms and the shown notifications alike). If the
-// shade or the records cannot be read, none is kept: every reminder is scheduled again, as before.
+// After a change, a reminder that is not showing is scheduled again as before. If the shade or the
+// records cannot be read, none is kept: every reminder is scheduled again, as before.
 function sameDaily(record, n) {
   if (!record) return false;
   const on = (record.schedule && record.schedule.on) || {};
@@ -135,8 +135,8 @@ async function keptShowing(wanted) {
 // reminder gets the Send PDF button (actionTypeId) and carries its PDF in `extra`, which comes back
 // with the tap (the plugin puts the notification's JSON into the button's intent,
 // LocalNotificationManager.kt 296-298). Every slot is cancelled and the reminders are scheduled
-// again, except the ones keptShowing leaves alone.
-async function scheduleAll(reminders) {
+// again; with `keepShowing` (after a change on Home), except the ones keptShowing leaves alone.
+async function scheduleAll(reminders, { keepShowing = false } = {}) {
   const exact = await exactAlarmsAllowed();
   const wanted = reminders.map(toReminder).map((r, i) => ({
     id: SLOT_IDS[i],
@@ -147,7 +147,7 @@ async function scheduleAll(reminders) {
     actionTypeId: DAILY_REPORT_ACTION_TYPE,
     extra: { openTarget: 'overview', part: r.part, theme: r.theme },
   }));
-  const kept = await keptShowing(wanted);
+  const kept = keepShowing ? await keptShowing(wanted) : new Set();
   await cancelSlots(SLOT_IDS.filter((id) => !kept.has(id)));
   const again = wanted.filter((n) => !kept.has(n.id));
   if (again.length) await LocalNotifications.schedule({ notifications: again });
@@ -195,28 +195,45 @@ if (Capacitor.isNativePlatform()) {
 // Returns the same shape as onTimesChanged() (undefined outside the app), so Home can show its
 // "Allow on-time reminders" button for times saved before exact alarms were handled this way.
 // `times`: the reminders, { time, part, theme } or plain "HH:MM" (toReminder). The Send PDF action
-// type is registered on every start, before anything is scheduled. A reminder showing in the shade
-// that is unchanged keeps its notification (scheduleAll, keptShowing).
+// type is registered on every start, before anything is scheduled. Every slot is cancelled and every
+// reminder scheduled again, a reminder showing in the shade too, which takes it out of the shade
+// (the plugin's schedule() does, as the comment above keptShowing says). That is what keeps the daily
+// reminder reliable: the plugin builds each reminder with setOnlyAlertOnce(true)
+// (LocalNotificationManager.kt 199) and each day's alarm posts it again under the same id
+// (TimedNotificationPublisher.kt 41), so while it stays in the shade every later day's reminder
+// would come with no sound, vibration or heads-up; and the alarm the plugin sets after each fire
+// (TimedNotificationPublisher.kt 62-73, AlarmManager.RTC) does not wake the phone and is not allowed
+// while it is idle, where schedule() sets an RTC_WAKEUP alarm allowed while idle
+// (LocalNotificationManager.kt 361-372). Scheduling everything again also sets again any alarm
+// Android dropped.
 export async function onAppStart(times) {
+  return reapply(times, { keepShowing: false });
+}
+
+// A reminder's PDF changed on Home: reschedule so its notification carries the new part and theme
+// (the plugin keeps what was scheduled). Like a start, this never prompts for permission. A change:
+// a reminder showing in the shade that is unchanged keeps its notification (keptShowing).
+export async function onReminderPdfChanged(reminders) {
+  return reapply(reminders, { keepShowing: true });
+}
+
+// onAppStart and onReminderPdfChanged: never prompts for permission (app launch is not the moment
+// to prompt). Undefined outside the app.
+async function reapply(times, { keepShowing }) {
   if (!Capacitor.isNativePlatform()) return;
   await registerActionTypes();
   if (!times.length) { await cancelSlots(SLOT_IDS); return { scheduled: false, reason: 'no-times' }; }
   const perm = await LocalNotifications.checkPermissions();
-  if (perm.display !== 'granted') { await cancelSlots(SLOT_IDS); return { scheduled: false, reason: 'permission-denied' }; } // app launch is not the moment to prompt
-  const exact = await scheduleAll(times);
+  if (perm.display !== 'granted') { await cancelSlots(SLOT_IDS); return { scheduled: false, reason: 'permission-denied' }; }
+  const exact = await scheduleAll(times, { keepShowing });
   return { scheduled: true, exact };
-}
-
-// A reminder's PDF changed on Home: reschedule so its notification carries the new part and theme
-// (the plugin keeps what was scheduled). Like a start, this never prompts for permission.
-export async function onReminderPdfChanged(reminders) {
-  return onAppStart(reminders);
 }
 
 // Called from the settings UI whenever the times list changes (an add or a remove). This IS the
 // "user first sets a time" moment — permission is requested here if not yet decided. Returns whether
 // notifications actually got (re)scheduled, so the UI can show a plain-language degrade message
-// rather than silently pretending it worked.
+// rather than silently pretending it worked. A change: a reminder showing in the shade that is
+// unchanged keeps its notification (keptShowing).
 export async function onTimesChanged(times) {
   if (!Capacitor.isNativePlatform()) return { scheduled: false, reason: 'not-native' };
   if (!times.length) { await cancelSlots(SLOT_IDS); return { scheduled: false, reason: 'no-times' }; }
@@ -224,7 +241,7 @@ export async function onTimesChanged(times) {
   if (perm.display !== 'granted') perm = await LocalNotifications.requestPermissions();
   if (perm.display !== 'granted') { await cancelSlots(SLOT_IDS); return { scheduled: false, reason: 'permission-denied' }; }
   await registerActionTypes(); // before schedule(): the button is built into the notification then
-  const exact = await scheduleAll(times);
+  const exact = await scheduleAll(times, { keepShowing: true });
   return { scheduled: true, exact }; // exact: false -> Home offers "Allow on-time reminders"
 }
 

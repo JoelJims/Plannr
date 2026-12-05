@@ -11,7 +11,7 @@
 // next change from being saved (public/home.html, the notifSaving queue). And the owner's decision 3
 // (2026-11-29): a change, a removal or an added time removes exactly the reminders' notifications
 // already in the shade that no longer fit (removeDeliveredNotifications), keeps the others, and a
-// failed removal changes nothing else.
+// failed removal changes nothing else; opening Home again schedules every reminder again.
 const H = require('../test/helpers');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -337,15 +337,27 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
       check('in the app (decision 3): a later time added at the end: nothing is removed; 101 stays in the shade',
         r.removed === '[]' && r.shown === '[101]' && !r.calls.some((c) => c.startsWith('removeDelivered')) && await listNow() === '["07:30","18:00"]', `${r.removed} / shade ${r.shown} / ${r.calls.join(', ')} / ${await listNow()}`);
 
-      // Opening Home again (a reload, or coming from another page) with both reminders showing: both
-      // stay in the shade. Before, every load of Home scheduled them again, which removed them.
+      // Opening Home again (a reload, or coming from another page) with both reminders showing: Home
+      // cancels every slot and schedules every reminder again (notifications.js onAppStart), without
+      // reading the shade or the stored reminders. As on Android, scheduling one again takes its
+      // notification out of the shade, so each next reminder is a new post that alerts, on the alarm
+      // schedule() sets. The stand-in starts afresh with the page (its calls), the shade and records
+      // carry over (sessionStorage).
       await fireAll();
+      const shownBefore = await dailyShown();
       await p.reload({ waitUntil: 'networkidle' });
-      await p.waitForFunction(() => window.__ln.LocalNotifications.calls.some((c) => c.startsWith('cancel [10')), null, { timeout: 5000 }).catch(() => {});
+      const ran = await p.waitForFunction(() => window.__ln.LocalNotifications.calls.some((c) => c.startsWith('schedule:daily')), null, { timeout: 5000 })
+        .then(() => true, () => false);
       await settle();
       const reload = await lnCalls();
-      check('in the app (decision 3): opening Home again keeps both reminders\' notifications in the shade, and schedules neither again',
-        await dailyShown() === '[101,102]' && !reload.some((c) => c.startsWith('schedule:daily')), `shade ${await dailyShown()} / ${reload.join(', ')}`);
+      const want = 'schedule:daily ' + JSON.stringify((await reminders()).map((x) => ({ openTarget: 'overview', part: x.part, theme: x.theme })));
+      check('in the app: opening Home again cancels every slot and schedules both reminders again, without reading the shade or the stored reminders',
+        ran && shownBefore === '[101,102]' && reload.includes('cancel [101,102,103,104,105]')
+        && JSON.stringify(reload.filter((c) => c.startsWith('schedule:daily'))) === JSON.stringify([want])
+        && reload.indexOf('cancel [101,102,103,104,105]') < reload.indexOf(want)
+        && !reload.includes('getDeliveredNotifications') && !reload.includes('getAll'),
+        `shade before ${shownBefore} / ${reload.join(', ')} / want ${want}`);
+      check('…so both reminders\' notifications leave the shade (each next one alerts)', await dailyShown() === '[]', `shade ${await dailyShown()}`);
       check('in the app: no page errors (no unhandled rejection)', errs.length === 0, errs.join(' | '));
       await ctx.close();
     }
