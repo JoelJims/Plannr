@@ -1171,7 +1171,7 @@ Where to run them:
   real data only as **Which device, with which APK** above says.
 - 10.3 needs a device without WhatsApp (the emulator), or without any mail app. Do not uninstall
   or turn off an app on your own phone for it.
-- 10.5 to 10.10 and 10.12 run on the emulator and on a phone. Where they say WhatsApp, the
+- 10.5 to 10.10, 10.12 and 10.13 run on the emulator and on a phone. Where they say WhatsApp, the
   emulator opens the share sheet instead (10.3). 10.11 is not a device check (it says why).
 - **The offline note in 10.4 needs Android's network-state permission** (`ACCESS_NETWORK_STATE`,
   a normal permission: granted at install, no prompt). Without it the WebView never reports that
@@ -1291,6 +1291,18 @@ is the phone's date as YYYY-MM-DD.
       back, Plannr shows again (with this option Android often starts its screen anew, so Home may
       show), and WhatsApp, the mail app or the share sheet does not open a second time: no new PDF
       is made without a new tap.
+- [ ] **10.13. Only a reminder that no longer fits leaves the shade** (decision 3). Add two times,
+      3 and 4 minutes ahead (any PDF and Theme), and let both reminders come. Do not tap them or
+      swipe them away, and do not touch **Allow on-time reminders** during this check. Then: (a)
+      open the Overview and tap **← Back** at its top, which loads Home again; (b) change the later reminder's **Theme**; (c)
+      **Remove** the earlier time. After each step, pull the notification shade down and look.
+      **You should see:** after (a), both reminders are still in the shade. After (b), only the
+      later one has gone and the earlier one is still there. After (c), both have gone: the later
+      reminder moves into the earlier one's place, so the notification still showing there no
+      longer fits. The backup reminder, if it shows, is still there after each step. One
+      exception is expected: if **Alarms & reminders** for Plannr was allowed or taken away after
+      the reminders came, the next step that schedules the reminders removes every reminder's
+      notification once (the plugin cannot set an alarm again without doing so).
 
 Afterwards: **Remove** the test times under **Daily report reminders**, set **Sending PDFs** back as
 it was, and delete any draft the mail app kept.
@@ -1497,3 +1509,4 @@ date with each result.
 | 10.10. Send PDF follows Send PDFs to | Email: the mail app; Ask each time: the share sheet | | | |
 | 10.11. A failed PDF | Not a device check (`npm run test:remind-send`, `PDF fails: …`, and CI); only if seen: the message, and no app opens | | | |
 | 10.12. One tap, one Send PDF | With Don't keep activities on: WhatsApp opens once; coming back (BACK, then the recent apps) opens nothing again | | | |
+| 10.13. Only a reminder that no longer fits leaves the shade | (a) Home again: both stay; (b) Theme change: only that one goes; (c) the earlier time removed: both go; the backup reminder stays | | | |

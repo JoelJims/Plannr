@@ -353,8 +353,8 @@ Decided:
   reminder that is showing and still scheduled exactly as wanted is neither cancelled nor
   scheduled again (`getDeliveredNotifications`, `getAll` with state SCHEDULED). The one exception:
   after Android's Alarms & reminders permission for Plannr was allowed or taken away, each
-  reminder's alarm is set again, which removes its notification. The emulator check of this fix is
-  not done yet.
+  reminder's alarm is set again, which removes its notification. The device check is
+  `docs/PHONE-TEST-CHECKLIST.md` 10.13; it has not been run yet.
 - **When scheduling the reminders again fails** (owner, 2026-11-29, decision 4), Home says
   "Couldn't update your reminders. Please close Plannr completely and open it again."
 - **A full storage** (owner, 2026-11-29, decision 5) says Plannr has run out of storage space, the

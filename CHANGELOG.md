@@ -70,6 +70,9 @@ failed on the code before it. Not released.
   decided rather than for the owner to confirm, in the plan (section 10, where decisions 3 to 5
   are recorded too) and in the Send PDF section below. The release certificate's fingerprint is
   still not recorded (the owner skipped it for now).
+- **A device check for decision 3**: the phone checklist's check 10.13 shows two reminders, then
+  loads Home again, changes one reminder's Theme and removes the other time, and says which
+  notifications should still be in the shade after each step. Not run yet.
 
 ### Tests
 - `test/notifications.test.js` (which ids are removed for a change, a removal and an added time;
