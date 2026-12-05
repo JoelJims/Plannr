@@ -240,8 +240,8 @@ check that).
   The button up usually has its button down's number, but when the pointer moves out of the
   system's double-click square (about 2 px each way) while the button is down, Chromium sends that
   button up with `clickCount` 0, and the page still gets the second click and a `dblclick`. A button
-  up that gives no number, or 0, counts as a first click only when its button down was numbered 1
-  (or no button down was seen). So a double-click on an outside link opens it once, also when the
+  up that gives no number, or 0, counts as a first click only when its button down was not numbered
+  2 or more (or no button down was seen). So a double-click on an outside link opens it once, also when the
   hand moves during the second click, and the second click's navigation is stopped and logged; a
   page's `dblclick` listener can still use the first click's press if nothing else used it. Until
   2026-12-04 every click of the run counted: an ordinary double-click opened the same link twice and

@@ -338,7 +338,8 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   wc.on('before-mouse-event', (_event, m) => { if (m && m.type !== 'mouseMove') inputs.push({ at: Math.round(performance.now()), mouse: m.type, button: m.button, clickCount: m.clickCount }); });
   wc.on('before-input-event', (_event, i) => { if (i) inputs.push({ at: Math.round(performance.now()), key: i.key, code: i.code, type: i.type }); });
   // clickCount is the click's place in a run of quick clicks on one spot, as the system numbers it:
-  // 1, then 2 for a double-click's second click (on its button down and button up alike).
+  // 1, then 2 for a double-click's second click. realClick sends the same number on the button down
+  // and the button up, as Chromium does when the pointer does not move between them.
   const realClick = ({ x, y }, button = 'left', clickCount = 1) => {
     lastInput = performance.now();
     for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x, y, button, clickCount });

@@ -690,7 +690,9 @@ test('a held key does not open the gate again; a press is one press (down and up
 });
 
 // A double-click is one press (2026-12-04, third review). Chromium numbers the clicks of a quick
-// run on one spot (clickCount 1, 2, 3, on the button up too); only the first click of a run counts.
+// run on one spot (clickCount 1, 2, 3 on the button down; the button up has the same number unless
+// the pointer left the roughly 2 px double-click square while the button was down, when it comes
+// with clickCount 0); only the first click of a run counts.
 // Before, every click of the run counted again: in a real Electron 45 window an ordinary
 // double-click (its clicks 30 to 300 ms apart) opened the same outside link twice, and a
 // triple-click three times. The link of the first click is followed before the second click comes,
