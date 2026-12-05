@@ -21,7 +21,8 @@ const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'notifications.
 // Plugin.addEventListener -> sendRetainedArgumentsForEvent), before addListener returns.
 // `shade`: the ids showing in the notification shade; `store`: the plugin's stored records
 // (id -> { n, cancelled, alarm }). The fake does with them what @capacitor/local-notifications 8.3.1
-// does on Android (android/src/main/kotlin/com/capacitorjs/plugins/localnotifications/):
+// does on Android (android/src/main/kotlin/com/capacitorjs/plugins/localnotifications/; the last
+// test, 'the installed plugin still does what the fake above assumes', reads those lines):
 // - schedule() first removes the shown notification of EVERY id it schedules
 //   (LocalNotificationManager.kt 135-143: dismissVisibleNotification, 435-437, is
 //   NotificationManagerCompat.cancel(id)). A notification with a `schedule` is stored
@@ -879,4 +880,81 @@ test('decision 3 on Android: after a change, if the shade or the stored reminder
       assert.deepStrictEqual(slots(plugin), slotsOf(after), name);
     }
   }
+});
+
+// ---- The installed plugin still does what fakePlugin assumes ----
+// package.json allows any @capacitor/local-notifications ^8.3.1, and every test above trusts the
+// fake. So this reads the installed plugin's Android source (comments taken out, white space made
+// one space) and checks each line the fake copies. If one fails, the plugin changed: check what it
+// does now, then change the fake, notifications.js and its comments to match, not this test alone.
+test('the installed plugin still does what the fake above assumes', () => {
+  const LN = path.join(__dirname, '..', 'node_modules', '@capacitor', 'local-notifications');
+  const version = JSON.parse(fs.readFileSync(path.join(LN, 'package.json'), 'utf8')).version;
+  const kt = (f) => fs.readFileSync(path.join(LN, 'android/src/main/kotlin/com/capacitorjs/plugins/localnotifications', f), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/\s+/g, ' ');
+  // The text of a function, from its signature to the next `fun ` (the next function).
+  const fn = (src, sig) => {
+    const at = src.indexOf(sig);
+    assert.ok(at >= 0, `${version}: ${sig} exists`);
+    const next = src.indexOf(' fun ', at + sig.length);
+    return src.slice(at, next < 0 ? undefined : next);
+  };
+  const has = (text, s, what) => assert.ok(text.includes(s), `${version}: ${what} (${s})`);
+  const manager = kt('LocalNotificationManager.kt');
+
+  // 1. schedule() first removes the shown notification of EVERY id it schedules, before it builds
+  //    the notification; removing it is NotificationManagerCompat.cancel(id).
+  const schedule = fn(manager, 'fun schedule(call: PluginCall?, localNotifications: List<LocalNotification>)');
+  const loop = schedule.indexOf('for (localNotification in localNotifications) {');
+  const dismiss = schedule.indexOf('dismissVisibleNotification(id)');
+  const build = schedule.indexOf('buildNotification(notificationManager, localNotification, call)');
+  assert.ok(loop >= 0 && dismiss > loop && build > dismiss, `${version}: schedule() calls dismissVisibleNotification(id) for each id, before buildNotification`);
+  has(fn(manager, 'private fun dismissVisibleNotification(notificationId: Int)'), 'NotificationManagerCompat.from(context).cancel(notificationId)', 'dismissVisibleNotification cancels the shown notification');
+
+  // 2. A daily reminder (an `on` schedule is perpetual) is still to come, for getAll({ state:
+  //    'SCHEDULED' }), exactly while it is not cancelled.
+  has(fn(manager, 'fun isCurrentlyScheduled(n: LocalNotification)'), 'if (n.schedule?.isPerpetual() == true) return !n.cancelled', 'a perpetual reminder is SCHEDULED while not cancelled');
+  has(kt('LocalNotificationSchedule.kt'), 'fun isPerpetual(): Boolean = every != null || on != null || isRepeating()', 'an `on` schedule is perpetual');
+  has(fn(kt('LocalNotificationsPlugin.kt'), 'private fun matchesState('), '"SCHEDULED" -> manager.isCurrentlyScheduled(n)', 'getAll SCHEDULED uses isCurrentlyScheduled');
+
+  // 3. cancel(): a shown one keeps its record, marked cancelled; any other record is forgotten.
+  const cancel = fn(manager, 'fun cancel(call: PluginCall)');
+  has(cancel, 'if (isDelivered) { storage.setCancelled(id.toString(), true) } else { storage.deleteNotification(id.toString()) }', 'cancel() marks a shown one cancelled, forgets the others');
+  has(cancel, 'cancelTimerForNotification(id)', 'cancel() stops the alarm');
+
+  // 4. What getAll() answers per record: schedule.on, extra and isExactNotification (and no actionTypeId).
+  const list = fn(kt('LocalNotification.kt'), 'fun buildLocalNotificationPendingList(notifications: List<LocalNotification>)');
+  for (const s of ['jsSchedule.put("on", schedule.onObj)', 'jsNotification.put("extra", notification.extra)',
+    'jsNotification.put("isExactNotification", notification.isExactNotification)', 'jsNotification.put("title", notification.title)',
+    'jsNotification.put("body", notification.body)']) has(list, s, 'getAll() answers it');
+  assert.ok(!list.includes('actionTypeId'), `${version}: getAll() does not answer actionTypeId`);
+
+  // 5. Why each Home load schedules every reminder again: every notification alerts only once while
+  //    it shows, the alarm posts it again under the same id and then sets a follow-up alarm with
+  //    AlarmManager.RTC (no wakeup, not while idle), where schedule() sets an RTC_WAKEUP alarm
+  //    allowed while idle for a reminder with allowWhileIdle.
+  has(fn(manager, 'private fun buildNotification('), 'mBuilder.setOnlyAlertOnce(true)', 'every notification alerts only once while it shows');
+  const publisher = kt('TimedNotificationPublisher.kt');
+  const receive = fn(publisher, 'override fun onReceive(context: Context, intent: Intent)');
+  assert.ok(receive.indexOf('notificationManager.notify(id, notification)') >= 0
+    && receive.indexOf('rescheduleNotificationIfNeeded(context, intent, id)') > receive.indexOf('notificationManager.notify(id, notification)'),
+  `${version}: the alarm posts the notification under its id, then sets the next one`);
+  const followUp = fn(publisher, 'private fun rescheduleNotificationIfNeeded(');
+  has(followUp, 'alarmManager.setExact(AlarmManager.RTC, trigger, pendingIntent)', 'the follow-up alarm is RTC');
+  has(followUp, 'alarmManager.set(AlarmManager.RTC, trigger, pendingIntent)', 'the follow-up alarm is RTC');
+  assert.ok(!/RTC_WAKEUP|AllowWhileIdle/.test(followUp), `${version}: the follow-up alarm does not wake the phone and is not allowed while idle`);
+  const exactIfPossible = fn(manager, 'private fun setExactIfPossible(');
+  has(exactIfPossible, 'if (schedule.allowWhileIdle()) { alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pendingIntent) }', 'schedule() sets an exact wakeup alarm allowed while idle');
+  has(exactIfPossible, 'if (schedule.allowWhileIdle()) { alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pendingIntent) }', 'or an inexact one');
+
+  // 6. The shade: getDeliveredNotifications answers the ids showing; removeDeliveredNotifications
+  //    takes one out by id (no tag) and forgets its record only when nothing is left to come.
+  const plugin = kt('LocalNotificationsPlugin.kt');
+  const delivered = fn(plugin, 'fun getDeliveredNotifications(call: PluginCall)');
+  has(delivered, 'for (notif in notificationManager.activeNotifications)', 'getDeliveredNotifications lists what is showing');
+  has(fn(plugin, 'private fun buildDeliveredNotificationJSObject('), 'jsNotif.put("id", notif.id)', 'with its id');
+  const remove = fn(plugin, 'fun removeDeliveredNotifications(call: PluginCall)');
+  has(remove, 'if (tag == null) { notificationManager.cancel(id) }', 'removeDeliveredNotifications cancels by id');
+  has(remove, 'removeFromStorageIfRemovable(id)', 'and forgets the record only if removable');
+  has(fn(manager, 'fun isSafeToForget(n: LocalNotification?)'), 'return if (n.schedule?.isPerpetual() == true) n.cancelled else n.isTriggered()', 'a daily record is removable only once cancelled');
 });
