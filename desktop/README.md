@@ -220,12 +220,19 @@ check that).
   not count, nor do the key downs the system repeats while a key is held down (`isAutoRepeat`).
   Typing Space or Enter in a text field counts as a press too.
 - A double-click or triple-click is one press. Chromium numbers the clicks of a quick run on one
-  spot (`clickCount` 1, 2, 3, on the button up too), and only a button up numbered 1 counts (one
-  that gives no number, or 0, counts as 1). So a double-click on an outside link opens it once, and the
-  second click's navigation is stopped and logged; a page's `dblclick` listener can still use the
-  first click's press if nothing else used it. Until 2026-12-04 every click of the run counted: an
-  ordinary double-click opened the same link twice and a triple-click three times (only two clicks
-  sent in the same instant opened it once).
+  spot (`clickCount` 1, 2, 3 on the button down), and only the first click of the run counts: a
+  button up counts only if neither it nor the button down that started it is numbered above 1.
+  The button up usually has its button down's number, but when the pointer moves out of the
+  system's double-click square (about 2 px each way) while the button is down, Chromium sends that
+  button up with `clickCount` 0, and the page still gets the second click and a `dblclick`. A button
+  up that gives no number, or 0, counts as a first click only when its button down was numbered 1
+  (or no button down was seen). So a double-click on an outside link opens it once, also when the
+  hand moves during the second click, and the second click's navigation is stopped and logged; a
+  page's `dblclick` listener can still use the first click's press if nothing else used it. Until
+  2026-12-04 every click of the run counted: an ordinary double-click opened the same link twice and
+  a triple-click three times (only two clicks sent in the same instant opened it once). Until
+  2026-12-05 a double-click whose second click moved 3 px or more while held still opened the link
+  twice (its button up said 0).
 - A file or link dropped on the window never navigates (`navigateOnDragDrop: false`).
 - The system browser gets the URL as parsed, so what was checked is what opens. If it cannot open,
   the window stays as it is.
@@ -273,8 +280,9 @@ check that).
   `window.open` flood, is stopped and logged; an own page or a blocked address does not use the
   press up; a system browser that fails does); a double-click or triple-click opens one (on a
   link, with the middle button, on a `target="_blank"` link, or a link with a `dblclick` listener
-  that calls `window.open`), a `dblclick` listener elsewhere gets the first click's unused press,
-  and a new click after the run opens again; a sub-frame or redirect to http(s)
+  that calls `window.open`; also when the last click's button up says 0 after a button down
+  numbered 2 or 3, as when the hand moves during that click), a `dblclick` listener elsewhere gets
+  the first click's unused press, and a new click after the run opens again; a sub-frame or redirect to http(s)
   is stopped and not opened; `file:`, `javascript:`, `mailto:` and the rest are stopped and nothing
   is opened; window-open always answers deny, whatever its features; a webview never attaches; a
   window made anyway is destroyed; `navigateOnDragDrop` is off; and the log lines say why, with only
@@ -313,9 +321,11 @@ check that).
   then stopped and logged). The strict alternative would be a confirmation dialog from the main
   process, naming the scheme and host, before `openExternal`; that is an owner decision. A
   double-click counts once because Chromium numbers its clicks (`clickCount`); that was checked
-  with `sendInputEvent` in a real Electron 45 window on Windows, not with a real mouse, and not on
-  macOS or Linux. Two clicks further apart in time or place than the system takes for a
-  double-click are two presses, so they can open two addresses. The other way round, a real click
+  in a real Electron 45 window on Windows with `sendInputEvent` and with mouse messages posted to
+  the window (so Chromium numbered the clicks itself, also when the pointer moved while a button
+  was down), not with a real mouse, and not on macOS or Linux. Two clicks further apart in time or
+  place than the system takes for a double-click are two presses (Chromium numbers both 1 and the
+  page gets two clicks, no `dblclick`), so they can open two addresses. The other way round, a real click
   whose navigation reaches the main process more than a second later (a very busy machine, or a
   page that waits before it follows a link) is stopped and logged. Not checked: a tap on a touch
   screen and a screen reader's "activate link" may not count as a click (the check watches mouse
