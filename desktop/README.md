@@ -116,14 +116,23 @@ npx electron . --self-test=verify
     in the page through `executeJavaScript`, not from a timer in the page: Chromium slows a page's
     timers down while its window is covered (a first try made 79 calls in one run and 2 in the next);
   - `double-click-opens-one-outside-link`: a real double-click on a visible outside link, its two
-    clicks 120 ms apart and numbered 1 and 2 (`clickCount`), as the system numbers a double-click's
-    clicks. The link is recorded exactly once; the second click's navigation reaches the link rules
-    too and is the one line logged "because nobody clicked it just before"; the page stays the same
-    document. A try in which the second click made no navigation of its own proves nothing either
-    way (two clicks sent in the same instant do that; it also happened once with the clicks 126 ms
-    apart, in a verify run on a busy machine in which `one-click-opens-one-outside-link` stalled
-    too): it is kept in the step's detail and tried again, up to three tries. Any other result,
-    such as the link recorded twice, ends the step at once;
+    clicks numbered 1 and 2 (`clickCount`), as the system numbers a double-click's clicks. Each try
+    clicks its own address (`?double-click-link&try=1`, 2, 3), so a navigation that comes late is
+    never taken for a later try's. The second click is sent once the first click's navigation has
+    reached the link rules (at least 120 ms, at most 400 ms after the first click); by then the link
+    is recorded once and nothing is logged. The second click's navigation reaches the link rules
+    too and is the one line logged "because nobody clicked it just before"; the link is still
+    recorded once, and the page stays the same document. A try proves nothing either way only for
+    what was measured: the first click's navigation had not reached the link rules when the second
+    click was due (the second click's press could then be the one that navigation used up, as when
+    every click counted), or the second click's navigation came more than 950 ms after it (a little
+    under the one second: rules that counted the second click would block it too) or not within
+    5 s. Such a try is kept in the step's detail and tried again, up to three tries. Anything else
+    that is wrong ends the step at once: the link recorded twice, or not at the first click; a
+    navigation not stopped, or to another address (so a second-click navigation more than 5 s late
+    comes during the next try and fails it); a log line missing or extra. After the last try the
+    step waits until its clicks no longer count, and anything that reached the link rules or the
+    recorder after the last try's count fails the step;
   - `iframe-outside-not-loaded`: an `<iframe>` pointed at the `.invalid` address loads nothing,
     nothing is recorded, no window is made and the page stays. Its detail names the wall that stopped
     it: today the Content Security Policy (`frame-src`, `ERR_BLOCKED_BY_CSP`), before
@@ -157,6 +166,12 @@ npx electron . --self-test=verify
   addresses in the recorder (the link and 32 of the script's `window.open` calls).
   `double-click-opens-one-outside-link` failed before only a double-click's first click counted
   (2026-12-04): the link was in the recorder twice and nothing was logged; every other step passed.
+  Until 2026-12-05 every try of that step clicked the same address and sent its second click
+  120 ms after the first whatever had happened, so a late navigation could be counted for the next
+  try: with the link rules planted to count every click again, try 1's second navigation made
+  1.6 s late and try 2's first click kept busy for 250 ms (a scratch harness in a real window),
+  the step passed on try 2 (four clicks, three navigations). Now it fails there: the link is in
+  the recorder twice.
 - It refuses to start (one JSON line, exit 1, before any window or database) without
   `PLANNR_DESKTOP_USERDATA` set to an absolute path; `write` also needs a new or empty folder, and
   `verify` needs the folder of a `write` run. So it never adds an entry to real data.
@@ -298,7 +313,13 @@ check that).
   goes to `shell.openExternal` in a normal start and to the recorder (never `shell.openExternal`) in
   self-test mode, that an https link nobody clicked is stopped and logged and never reaches
   `shell.openExternal`, and that the main process has no remote debugging, inspector, open port or
-  network module.
+  network module. They also run the step `double-click-opens-one-outside-link` (`doubleClickStep`)
+  on a stand-in window with the real link rules and a clock the test moves: a double-click that
+  opens the link once passes in one try; with the link rules planted to count every click it fails,
+  also when a try's second navigation comes 1.6 s late and the next try's two clicks make one
+  navigation, and when a try's first navigation comes after its second click; a try whose second
+  click makes no navigation is tried again, and three such fail; a navigation after the tries have
+  looked fails the step.
 - These desktop tests run in the first pass of `npm test` only (against `server.js`); they do not go
   through `test/helpers.js`, so the phone-code pass does not run them.
 
