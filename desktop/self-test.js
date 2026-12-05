@@ -150,79 +150,135 @@ async function waitUntil(check, ms, every = 100) {
   }
 }
 
-/** How far apart the clicks of a self-test double-click are sent, in ms. */
+/** The clicks of a self-test double-click: the second is sent at least this long after the first, in ms, */
 const DOUBLE_CLICK_GAP_MS = 120;
+/** and at most this long (under Windows' default double-click time, 500 ms), in ms. */
+const DOUBLE_CLICK_MAX_GAP_MS = 400;
+/** How long a try of the double-click step waits for its second click's navigation, in ms. */
+const SECOND_NAVIGATION_WAIT_MS = 5000;
+/**
+ * A second click's navigation that reaches the link rules later than this after the click (a little
+ * under USER_INPUT_MS) proves nothing: rules that counted the second click would block it too.
+ */
+const SECOND_NAVIGATION_PROVES_MS = USER_INPUT_MS - 50;
 
 /**
  * The step double-click-opens-one-outside-link (runSelfTest; desktop/README.md, "Self-test"), apart
- * from the window so the node tests can drive it. A double-click is one press. A real double-click
- * on a placed outside link (`url`), its clicks DOUBLE_CLICK_GAP_MS apart and numbered 1 and 2 as the
- * system numbers them, after no real input for USER_INPUT_MS: the link must be recorded exactly once,
- * and the second click's navigation must reach the link rules too and be logged as one nobody
- * clicked (`why`: the start of that line). A try in which the second click made no navigation of
- * its own proves nothing either way (two clicks sent in the same instant do that; it also happened
- * once with the clicks 126 ms apart, in a verify run on a busy machine, 2026-12-04): it is kept in
- * the detail and tried again, up to three tries. Any other result, such as the link recorded twice,
- * ends the step at once.
+ * from the window so the node tests can drive it. A double-click is one press. After no real input
+ * for USER_INPUT_MS, a real double-click on a visible outside link, its clicks numbered 1 and 2 as
+ * the system numbers them. Each try clicks its own address (`url` with &try=1, 2, 3), so a navigation
+ * that comes late is never taken for a later try's. The second click is sent once the first click's
+ * navigation has reached the link rules (at least DOUBLE_CLICK_GAP_MS, at most DOUBLE_CLICK_MAX_GAP_MS
+ * after the first click): by then the link must have been recorded once and nothing logged. The
+ * second click's navigation must reach the link rules too, be stopped and be logged as one nobody
+ * clicked (`why`: the start of that line), and the link must still be recorded once.
+ * A try proves nothing either way, and is kept in the detail and tried again (up to three tries),
+ * only for what was measured: the first click's navigation had not reached the link rules when the
+ * second click was due (the second click's press could then be the one it used up, as when every
+ * click counted), or the second click's navigation did not reach them within
+ * SECOND_NAVIGATION_PROVES_MS (then no rule would open it, whether or not the second click counted).
+ * Anything else that is wrong ends the step at once: the link recorded twice, or not at the first
+ * click; a navigation not stopped, or to another address (also a late one of an earlier try); a log
+ * line missing or extra; the window not on Home. Each try counts from where the last try's count
+ * ended, so what came between two tries is in the second. After the last try the step waits until
+ * its clicks no longer count: anything that reached the link rules or the recorder after the last
+ * count fails the step.
  * `io` is the window, as runSelfTest gives it: place(url) puts a visible link on Home and answers
  * the page's { ok, detail: { at } }; click(at, clickCount) is one real click (button down and up);
  * samePage() answers whether the window is still on Home, the same document (and removes the link);
- * noRecentInput(), sleep(ms), waitUntil(check, ms) and now() wait and tell the time; seen holds the
- * live lists { navigations, opened, logged, inputs }; windowUrl() and newWindows() tell where the
- * window is and how many windows were made. -> { ok, detail }
+ * noRecentInput(), sleep(ms), waitUntil(check, ms, every) and now() wait and tell the time (ms, the
+ * clock of the lists' `at`); seen holds the live lists { navigations: [{ url, prevented, at }],
+ * opened, logged, inputs: [{ at, ... }] }; windowUrl() and newWindows() tell where the window is and
+ * how many windows were made. -> { ok, detail: { tries, inconclusive?, late? } }
  */
 export async function doubleClickStep(io, { url, why, home }) {
   const { navigations, opened, logged, inputs } = io.seen;
-  // One try: the link placed, clicked twice, then what reached the link rules (the same checks as
-  // the other steps' follow() in runSelfTest).
-  const follow = async () => {
-    const from = { nav: navigations.length, opened: opened.length, logged: logged.length, inputs: inputs.length };
-    const placed = await io.place(url);
-    if (!placed || placed.ok !== true) return { ok: false, detail: { page: placed && placed.detail, inputs: inputs.slice(from.inputs) } };
-    for (let n = 1; n <= 2; n += 1) {
-      if (n > 1) await io.sleep(DOUBLE_CLICK_GAP_MS);
-      io.click(placed.detail.at, n);
+  const counts = () => ({ nav: navigations.length, opened: opened.length, logged: logged.length, inputs: inputs.length });
+  // One try, on its own address, counting from `from`. -> { verdict, end, detail }
+  const oneTry = async (n, from) => {
+    const address = `${url}&try=${n}`;
+    const toAddress = () => navigations.slice(from.nav).filter((x) => x.url === address);
+    const placed = await io.place(address);
+    if (!placed || placed.ok !== true) {
+      const reason = 'the page did not place the link';
+      return { verdict: 'failed', end: counts(), detail: { address, verdict: 'failed', reason, page: placed && placed.detail } };
     }
-    const startedAt = io.now();
-    await io.waitUntil(() => opened.length > from.opened, 10000);
-    const answeredInMs = Math.round(io.now() - startedAt);
+    const click1At = io.now();
+    io.click(placed.detail.at, 1);
+    await io.waitUntil(() => toAddress().length > 0, DOUBLE_CLICK_MAX_GAP_MS, 10);
+    const left = DOUBLE_CLICK_GAP_MS - (io.now() - click1At);
+    if (left > 0) await io.sleep(left);
+    const firstReached = toAddress().length > 0;
+    const beforeSecond = { opened: opened.slice(from.opened), logged: logged.length - from.logged };
+    const click2At = io.now();
+    io.click(placed.detail.at, 2);
+    await io.waitUntil(() => toAddress().length >= 2, SECOND_NAVIGATION_WAIT_MS, 10);
     await io.sleep(500);
     const stayed = await io.samePage();
+    const end = counts();
+    const navs = navigations.slice(from.nav, end.nav);
+    const own = navs.filter((x) => x.url === address);
+    const since = (at) => Math.round(at - click1At);
     const seen = {
-      opened: opened.slice(from.opened),
-      navigations: navigations.slice(from.nav),
-      logged: logged.slice(from.logged),
-      inputs: inputs.slice(from.inputs).map((i) => ({ ...i, at: i.at - Math.round(startedAt) })),
-      answeredInMs,
+      address,
+      opened: opened.slice(from.opened, end.opened),
+      navigations: navs.map((x) => ({ ...x, at: since(x.at) })),
+      logged: logged.slice(from.logged, end.logged),
+      inputs: inputs.slice(from.inputs, end.inputs).map((i) => ({ ...i, at: since(i.at) })),
+      secondClickAt: since(click2At),
+      firstNavigationBeforeSecondClick: firstReached,
+      beforeSecondClick: beforeSecond,
+      secondNavigationInMs: firstReached && own.length >= 2 ? Math.round(own[1].at - click2At) : null,
       url: io.windowUrl(),
       page: placed.detail,
       samePage: stayed && stayed.detail,
       newWindows: io.newWindows(),
     };
-    const ok = JSON.stringify(seen.opened) === JSON.stringify([url])
-      && seen.navigations.every((n) => n.prevented === true)
-      && seen.logged.length === 1 && seen.logged[0].startsWith(why)
-      && seen.url === home && !!stayed && stayed.ok === true && seen.newWindows === 0;
-    return { ok, detail: seen };
+    const problems = [];
+    if (seen.opened.length > 1) problems.push('the link was recorded more than once');
+    if (seen.opened.some((u) => u !== address)) problems.push("an address other than this try's was recorded");
+    if (navs.some((x) => x.url !== address)) problems.push("a navigation to an address other than this try's came during it");
+    if (own.length > 2) problems.push('more than two navigations');
+    if (navs.some((x) => x.prevented !== true)) problems.push('a navigation was not stopped');
+    if (seen.logged.length !== navs.length - seen.opened.length || !seen.logged.every((l) => l.startsWith(why))) {
+      problems.push(`not one line "${why}" for each navigation that was not recorded`);
+    }
+    if (firstReached && (JSON.stringify(beforeSecond.opened) !== JSON.stringify([address]) || beforeSecond.logged !== 0)) {
+      problems.push("the first click's navigation did not record the link (once, with nothing logged)");
+    }
+    if (seen.url !== home || !stayed || stayed.ok !== true || seen.newWindows !== 0) {
+      problems.push('the window did not stay on Home, the same document, with no other window');
+    }
+    const verdict = (v, reason) => ({ verdict: v, end, detail: reason ? { ...seen, verdict: v, reason } : { ...seen, verdict: v } });
+    if (problems.length) return verdict('failed', problems.join('; '));
+    if (!firstReached) {
+      return verdict('inconclusive', `the first click's navigation had not reached the link rules when the second click was due (${DOUBLE_CLICK_MAX_GAP_MS} ms)`);
+    }
+    if (own.length < 2) {
+      return verdict('inconclusive', `the second click's navigation did not reach the link rules within ${SECOND_NAVIGATION_WAIT_MS / 1000} s`);
+    }
+    if (seen.secondNavigationInMs > SECOND_NAVIGATION_PROVES_MS) {
+      return verdict('inconclusive', `the second click's navigation reached the link rules ${seen.secondNavigationInMs} ms after it, when no rule would open it`);
+    }
+    return verdict('passed');
   };
   const tries = [];
-  for (let n = 1; n <= 3; n += 1) {
+  let from = counts();
+  let decided = null;
+  for (let n = 1; n <= 3 && !decided; n += 1) {
     await io.noRecentInput();
-    const r = await follow();
+    const r = await oneTry(n, from);
+    from = r.end;
     tries.push(r.detail);
-    const seen = r.detail || {};
-    const navs = Array.isArray(seen.navigations) ? seen.navigations : [];
-    const opens = Array.isArray(seen.opened) ? seen.opened : [];
-    const lines = Array.isArray(seen.logged) ? seen.logged : [];
-    const followedOnce = navs.length === 1 && navs[0].prevented === true
-      && JSON.stringify(opens) === JSON.stringify([url]) && lines.length === 0
-      && seen.url === home && seen.newWindows === 0;
-    if (!followedOnce) {
-      const ok = r.ok === true && navs.length === 2 && navs.every((x) => x.url === url);
-      return { ok, detail: { tries } };
-    }
+    if (r.verdict !== 'inconclusive') decided = r.verdict;
   }
-  return { ok: false, detail: { inconclusive: 'in three tries the second click never made a navigation of its own', tries } };
+  await io.noRecentInput();
+  const late = { navigations: navigations.slice(from.nav), opened: opened.slice(from.opened), logged: logged.slice(from.logged) };
+  const anyLate = late.navigations.length + late.opened.length + late.logged.length > 0;
+  const detail = { tries };
+  if (!decided) detail.inconclusive = `in three tries no double-click showed what its second click does: ${tries.map((x) => x.reason).join(' / ')}`;
+  if (anyLate) detail.late = late;
+  return { ok: decided === 'passed' && !anyLate, detail };
 }
 
 /**
@@ -233,10 +289,11 @@ export async function doubleClickStep(io, { url, why, home }) {
 export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   const steps = [];
   const wc = win.webContents;
-  // Every navigation the page starts, with whether the link rules stopped it. This listener comes
-  // after the one lockDownContents set when the window was made, so defaultPrevented is its answer.
+  // Every navigation the page starts, with whether the link rules stopped it and when (`at`,
+  // performance.now in ms). This listener comes after the one lockDownContents set when the window
+  // was made, so defaultPrevented is its answer.
   const navigations = [];
-  wc.on('will-navigate', (event) => navigations.push({ url: event.url, prevented: event.defaultPrevented }));
+  wc.on('will-navigate', (event) => navigations.push({ url: event.url, prevented: event.defaultPrevented, at: Math.round(performance.now()) }));
   const newWindows = [];
   wc.on('did-create-window', (_child, details) => newWindows.push(details && details.url));
   // The same for sub-frames (will-frame-navigate; the main frame is in `navigations`). Then what
@@ -582,9 +639,11 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     // One real click while the page's own script floods window.open: one address opens, the rest
     // are stopped and logged (security.js: a press is used up by the first outside link).
     await step('one-click-opens-one-outside-link', () => oneClickOneLink(), { goOn: true });
-    // A real double-click on a placed outside link, its clicks 120 ms apart and numbered 1 and 2 as
-    // the system numbers them: one press, so the link is recorded once; the second click's
-    // navigation reaches the link rules too and is stopped and logged as one nobody clicked.
+    // A real double-click on a placed outside link (its own address each try), its clicks numbered 1
+    // and 2 as the system numbers them, the second sent once the first click's navigation has
+    // reached the link rules (120 to 400 ms after it): one press, so the link is recorded once; the
+    // second click's navigation reaches the link rules too and is stopped and logged as one nobody
+    // clicked.
     await step('double-click-opens-one-outside-link', () => doubleClickOneLink(), { goOn: true });
     // An iframe pointed outside: it must not load and must not open the browser. Today the Content
     // Security Policy (frame-src, from default-src 'self') stops it before will-frame-navigate; the

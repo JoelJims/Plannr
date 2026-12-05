@@ -456,6 +456,45 @@ test('self-test double-click step: a try whose second click made no navigation i
   assert.match(never.detail.inconclusive, /in three tries/);
 });
 
+// 2026-12-05 review: a try's late navigation must never count as a later try's. Try 1's second
+// click navigates 1.6 s late (after try 1 has looked); try 2's first click is slow (its navigation
+// 250 ms after it) and its second click makes no navigation (the page merged the two). With the
+// link rules planted to count every click of a run, the step passed on try 2: try 1's late
+// navigation, stopped and logged during try 2, was taken for try 2's second click. Neither try
+// shows anything (try 1's second click came too late for any rule to open it, try 2's never came),
+// so the third, an ordinary double-click, must decide: it opens the planted link twice.
+test("self-test double-click step: a try's late navigation is never counted as a later try's", async () => {
+  const clicks = [[30], [1600], [250], [], [30], [30]];
+  const planted = await doubleClickRun({ clicks, planted: true });
+  assert.equal(planted.ok, false, `the planted link rules must fail: ${JSON.stringify(planted.detail)}`);
+  assert.equal(planted.detail.tries.length, 3);
+  const fine = await doubleClickRun({ clicks });
+  assert.equal(fine.ok, true, JSON.stringify(fine.detail));
+  assert.equal(fine.detail.tries.length, 3);
+  assert.deepEqual(fine.detail.tries.map((x) => x.address), [1, 2, 3].map((n) => `${DC_URL}&try=${n}`), 'each try clicks its own address');
+});
+
+// A double-click proves something only if the first click's navigation reached the link rules
+// before the second click was sent: otherwise the second click's press may be the one its
+// navigation uses up, as when every click counted. The planted rules passed such a try.
+test('self-test double-click step: a try whose first navigation came after the second click is tried again', async () => {
+  const clicks = [[500], [30], [30], [30]];
+  const planted = await doubleClickRun({ clicks, planted: true });
+  assert.equal(planted.ok, false, `the planted link rules must fail: ${JSON.stringify(planted.detail)}`);
+  assert.equal(planted.detail.tries.length, 2);
+  const fine = await doubleClickRun({ clicks });
+  assert.equal(fine.ok, true, JSON.stringify(fine.detail));
+  assert.equal(fine.detail.tries.length, 2);
+});
+
+// Anything that reaches the link rules after the last try has looked (here a second navigation of
+// the second click, 900 ms after it) fails the step: the tries' counts must be all there was.
+test('self-test double-click step: a navigation after the tries have looked fails the step', async () => {
+  const r = await doubleClickRun({ clicks: [[30], [30, 900]] });
+  assert.equal(r.ok, false, JSON.stringify(r.detail));
+  assert.equal(r.navigations.length, 3);
+});
+
 test('self-test page code: only same-origin /api requests and the .invalid address', () => {
   const src = fs.readFileSync(path.join(DESKTOP, 'self-test-page.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
   const urls = [...src.matchAll(/fetch\(\s*([^,)]+)/g)].map((m) => m[1].trim());
