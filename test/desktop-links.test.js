@@ -776,7 +776,7 @@ test('a double-click or triple-click is one press: only its first click counts',
   }
   {
     // A new click after the run (clickCount 1 again: Chromium starts a new run once the system's
-    // double-click time has passed or the pointer has moved) is a new press.
+    // double-click time has passed or the pointer has moved more than about 2 px) is a new press.
     const { contents, opened, logged } = lockedDown(lockDownContents);
     contents.click('left', 1);
     follow(contents, 'https://example.com/a');
@@ -800,6 +800,89 @@ test('a double-click or triple-click is one press: only its first click counts',
       assert.deepEqual(opened, ['https://example.com/plain'], JSON.stringify(mouse));
       assert.deepEqual(logged, []);
     }
+  }
+});
+
+// A hand that moves while the button is down (2026-12-05, fourth review). When the pointer leaves
+// the system's double-click square (about 2 px each way) while the button is down, Chromium sends
+// that button up with clickCount 0, not 2, though its button down said 2 and the page still gets
+// the second click (detail 2, and a dblclick). Measured with mouse messages posted to a real
+// Electron 45 window: a double-click whose second click moved 3 px or more while held opened the
+// link twice, and so did a triple-click whose third click moved. Such a button up is still part of
+// the run: it counts only if the button down that started it was not numbered above 1.
+test('a double-click whose second click moves while the button is down is still one press', async () => {
+  const { lockDownContents } = await importSecurity();
+  const follow = (contents, url) => assert.equal(contents.pageNavigates(url), 'stopped', url);
+  {
+    // Down 1, up 1, the link; 120 ms later down 2, up 0, the link: it opens once.
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click('left', 1);
+    follow(contents, 'https://example.com/moved');
+    contents.wait(120);
+    contents.mouse('mouseDown', 'left', 2);
+    contents.wait(15);
+    contents.mouse('mouseUp', 'left', 0);
+    follow(contents, 'https://example.com/moved');
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/moved'], 'a double-click with a moving second click opens the link once');
+    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
+  }
+  {
+    // A triple-click whose third click moves: once; the second and third clicks are logged.
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click('left', 1);
+    follow(contents, 'https://example.com/triple-moved');
+    contents.wait(120);
+    contents.click('left', 2);
+    follow(contents, 'https://example.com/triple-moved');
+    contents.wait(120);
+    contents.mouse('mouseDown', 'left', 3);
+    contents.mouse('mouseUp', 'left', 0);
+    follow(contents, 'https://example.com/triple-moved');
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/triple-moved']);
+    assert.deepEqual(logged, [nobodyClickedLine('a link'), nobodyClickedLine('a link')]);
+  }
+  // The middle button on a link, and the left button on a target="_blank" link (window-open): once.
+  for (const [button, disposition] of [['middle', 'background-tab'], ['left', 'foreground-tab']]) {
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.click(button, 1);
+    contents.windowOpen({ url: 'https://example.com/tab-moved', frameName: '', features: '', disposition });
+    contents.wait(120);
+    contents.mouse('mouseDown', button, 2);
+    contents.mouse('mouseUp', button, 0);
+    contents.windowOpen({ url: 'https://example.com/tab-moved', frameName: '', features: '', disposition });
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/tab-moved'], `${button} (${disposition})`);
+    assert.deepEqual(logged, [nobodyClickedLine('window.open')], `${button} (${disposition})`);
+  }
+  {
+    // Still a click: a single click whose button up says 0 after a first button down (down 1, up 0).
+    // After a run whose second click moved, a new click (down 1, up 1) is a new press.
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.mouse('mouseDown', 'left', 1);
+    contents.mouse('mouseUp', 'left', 0);
+    follow(contents, 'https://example.com/single');
+    contents.wait(120);
+    contents.mouse('mouseDown', 'left', 2);
+    contents.mouse('mouseUp', 'left', 0);
+    follow(contents, 'https://example.com/single');
+    contents.wait(600);
+    contents.click('left', 1);
+    follow(contents, 'https://example.com/next');
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/single', 'https://example.com/next']);
+    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
+  }
+  {
+    // Each button has its own run: a middle button down numbered 2 does not stop a left click.
+    const { contents, opened, logged } = lockedDown(lockDownContents);
+    contents.mouse('mouseDown', 'middle', 2);
+    contents.click('left', 1);
+    follow(contents, 'https://example.com/left');
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/left']);
+    assert.deepEqual(logged, []);
   }
 });
 

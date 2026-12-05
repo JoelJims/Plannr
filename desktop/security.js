@@ -82,15 +82,36 @@ const NOBODY_CLICKED = 'nobody clicked it just before (a page or a script starte
 // One press counts once (checked in a real Electron 45 window, 2026-11-29): a click counts on its
 // button up (the page acts on the click after it), never its button down. A double-click or
 // triple-click is one press: Chromium numbers the clicks of a quick run on one spot (clickCount 1,
-// 2, 3, on the button up too), and only the first click of the run counts (2026-12-04: when every
-// click counted, an ordinary double-click opened the same link twice). A button up that gives no
-// clickCount counts as a first click. Enter counts on its key down only (a focused link follows, a
-// form sends, on Enter's key down; its key up comes a moment later from a real keyboard, and
-// counting it too let one Enter open two addresses). Space counts on its key up only (a focused
+// 2, 3 on the button down), and only the first click of the run counts (2026-12-04: when every
+// click counted, an ordinary double-click opened the same link twice). The button up usually has
+// its button down's number, but when the pointer moved out of the system's double-click square
+// (about 2 px each way) while the button was down, Chromium sends that button up with clickCount 0,
+// and the page still gets the second click (2026-12-05, mouse messages posted to a real Electron 45
+// window: a double-click whose second click moved 3 px while held opened the link twice). So a
+// button up counts only if neither it nor the button down that started it is numbered above 1. A
+// button up that gives no clickCount, or 0, counts as a first click when its button down did not
+// say 2 or more, or when no button down was seen. Enter counts on its key down only (a focused link
+// follows, a form sends, on Enter's key down; its key up comes a moment later from a real keyboard,
+// and counting it too let one Enter open two addresses). Space counts on its key up only (a focused
 // button presses on Space's key up). A key the system repeats while it is held down (isAutoRepeat)
 // never counts. Electron reports a raw key down as 'keyDown'.
-const isClick = (mouse) => !!mouse && mouse.type === 'mouseUp' && (mouse.button === 'left' || mouse.button === 'middle')
-  && !(mouse.clickCount > 1);
+const isRunClick = (mouse) => mouse.clickCount > 1;
+// -> (mouse event) => whether it is a click that counts. It keeps, per button, whether that button's
+// last button down was a later click of a run, until its button up.
+function clickCounter() {
+  const downOfRun = new Map();
+  return (mouse) => {
+    if (!mouse || (mouse.button !== 'left' && mouse.button !== 'middle')) return false;
+    if (mouse.type === 'mouseDown') {
+      downOfRun.set(mouse.button, isRunClick(mouse));
+      return false;
+    }
+    if (mouse.type !== 'mouseUp') return false;
+    const ofRun = downOfRun.get(mouse.button) === true;
+    downOfRun.delete(mouse.button);
+    return !ofRun && !isRunClick(mouse);
+  };
+}
 const isPress = (input) => !!input && input.isAutoRepeat !== true
   && ((input.type === 'keyDown' && input.key === 'Enter') || (input.type === 'keyUp' && input.key === ' '));
 
@@ -125,6 +146,7 @@ export function lockDownContents(contents, { openExternal, log = (message) => co
   // The last real click, Enter or Space in this window that has not opened an outside link yet
   // (see USER_INPUT_MS above).
   let lastInput = -Infinity;
+  const isClick = clickCounter();
   contents.on('before-mouse-event', (_event, mouse) => { if (isClick(mouse)) lastInput = now(); });
   contents.on('before-input-event', (_event, input) => { if (isPress(input)) lastInput = now(); });
   const someoneClicked = () => now() - lastInput <= USER_INPUT_MS;
