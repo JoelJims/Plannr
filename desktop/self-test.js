@@ -150,6 +150,81 @@ async function waitUntil(check, ms, every = 100) {
   }
 }
 
+/** How far apart the clicks of a self-test double-click are sent, in ms. */
+const DOUBLE_CLICK_GAP_MS = 120;
+
+/**
+ * The step double-click-opens-one-outside-link (runSelfTest; desktop/README.md, "Self-test"), apart
+ * from the window so the node tests can drive it. A double-click is one press. A real double-click
+ * on a placed outside link (`url`), its clicks DOUBLE_CLICK_GAP_MS apart and numbered 1 and 2 as the
+ * system numbers them, after no real input for USER_INPUT_MS: the link must be recorded exactly once,
+ * and the second click's navigation must reach the link rules too and be logged as one nobody
+ * clicked (`why`: the start of that line). A try in which the second click made no navigation of
+ * its own proves nothing either way (two clicks sent in the same instant do that; it also happened
+ * once with the clicks 126 ms apart, in a verify run on a busy machine, 2026-12-04): it is kept in
+ * the detail and tried again, up to three tries. Any other result, such as the link recorded twice,
+ * ends the step at once.
+ * `io` is the window, as runSelfTest gives it: place(url) puts a visible link on Home and answers
+ * the page's { ok, detail: { at } }; click(at, clickCount) is one real click (button down and up);
+ * samePage() answers whether the window is still on Home, the same document (and removes the link);
+ * noRecentInput(), sleep(ms), waitUntil(check, ms) and now() wait and tell the time; seen holds the
+ * live lists { navigations, opened, logged, inputs }; windowUrl() and newWindows() tell where the
+ * window is and how many windows were made. -> { ok, detail }
+ */
+export async function doubleClickStep(io, { url, why, home }) {
+  const { navigations, opened, logged, inputs } = io.seen;
+  // One try: the link placed, clicked twice, then what reached the link rules (the same checks as
+  // the other steps' follow() in runSelfTest).
+  const follow = async () => {
+    const from = { nav: navigations.length, opened: opened.length, logged: logged.length, inputs: inputs.length };
+    const placed = await io.place(url);
+    if (!placed || placed.ok !== true) return { ok: false, detail: { page: placed && placed.detail, inputs: inputs.slice(from.inputs) } };
+    for (let n = 1; n <= 2; n += 1) {
+      if (n > 1) await io.sleep(DOUBLE_CLICK_GAP_MS);
+      io.click(placed.detail.at, n);
+    }
+    const startedAt = io.now();
+    await io.waitUntil(() => opened.length > from.opened, 10000);
+    const answeredInMs = Math.round(io.now() - startedAt);
+    await io.sleep(500);
+    const stayed = await io.samePage();
+    const seen = {
+      opened: opened.slice(from.opened),
+      navigations: navigations.slice(from.nav),
+      logged: logged.slice(from.logged),
+      inputs: inputs.slice(from.inputs).map((i) => ({ ...i, at: i.at - Math.round(startedAt) })),
+      answeredInMs,
+      url: io.windowUrl(),
+      page: placed.detail,
+      samePage: stayed && stayed.detail,
+      newWindows: io.newWindows(),
+    };
+    const ok = JSON.stringify(seen.opened) === JSON.stringify([url])
+      && seen.navigations.every((n) => n.prevented === true)
+      && seen.logged.length === 1 && seen.logged[0].startsWith(why)
+      && seen.url === home && !!stayed && stayed.ok === true && seen.newWindows === 0;
+    return { ok, detail: seen };
+  };
+  const tries = [];
+  for (let n = 1; n <= 3; n += 1) {
+    await io.noRecentInput();
+    const r = await follow();
+    tries.push(r.detail);
+    const seen = r.detail || {};
+    const navs = Array.isArray(seen.navigations) ? seen.navigations : [];
+    const opens = Array.isArray(seen.opened) ? seen.opened : [];
+    const lines = Array.isArray(seen.logged) ? seen.logged : [];
+    const followedOnce = navs.length === 1 && navs[0].prevented === true
+      && JSON.stringify(opens) === JSON.stringify([url]) && lines.length === 0
+      && seen.url === home && seen.newWindows === 0;
+    if (!followedOnce) {
+      const ok = r.ok === true && navs.length === 2 && navs.every((x) => x.url === url);
+      return { ok, detail: { tries } };
+    }
+  }
+  return { ok: false, detail: { inconclusive: 'in three tries the second click never made a navigation of its own', tries } };
+}
+
 /**
  * Drive the open window (home.html loaded). -> { selfTest, ok, steps: [{ name, ok, detail }] }
  * `outsideLinks` is main.js's linkRecorder(): the window's openExternal in self-test mode. Without it
@@ -269,7 +344,6 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   // DOUBLE_CLICK_GAP_MS apart and numbered 1, 2, ... as a double-click's are), or, with `key`,
   // focused and that key pressed. It must go to the recorder, never into the window. `why` is
   // follow's.
-  const DOUBLE_CLICK_GAP_MS = 120;
   const personFollows = (control, url, expectOpened, { key, field, button, target, clicks = 1, why } = {}) => follow(async () => {
     const placed = await page('place', { control, url, mark, field, target, focus: !!key });
     if (placed && placed.ok === true) {
@@ -290,35 +364,19 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     return followOutsideOrBlocked(op, url, [], extra, { why: `Plannr: blocked ${what} to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before` });
   };
 
-  // A double-click is one press. A real double-click on a placed outside link, its clicks
-  // DOUBLE_CLICK_GAP_MS apart and numbered 1 and 2 as the system numbers them, after no real input
-  // for USER_INPUT_MS: the link must be recorded exactly once, and the second click's navigation
-  // must reach the link rules too and be logged as one nobody clicked. A try in which the second
-  // click made no navigation of its own proves nothing either way (two clicks sent in the same
-  // instant do that; it also happened once with the clicks 126 ms apart, in a verify run on a busy
-  // machine, 2026-12-04): it is kept in the detail and tried again, up to three tries. Any other
-  // result, such as the link recorded twice, ends the step at once.
-  const doubleClickOneLink = async () => {
-    const why = `Plannr: blocked a link to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before`;
-    const tries = [];
-    for (let n = 1; n <= 3; n += 1) {
-      await noRecentInput();
-      const r = await personFollows('link', LINKS.doubleClick, [LINKS.doubleClick], { clicks: 2, why });
-      tries.push(r.detail);
-      const seen = r.detail || {};
-      const navigations = Array.isArray(seen.navigations) ? seen.navigations : [];
-      const opened = Array.isArray(seen.opened) ? seen.opened : [];
-      const logged = Array.isArray(seen.logged) ? seen.logged : [];
-      const followedOnce = navigations.length === 1 && navigations[0].prevented === true
-        && JSON.stringify(opened) === JSON.stringify([LINKS.doubleClick]) && logged.length === 0
-        && seen.url === HOME && seen.newWindows === 0;
-      if (!followedOnce) {
-        const ok = r.ok === true && navigations.length === 2 && navigations.every((x) => x.url === LINKS.doubleClick);
-        return { ok, detail: { tries } };
-      }
-    }
-    return { ok: false, detail: { inconclusive: 'in three tries the second click never made a navigation of its own', tries } };
-  };
+  // A double-click is one press: doubleClickStep (above), on this window.
+  const doubleClickOneLink = () => doubleClickStep({
+    place: (url) => page('place', { control: 'link', url, mark }),
+    click: (at, clickCount) => realClick(at, 'left', clickCount),
+    samePage: () => page('same-page', { mark, url: HOME }),
+    noRecentInput,
+    sleep,
+    waitUntil,
+    now: () => performance.now(),
+    seen: { navigations, opened: outsideLinks.opened, logged: outsideLinks.logged, inputs },
+    windowUrl: () => wc.getURL(),
+    newWindows: () => newWindows.length,
+  }, { url: LINKS.doubleClick, why: `Plannr: blocked a link to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before`, home: HOME });
 
   // One press opens at most one outside link. A script in the page calls window.open every 25 ms,
   // from 300 ms before until well past USER_INPUT_MS after one real click on a placed outside link.

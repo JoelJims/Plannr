@@ -350,6 +350,112 @@ test('main process: no remote debugging, no inspector, no open port, no network 
   assert.doesNotMatch(preload, /self-test|selfTest/i, 'the preload knows nothing about the self-test');
 });
 
+// The step double-click-opens-one-outside-link (self-test.js doubleClickStep) without Electron: a
+// stand-in window on a clock the test moves, with the real link rules (security.js
+// lockDownContents) and a recorder in place of openExternal. A click sends its button down and up
+// at once, as sendInputEvent does (before-mouse-event, numbered as the step numbers it). The page
+// follows the placed link after the delays (ms) that click's entry in `clicks` lists, one
+// navigation per delay; an empty entry: that click made no navigation. With `planted`, the link
+// rules never see a click's number, as if every click of a run counted (the bug fixed 2026-12-04).
+const DC_HOME = 'app://plannr/home.html';
+const DC_URL = 'https://plannr-selftest.invalid/?double-click-link';
+const DC_WHY = 'Plannr: blocked a link to https://plannr-selftest.invalid, because nobody clicked it just before';
+async function doubleClickRun({ clicks, planted = false }) {
+  const { doubleClickStep } = await importDesktop('self-test.js');
+  const { lockDownContents, USER_INPUT_MS } = await importDesktop('security.js');
+  let t = 100000;
+  let seq = 0;
+  const timers = [];
+  const sleep = async (ms) => {
+    const end = t + ms;
+    for (;;) {
+      timers.sort((a, b) => a.when - b.when || a.seq - b.seq);
+      if (!timers.length || timers[0].when > end) break;
+      const next = timers.shift();
+      t = Math.max(t, next.when);
+      next.fn();
+    }
+    t = end;
+    await Promise.resolve();
+  };
+  const listeners = {};
+  const contents = { on(e, fn) { (listeners[e] = listeners[e] || []).push(fn); }, setWindowOpenHandler() {} };
+  const emit = (e, ...args) => { for (const fn of listeners[e] || []) fn(...args); };
+  const gate = planted
+    ? { on(e, fn) { contents.on(e, e === 'before-mouse-event' ? (ev, m) => fn(ev, { ...m, clickCount: 1 }) : fn); }, setWindowOpenHandler() {} }
+    : contents;
+  const opened = [];
+  const logged = [];
+  lockDownContents(gate, { openExternal: async (u) => { opened.push(u); }, log: (m) => logged.push(m), now: () => t });
+  // runSelfTest's own listeners, set after the link rules', as in the app.
+  const navigations = [];
+  const inputs = [];
+  contents.on('will-navigate', (e) => navigations.push({ url: e.url, prevented: e.defaultPrevented, at: t }));
+  contents.on('before-mouse-event', (_e, m) => inputs.push({ at: t, mouse: m.type, button: m.button, clickCount: m.clickCount }));
+  let link = null;
+  let lastInput = -Infinity;
+  let clickNo = 0;
+  const io = {
+    place: async (url) => { link = url; return { ok: true, detail: { at: { x: 20, y: 20 } } }; },
+    click: (_at, clickCount) => {
+      lastInput = t;
+      for (const type of ['mouseDown', 'mouseUp']) emit('before-mouse-event', {}, { type, button: 'left', x: 20, y: 20, clickCount });
+      const url = link;
+      for (const delay of clicks[clickNo] || []) {
+        timers.push({ when: t + delay, seq: seq++, fn: () => {
+          const e = { url, defaultPrevented: false, preventDefault() { e.defaultPrevented = true; } };
+          emit('will-navigate', e, url);
+        } });
+      }
+      clickNo += 1;
+    },
+    samePage: async () => ({ ok: true, detail: { url: DC_HOME, sameDocument: true } }),
+    noRecentInput: async () => { const left = lastInput + USER_INPUT_MS + 300 - t; if (left > 0) await sleep(left); },
+    sleep,
+    waitUntil: async (check, ms, every = 10) => {
+      const start = t;
+      for (;;) {
+        const v = check();
+        if (v) return v;
+        if (t - start > ms) return null;
+        await sleep(every);
+      }
+    },
+    now: () => t,
+    seen: { navigations, opened, logged, inputs },
+    windowUrl: () => DC_HOME,
+    newWindows: () => 0,
+  };
+  const r = await doubleClickStep(io, { url: DC_URL, why: DC_WHY, home: DC_HOME });
+  await sleep(10000); // anything still on its way arrives
+  return { ...r, opened, logged, navigations, clicksSent: clickNo };
+}
+
+test('self-test double-click step: one try when the double-click opens the link once', async () => {
+  const r = await doubleClickRun({ clicks: [[30], [30]] });
+  assert.equal(r.ok, true, JSON.stringify(r.detail));
+  assert.equal(r.detail.tries.length, 1);
+  assert.equal(r.opened.length, 1);
+  assert.equal(r.logged.length, 1);
+});
+
+test('self-test double-click step: a link the double-click opens twice fails on the first try', async () => {
+  const r = await doubleClickRun({ clicks: [[30], [30]], planted: true });
+  assert.equal(r.ok, false);
+  assert.equal(r.detail.tries.length, 1);
+  assert.equal(r.opened.length, 2, 'the planted link rules opened it twice');
+});
+
+test('self-test double-click step: a try whose second click made no navigation is tried again; three such fail', async () => {
+  const again = await doubleClickRun({ clicks: [[30], [], [30], [30]] });
+  assert.equal(again.ok, true, JSON.stringify(again.detail));
+  assert.equal(again.detail.tries.length, 2);
+  const never = await doubleClickRun({ clicks: [[30], [], [30], [], [30], []] });
+  assert.equal(never.ok, false);
+  assert.equal(never.detail.tries.length, 3);
+  assert.match(never.detail.inconclusive, /in three tries/);
+});
+
 test('self-test page code: only same-origin /api requests and the .invalid address', () => {
   const src = fs.readFileSync(path.join(DESKTOP, 'self-test-page.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
   const urls = [...src.matchAll(/fetch\(\s*([^,)]+)/g)].map((m) => m[1].trim());
