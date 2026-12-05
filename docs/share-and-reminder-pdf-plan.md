@@ -346,6 +346,15 @@ Decided:
   later reminders' shown notifications; an unchanged reminder keeps its. The backup reminder
   (id 201) goes once a backup is made on Data Backup, and when Home finds a backup no longer
   overdue. Never asks for permission; a failed removal changes nothing else. `public/notifications.js`.
+  Keeping an unchanged one needs more than not removing it: the plugin's `schedule()` first removes
+  the shown notification of every id it schedules (`LocalNotificationManager.kt` line 140), and Home
+  scheduled every reminder again after each change and each time it opened, so on the emulator
+  (2026-12-04) a Theme change, and opening Home, also cleared the unchanged reminders. Since then a
+  reminder that is showing and still scheduled exactly as wanted is neither cancelled nor
+  scheduled again (`getDeliveredNotifications`, `getAll` with state SCHEDULED). The one exception:
+  after Android's Alarms & reminders permission for Plannr was allowed or taken away, each
+  reminder's alarm is set again, which removes its notification. The emulator check of this fix is
+  not done yet.
 - **When scheduling the reminders again fails** (owner, 2026-11-29, decision 4), Home says
   "Couldn't update your reminders. Please close Plannr completely and open it again."
 - **A full storage** (owner, 2026-11-29, decision 5) says Plannr has run out of storage space, the

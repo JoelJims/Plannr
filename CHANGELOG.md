@@ -26,7 +26,19 @@ failed on the code before it. Not released.
   already showing (its Send PDF would make the old PDF). Removing a time removes that reminder's
   notification and the later reminders' (the ids are 101–105 by position, so each later reminder
   moves up one), and adding an earlier time removes the later reminders' (each moves down one). A
-  reminder that did not change keeps its notification; a time added at the end removes nothing.
+  reminder that did not change keeps its notification (the next point says how, and the one
+  exception); a time added at the end removes nothing.
+- **Opening Home no longer clears the daily report reminders from the shade.** On Android the
+  plugin's `schedule()` first removes the shown notification of every reminder it schedules
+  (`LocalNotificationManager.kt` line 140 in `@capacitor/local-notifications` 8.3.1), and Home
+  scheduled every reminder again each time it opened and after every change. So, before this, every
+  change, and every time Home opened, also cleared the notifications of reminders that had not
+  changed (found on the emulator on 2026-12-04). Now a reminder that is showing and still
+  scheduled exactly as wanted is neither cancelled nor scheduled again; the others are scheduled
+  again as before. The one exception: once Android's Alarms & reminders permission for Plannr has
+  been allowed or taken away, the next time Home schedules the reminders it sets each one's alarm
+  again, and that removes its notification from the shade (the plugin cannot set an alarm without
+  doing so).
 - The backup reminder (id 201) leaves the shade once a backup is made on Data Backup: the JSON
   backup, the encrypted backup, and the safety backups that record a backup (the Ledger List
   import's and the storage move's). Home also removes it whenever a backup is no longer overdue
@@ -63,7 +75,10 @@ failed on the code before it. Not released.
 - `test/notifications.test.js` (which ids are removed for a change, a removal and an added time;
   the backup reminder; a failed removal; a plain browser), `npm run test:share-settings` (Home, with
   the recording stand-in) and `npm run test:backup-shade` (new, `test-ui/ws5a-backup-shade.js`:
-  the Data Backup paths and Home's backup reminder).
+  the Data Backup paths and Home's backup reminder). Their stand-ins keep the notification shade the
+  way the plugin does on Android: scheduling a reminder again removes its shown notification, and
+  `cancel()` leaves it there. Before, the stand-ins' `schedule()` left the shade alone, so the tests
+  passed while the emulator lost the unchanged reminders' notifications.
 
 ## Merged into `main` — the reminder's Send PDF (branch `ws4-d-remind-send`, pull request #22)
 

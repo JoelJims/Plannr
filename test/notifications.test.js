@@ -19,26 +19,87 @@ const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'notifications.
 // `retained`: an action event the plugin kept from the tap that started the app. The real plugin
 // hands it to the first listener added for that event, from inside addListener (Capacitor's
 // Plugin.addEventListener -> sendRetainedArgumentsForEvent), before addListener returns.
+// `shade`: the ids showing in the notification shade; `store`: the plugin's stored records
+// (id -> { n, cancelled }). The fake does with them what @capacitor/local-notifications 8.3.1 does
+// on Android (android/src/main/kotlin/com/capacitorjs/plugins/localnotifications/):
+// - schedule() first removes the shown notification of EVERY id it schedules
+//   (LocalNotificationManager.kt 135-143: dismissVisibleNotification, 435-437, is
+//   NotificationManager.cancel(id)). A notification with a `schedule` is stored
+//   (NotificationStorage.kt 14-23) and shows when its alarm goes off (fire() here); one without
+//   (the backup reminder) shows at once.
+// - cancel() stops what is to come: a shown one stays in the shade, its record kept and marked
+//   cancelled; any other record is forgotten (LocalNotificationManager.kt 380-398). An empty list
+//   is refused (LocalNotification.kt 210-213).
+// - removeDeliveredNotifications() takes shown ones out of the shade, and forgets a record only
+//   when nothing is left to come (LocalNotificationsPlugin.kt 363-392, 439-444).
+// - getDeliveredNotifications() answers the ids in the shade (LocalNotificationsPlugin.kt 231-240);
+//   getAll({ state: 'SCHEDULED' }) the records still to come, so not a cancelled daily one
+//   (LocalNotificationsPlugin.kt 305-335, LocalNotificationManager.kt 451-454), in the shape
+//   LocalNotification.kt 224-255 builds (no actionTypeId).
+// `display` and `exact` can be changed on the fake afterwards (the user changes a setting).
 function fakePlugin({ display = 'granted', exact = 'denied', retained = null } = {}) {
   const calls = [];
   const listeners = [];
-  return {
+  const shade = new Set();
+  const store = new Map();
+  const plugin = {
     calls,
     listeners,
+    shade,
+    store,
+    display,
+    exact,
+    fire: (id) => { assert.ok(store.has(id) && !store.get(id).cancelled, `${id} is scheduled`); shade.add(id); },
+    shown: () => [...shade].sort((a, b) => a - b),
     registerActionTypes: async (o) => { calls.push(['registerActionTypes', o]); },
-    schedule: async (o) => { calls.push(['schedule', o]); return { notifications: [] }; },
-    cancel: async (o) => { calls.push(['cancel', o]); },
-    checkPermissions: async () => { calls.push(['checkPermissions']); return { display }; },
-    requestPermissions: async () => { calls.push(['requestPermissions']); return { display }; },
-    checkExactNotificationSetting: async () => { calls.push(['checkExactNotificationSetting']); return { exact_alarm: exact }; },
-    changeExactNotificationSetting: async () => { calls.push(['changeExactNotificationSetting']); return { exact_alarm: exact }; },
-    removeDeliveredNotifications: async (o) => { calls.push(['removeDeliveredNotifications', o]); },
+    schedule: async (o) => {
+      calls.push(['schedule', o]);
+      for (const n of o.notifications) {
+        shade.delete(n.id);
+        if (n.schedule) store.set(n.id, { n, cancelled: false }); else { store.delete(n.id); shade.add(n.id); }
+      }
+      return { notifications: o.notifications.map((n) => ({ id: n.id })) };
+    },
+    cancel: async (o) => {
+      calls.push(['cancel', o]);
+      if (!o.notifications.length) throw new Error('Must provide notifications array as notifications option');
+      for (const { id } of o.notifications) {
+        if (shade.has(id) && store.has(id)) store.get(id).cancelled = true; else store.delete(id);
+      }
+    },
+    checkPermissions: async () => { calls.push(['checkPermissions']); return { display: plugin.display }; },
+    requestPermissions: async () => { calls.push(['requestPermissions']); return { display: plugin.display }; },
+    checkExactNotificationSetting: async () => { calls.push(['checkExactNotificationSetting']); return { exact_alarm: plugin.exact }; },
+    changeExactNotificationSetting: async () => { calls.push(['changeExactNotificationSetting']); return { exact_alarm: plugin.exact }; },
+    removeDeliveredNotifications: async (o) => {
+      calls.push(['removeDeliveredNotifications', o]);
+      for (const { id } of o.notifications) {
+        shade.delete(id);
+        if (store.has(id) && store.get(id).cancelled) store.delete(id);
+      }
+    },
+    getDeliveredNotifications: async () => {
+      calls.push(['getDeliveredNotifications']);
+      return { notifications: [...shade].map((id) => ({ id, tag: null, title: 'Plannr' })) };
+    },
+    getAll: async (o) => {
+      calls.push(['getAll', o]);
+      const list = [...store.values()].filter((s) => !(o && o.state === 'SCHEDULED' && s.cancelled));
+      return {
+        notifications: list.map(({ n }) => ({
+          id: n.id, title: n.title, body: n.body,
+          schedule: { on: n.schedule.on, repeats: false, count: 1 },
+          extra: n.extra, isExactNotification: n.isExactNotification !== false, isExactMandatory: false,
+        })),
+      };
+    },
     addListener: (event, cb) => {
       listeners.push({ event, cb });
       if (retained) { const ev = retained; retained = null; cb(ev); }
       return Promise.resolve({ remove: async () => {} });
     },
   };
+  return plugin;
 }
 
 let loads = 0;
@@ -499,4 +560,144 @@ test('decision 3: Data Backup removes the shown backup reminder after every back
   assert.deepStrictEqual(callers, ['public/data-backup.html']);
   assert.strictEqual((page.match(/markBackupExported\(\)/g) || []).length, 2, 'called at the two places above only');
   assert.match(read('public/storage-move-ui.js'), /await saveFile\(/);
+});
+
+// ---- Decision 3 on Android: scheduling a reminder again removes its shown notification ----
+// The plugin's schedule() first removes the shown notification of every id it schedules
+// (LocalNotificationManager.kt line 140), and Home schedules the reminders again after every change
+// and every time it opens (onAppStart). Found on the emulator on 2026-12-04: a Theme change, and a
+// fresh load of Home, took an unchanged reminder's notification out of the shade. So a reminder that
+// is showing, and is still scheduled exactly as wanted, is neither cancelled nor scheduled again.
+// The fake above does what Android does with the shade (fakePlugin).
+
+const stored = (plugin, id) => plugin.store.get(id);
+const since = (plugin, mark, name) => plugin.calls.slice(mark).filter(([c]) => c === name).flatMap(([, o]) => o.notifications.map((n) => n.id));
+const hhmm = (on) => `${String(on.hour).padStart(2, '0')}:${String(on.minute).padStart(2, '0')}`;
+// The daily report reminders still to come: "id time part theme".
+const slots = (plugin) => [...plugin.store.entries()].filter(([id, s]) => id >= 101 && id <= 105 && !s.cancelled)
+  .sort(([a], [b]) => a - b).map(([id, s]) => `${id} ${hhmm(s.n.schedule.on)} ${s.n.extra.part} ${s.n.extra.theme}`);
+const slotsOf = (list) => list.map((r, i) => `${101 + i} ${r.time} ${r.part} ${r.theme}`);
+// Home opened with `list`: the reminders are scheduled (nothing showing yet).
+async function homeWith(list, opts) {
+  const plugin = fakePlugin(opts);
+  const m = await load(plugin);
+  await m.onAppStart(list);
+  assert.deepStrictEqual(slots(plugin), slotsOf(list));
+  return { plugin, m };
+}
+
+test('decision 3 on Android: a PDF or Theme change keeps the other reminders\' notifications in the shade', async () => {
+  const { plugin, m } = await homeWith([A, B, C]);
+  for (const id of [101, 102, 103]) plugin.fire(id);
+  await m.checkBackupReminder(8);
+  assert.deepStrictEqual(plugin.shown(), [101, 102, 103, 201]);
+  const after = [A, { ...B, theme: 'dark' }, C];
+  const mark = plugin.calls.length;
+  // What Home does after the save (public/home.html, the 'change' handler).
+  await m.removeStaleReminders([A, B, C], after);
+  await m.onReminderPdfChanged(after);
+  assert.deepStrictEqual(plugin.shown(), [101, 103, 201], 'only the changed reminder (102) left the shade');
+  assert.deepStrictEqual(since(plugin, mark, 'schedule'), [102], 'only 102 is scheduled again');
+  assert.ok(!since(plugin, mark, 'cancel').some((id) => id === 101 || id === 103), 'the unchanged ones keep their alarms');
+  assert.deepStrictEqual(slots(plugin), slotsOf(after));
+  never(plugin, 'requestPermissions', 'changeExactNotificationSetting');
+});
+
+test('decision 3 on Android: Home opening again keeps a daily reminder that is showing, and schedules the others again as before', async () => {
+  const { plugin, m } = await homeWith([A, B, C]);
+  plugin.fire(103);
+  await m.checkBackupReminder(1);
+  const mark = plugin.calls.length;
+  assert.deepStrictEqual(await m.onAppStart([A, B, C]), { scheduled: true, exact: false });
+  assert.deepStrictEqual(plugin.shown(), [103, 201]);
+  // The ones not showing are scheduled again on every start, as before: that also mends alarms
+  // Android dropped (a force stop drops the alarms and the shown notifications alike).
+  assert.deepStrictEqual(since(plugin, mark, 'schedule'), [101, 102]);
+  assert.ok(!since(plugin, mark, 'cancel').includes(103));
+  assert.deepStrictEqual(slots(plugin), slotsOf([A, B, C]));
+});
+
+test('decision 3 on Android: all five showing and unchanged: opening Home cancels and schedules nothing', async () => {
+  const five = [A, B, C, rem('20:00', 'full', 'light'), rem('22:00', 'pie', 'light')];
+  const { plugin, m } = await homeWith(five, { exact: 'granted' });
+  for (const id of [101, 102, 103, 104, 105]) plugin.fire(id);
+  const mark = plugin.calls.length;
+  assert.deepStrictEqual(await m.onAppStart(five), { scheduled: true, exact: true });
+  assert.deepStrictEqual(plugin.shown(), [101, 102, 103, 104, 105]);
+  // No empty cancel() either: the plugin refuses one (LocalNotification.kt 210-213).
+  assert.deepStrictEqual(since(plugin, mark, 'schedule'), []);
+  assert.deepStrictEqual(since(plugin, mark, 'cancel'), []);
+  assert.deepStrictEqual(slots(plugin), slotsOf(five));
+});
+
+test('decision 3 on Android: removing or adding a time keeps the shown notifications of the reminders that keep their slot', async () => {
+  const cases = [
+    { name: 'the last one removed', before: [A, B, C], after: [A, B], shown: [101, 102], again: [] },
+    { name: 'the middle one removed', before: [A, B, C], after: [A, C], shown: [101], again: [102] },
+    { name: 'the first one removed', before: [A, B, C], after: [B, C], shown: [], again: [101, 102] },
+    { name: 'an earlier time added', before: [A, C], after: [A, B, C], shown: [101], again: [102, 103] },
+    { name: 'a later time added', before: [A, B], after: [A, B, C], shown: [101, 102], again: [103] },
+  ];
+  for (const c of cases) {
+    const { plugin, m } = await homeWith(c.before);
+    c.before.forEach((_, i) => plugin.fire(101 + i));
+    const mark = plugin.calls.length;
+    // What Home does after the save (public/home.html, the add and remove handlers).
+    await m.removeStaleReminders(c.before, c.after);
+    assert.deepStrictEqual(await m.onTimesChanged(c.after), { scheduled: true, exact: false }, c.name);
+    assert.deepStrictEqual(plugin.shown(), c.shown, `${c.name}: still in the shade`);
+    assert.deepStrictEqual(since(plugin, mark, 'schedule'), c.again, `${c.name}: scheduled again`);
+    assert.deepStrictEqual(slots(plugin), slotsOf(c.after), `${c.name}: what is still to come`);
+    never(plugin, 'requestPermissions');
+  }
+});
+
+test('decision 3 on Android: a showing reminder is kept only while it is still scheduled exactly as wanted', async () => {
+  // Notifications were off at one start, which cancelled the reminders (a shown one keeps a record
+  // marked cancelled, so getPending() would still list it). Once they are on again it is scheduled
+  // again, or it would never come again.
+  const { plugin, m } = await homeWith([A]);
+  plugin.fire(101);
+  plugin.display = 'denied';
+  assert.deepStrictEqual(await m.onAppStart([A]), { scheduled: false, reason: 'permission-denied' });
+  assert.deepStrictEqual(slots(plugin), []);
+  plugin.display = 'granted';
+  let mark = plugin.calls.length;
+  await m.onAppStart([A]);
+  assert.deepStrictEqual(since(plugin, mark, 'schedule'), [101]);
+  assert.deepStrictEqual(slots(plugin), slotsOf([A]));
+
+  // Scheduled by a build before the Send PDF button (no part or theme in extra): scheduled again,
+  // so it gets the button.
+  const old = fakePlugin();
+  const o = await load(old);
+  old.store.set(101, { n: { id: 101, title: 'Plannr', body: "Time for today's report.", schedule: { on: { hour: 6, minute: 0 } }, isExactNotification: false, extra: { openTarget: 'overview' } }, cancelled: false });
+  old.fire(101);
+  await o.onAppStart(['06:00']);
+  assert.deepStrictEqual(since(old, 0, 'schedule'), [101]);
+  assert.strictEqual(stored(old, 101).n.actionTypeId, 'daily-report');
+
+  // The one exception: "Alarms & reminders" was allowed (or taken away) since it was scheduled. The
+  // alarm itself has to change, and the plugin cannot change an alarm without removing its shown
+  // notification (schedule() is the only way).
+  const ex = await homeWith([A]);
+  ex.plugin.fire(101);
+  ex.plugin.exact = 'granted';
+  mark = ex.plugin.calls.length;
+  assert.deepStrictEqual(await ex.m.onTimesChanged([A]), { scheduled: true, exact: true }); // Home's "Allow on-time reminders"
+  assert.deepStrictEqual(since(ex.plugin, mark, 'schedule'), [101]);
+  assert.strictEqual(stored(ex.plugin, 101).n.isExactNotification, true);
+  assert.deepStrictEqual(ex.plugin.shown(), []);
+});
+
+test('decision 3 on Android: if the shade or the stored reminders cannot be read, every reminder is scheduled again, as before', async () => {
+  for (const broken of ['getDeliveredNotifications', 'getAll']) {
+    const { plugin, m } = await homeWith([A, B]);
+    plugin.fire(101);
+    plugin[broken] = async () => { throw new Error('not implemented'); };
+    const mark = plugin.calls.length;
+    assert.deepStrictEqual(await m.onAppStart([A, B]), { scheduled: true, exact: false }, broken);
+    assert.deepStrictEqual(since(plugin, mark, 'schedule'), [101, 102], broken);
+    assert.deepStrictEqual(slots(plugin), slotsOf([A, B]), broken);
+  }
 });

@@ -162,10 +162,20 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
     // only /notifications.js is served with its two imports replaced by stand-ins on window.__ln (as
     // test/notifications.test.js does): a native platform, and a LocalNotifications that records its
     // calls and, when told, rejects the next schedule() of the daily report reminders (ids 101-105).
+    // It also keeps the notification shade and the stored reminders the way the plugin does on
+    // Android (@capacitor/local-notifications 8.3.1, as test/notifications.test.js's fakePlugin
+    // explains): schedule() first removes the shown notification of every id it schedules
+    // (LocalNotificationManager.kt 135-143), cancel() leaves a shown one in the shade (380-398), and
+    // removeDeliveredNotifications() removes it. Both outlive a page load, as on the phone
+    // (sessionStorage here). fireAll() shows every daily reminder still to come (its alarm went off).
     {
       const RESCHEDULE_FAILED = "Couldn't update your reminders. Please close Plannr completely and open it again.";
       const ctx = await browser.newContext();
       await ctx.addInitScript(() => {
+        const kept = JSON.parse(sessionStorage.getItem('__lnState') || '{"shade":[],"store":[]}');
+        const shade = new Set(kept.shade);
+        const store = new Map(kept.store);
+        const persist = () => sessionStorage.setItem('__lnState', JSON.stringify({ shade: [...shade], store: [...store] }));
         const calls = [];
         const ln = {
           calls,
@@ -173,14 +183,24 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
           // Decision 3: every removeDeliveredNotifications call's ids, in order; failRemoves rejects the next ones.
           removed: [],
           failRemoves: 0,
+          fireAll() { for (const [id, s] of store) if (id >= 101 && id <= 105 && !s.cancelled) shade.add(id); persist(); },
+          shown() { return [...shade].sort((a, b) => a - b); },
           async removeDeliveredNotifications(o) {
             const ids = o.notifications.map((n) => n.id);
             if (ln.failRemoves > 0) { ln.failRemoves--; calls.push('removeDelivered:rejected'); throw new Error('stand-in removeDeliveredNotifications() failed'); }
             ln.removed.push(ids);
             calls.push('removeDelivered ' + JSON.stringify(ids));
+            for (const id of ids) { shade.delete(id); if (store.has(id) && store.get(id).cancelled) store.delete(id); }
+            persist();
           },
           async registerActionTypes() { calls.push('registerActionTypes'); },
-          async cancel() { calls.push('cancel'); },
+          async cancel(o) {
+            const ids = o.notifications.map((n) => n.id);
+            if (!ids.length) { calls.push('cancel:rejected'); throw new Error('Must provide notifications array as notifications option'); }
+            calls.push('cancel ' + JSON.stringify(ids));
+            for (const id of ids) { if (shade.has(id) && store.has(id)) store.get(id).cancelled = true; else store.delete(id); }
+            persist();
+          },
           async checkPermissions() { calls.push('checkPermissions'); return { display: 'granted' }; },
           async requestPermissions() { calls.push('requestPermissions'); return { display: 'granted' }; },
           async checkExactNotificationSetting() { return { exact_alarm: 'granted' }; },
@@ -189,7 +209,18 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
             const daily = o.notifications.filter((n) => n.id >= 101 && n.id <= 105);
             if (daily.length && ln.failSchedules > 0) { ln.failSchedules--; calls.push('schedule:rejected'); throw new Error('stand-in schedule() failed'); }
             calls.push(daily.length ? 'schedule:daily ' + JSON.stringify(daily.map((n) => n.extra)) : 'schedule:other');
-            return { notifications: [] };
+            for (const n of o.notifications) {
+              shade.delete(n.id);
+              if (n.schedule) store.set(n.id, { n, cancelled: false }); else { store.delete(n.id); shade.add(n.id); }
+            }
+            persist();
+            return { notifications: o.notifications.map((n) => ({ id: n.id })) };
+          },
+          async getDeliveredNotifications() { calls.push('getDeliveredNotifications'); return { notifications: [...shade].map((id) => ({ id })) }; },
+          async getAll(o) {
+            calls.push('getAll');
+            const list = [...store.values()].filter((s) => !(o && o.state === 'SCHEDULED' && s.cancelled));
+            return { notifications: list.map(({ n }) => ({ id: n.id, title: n.title, body: n.body, schedule: { on: n.schedule.on }, extra: n.extra, isExactNotification: n.isExactNotification !== false })) };
           },
           addListener() { return Promise.resolve({ remove: async () => {} }); },
         };
@@ -215,9 +246,23 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
 
       const removedNow = () => p.evaluate(() => window.__ln.LocalNotifications.removed.slice());
       const resetRemoved = () => p.evaluate(() => { window.__ln.LocalNotifications.removed.length = 0; });
+      // The daily report reminders in the shade, and putting every one still to come there.
+      const dailyShown = async () => JSON.stringify((await p.evaluate(() => window.__ln.LocalNotifications.shown())).filter((id) => id >= 101 && id <= 105));
+      const fireAll = () => p.evaluate(() => window.__ln.LocalNotifications.fireAll());
+      // Waits until the stand-in has had no new call for 300 ms (Home has finished scheduling).
+      const settle = async () => {
+        let n = -1;
+        for (let i = 0; i < 40; i++) {
+          const now = await p.evaluate(() => window.__ln.LocalNotifications.calls.length);
+          if (now === n) return;
+          n = now;
+          await p.waitForTimeout(300);
+        }
+      };
 
       await p.evaluate(() => { window.__ln.LocalNotifications.failSchedules = 1; });
       await resetRemoved();
+      await fireAll();
       await clear();
       await row('07:30').locator('select.notif-theme').selectOption('light');
       await p.waitForFunction((t) => document.getElementById('notifMsg').textContent.trim() === t, RESCHEDULE_FAILED, { timeout: 5000 }).catch(() => {});
@@ -229,36 +274,43 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
       // Decision 3: the 7:30 reminder (slot 101) changed, so its notification already in the shade is
       // removed, also when scheduling again fails afterwards; the 6:00 PM one (102) is unchanged and kept.
       await p.waitForFunction(() => window.__ln.LocalNotifications.removed.length > 0, null, { timeout: 5000 }).catch(() => {});
-      check('in the app (decision 3): a reminder\'s Theme changed: its shown notification (101) is removed, the other one kept',
-        JSON.stringify(await removedNow()) === '[[101]]', JSON.stringify(await removedNow()));
+      check('in the app (decision 3): a reminder\'s Theme changed: its shown notification (101) is removed, the other one (102) stays in the shade',
+        JSON.stringify(await removedNow()) === '[[101]]' && await dailyShown() === '[102]', `${JSON.stringify(await removedNow())} / shade ${await dailyShown()}`);
 
       await resetRemoved();
       await clear();
       await row('07:30').locator('select.notif-part').selectOption('pie');
       await p.waitForFunction(() => document.getElementById('notifMsg').textContent.trim() === 'Saved.', null, { timeout: 5000 }).catch(() => {});
+      await settle();
       check('in the app: the next change is still saved and says "Saved."',
         await reminderOf('07:30') === JSON.stringify({ time: '07:30', part: 'pie', theme: 'light' }) && await msgText() === 'Saved.',
         `"${await msgText()}" / ${JSON.stringify(await reminders())}`);
       const lastDaily = (await lnCalls()).filter((c) => c.startsWith('schedule:daily')).pop() || '';
       check('…and the reminders are scheduled again with it', lastDaily.includes('{"openTarget":"overview","part":"pie","theme":"light"}'), lastDaily);
       check('…and its shown notification (101) is removed', JSON.stringify(await removedNow()) === '[[101]]', JSON.stringify(await removedNow()));
+      check('…and the unchanged 6:00 PM one (102) is still in the shade (it is not scheduled again: that would remove it)',
+        await dailyShown() === '[102]' && !lastDaily.includes('"part":"full","theme":"dark"'), `shade ${await dailyShown()} / ${lastDaily}`);
 
       // ---- Decision 3 (the owner, 2026-11-29): which shown reminders a change removes from the shade ----
-      // One action, then its result once Home has scheduled the reminders again (a removal comes
-      // before that): the ids removed, and the message.
+      // One action, with every daily reminder still to come showing first, then its result once Home
+      // has scheduled the reminders again (a removal comes before that): the ids removed, the message
+      // and which daily reminders are still in the shade (scheduling one again would remove it, as on
+      // Android).
       const act = async (fn) => {
+        await fireAll();
         await p.evaluate(() => { const ln = window.__ln.LocalNotifications; ln.removed.length = 0; ln.mark = ln.calls.length; });
         await clear();
         await fn();
-        await p.waitForFunction(() => { const ln = window.__ln.LocalNotifications; return ln.calls.slice(ln.mark).some((c) => c.startsWith('schedule:daily')); }, null, { timeout: 5000 }).catch(() => {});
         await p.waitForFunction(() => document.getElementById('notifMsg').textContent.trim() !== '', null, { timeout: 5000 }).catch(() => {});
-        return { removed: JSON.stringify(await removedNow()), msg: await msgText(), calls: await p.evaluate(() => { const ln = window.__ln.LocalNotifications; return ln.calls.slice(ln.mark); }) };
+        await p.waitForFunction(() => { const ln = window.__ln.LocalNotifications; return ln.calls.slice(ln.mark).some((c) => c.startsWith('cancel ')); }, null, { timeout: 5000 }).catch(() => {});
+        await settle();
+        return { removed: JSON.stringify(await removedNow()), msg: await msgText(), shown: await dailyShown(), calls: await p.evaluate(() => { const ln = window.__ln.LocalNotifications; return ln.calls.slice(ln.mark); }) };
       };
       const listNow = async () => JSON.stringify((await reminders()).map((x) => x.time));
 
       let r = await act(() => row('18:00').locator('select.notif-theme').selectOption('light'));
-      check('in the app (decision 3): the 6:00 PM reminder\'s Theme changed: only 102 is removed; 101 (unchanged) is kept',
-        r.removed === '[[102]]' && r.msg === 'Saved.' && await reminderOf('18:00') === JSON.stringify({ time: '18:00', part: 'full', theme: 'light' }), `${r.removed} / "${r.msg}"`);
+      check('in the app (decision 3): the 6:00 PM reminder\'s Theme changed: only 102 is removed; 101 (unchanged) stays in the shade',
+        r.removed === '[[102]]' && r.shown === '[101]' && r.msg === 'Saved.' && await reminderOf('18:00') === JSON.stringify({ time: '18:00', part: 'full', theme: 'light' }), `${r.removed} / shade ${r.shown} / "${r.msg}"`);
       check('…and nothing asked for permission', !r.calls.includes('requestPermissions'), r.calls.join(', '));
 
       await p.evaluate(() => { window.__ln.LocalNotifications.failRemoves = 1; });
@@ -266,23 +318,34 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
       check('in the app (decision 3): a removal that fails is harmless: the change is saved, says "Saved." and is scheduled',
         r.calls.includes('removeDelivered:rejected') && r.msg === 'Saved.' && r.calls.some((c) => c.startsWith('schedule:daily'))
         && await reminderOf('18:00') === JSON.stringify({ time: '18:00', part: 'table', theme: 'light' }), `${r.calls.join(', ')} / "${r.msg}"`);
+      check('…102\'s old notification still goes (scheduling it again removes it); 101 stays', r.shown === '[101]', `shade ${r.shown}`);
 
       r = await act(() => p.click('#notifList .notif-del[data-time="07:30"]'));
       check('in the app (decision 3): the first reminder deleted: 101 (gone) and 102 (the 6:00 PM one moved to 101) are removed',
-        r.removed === '[[101,102]]' && r.msg === 'Removed.' && await listNow() === '["18:00"]', `${r.removed} / "${r.msg}" / ${await listNow()}`);
+        r.removed === '[[101,102]]' && r.shown === '[]' && r.msg === 'Removed.' && await listNow() === '["18:00"]', `${r.removed} / shade ${r.shown} / "${r.msg}" / ${await listNow()}`);
       check('…and nothing asked for permission', !r.calls.includes('requestPermissions'), r.calls.join(', '));
 
       r = await act(async () => { await p.fill('#notifTimeInput', '07:30'); await p.click('#notifAddBtn'); });
       check('in the app (decision 3): an earlier time added: the 6:00 PM reminder moves to 102, so 101 is removed',
-        r.removed === '[[101]]' && await listNow() === '["07:30","18:00"]', `${r.removed} / "${r.msg}" / ${await listNow()}`);
+        r.removed === '[[101]]' && r.shown === '[]' && await listNow() === '["07:30","18:00"]', `${r.removed} / shade ${r.shown} / "${r.msg}" / ${await listNow()}`);
 
       r = await act(() => p.click('#notifList .notif-del[data-time="18:00"]'));
-      check('in the app (decision 3): the last reminder deleted: only 102 is removed; 101 (unchanged) is kept',
-        r.removed === '[[102]]' && r.msg === 'Removed.' && await listNow() === '["07:30"]', `${r.removed} / "${r.msg}" / ${await listNow()}`);
+      check('in the app (decision 3): the last reminder deleted: only 102 is removed; 101 (unchanged) stays in the shade',
+        r.removed === '[[102]]' && r.shown === '[101]' && r.msg === 'Removed.' && await listNow() === '["07:30"]', `${r.removed} / shade ${r.shown} / "${r.msg}" / ${await listNow()}`);
 
       r = await act(async () => { await p.fill('#notifTimeInput', '18:00'); await p.click('#notifAddBtn'); });
-      check('in the app (decision 3): a later time added at the end: nothing is removed',
-        r.removed === '[]' && !r.calls.some((c) => c.startsWith('removeDelivered')) && await listNow() === '["07:30","18:00"]', `${r.removed} / ${r.calls.join(', ')} / ${await listNow()}`);
+      check('in the app (decision 3): a later time added at the end: nothing is removed; 101 stays in the shade',
+        r.removed === '[]' && r.shown === '[101]' && !r.calls.some((c) => c.startsWith('removeDelivered')) && await listNow() === '["07:30","18:00"]', `${r.removed} / shade ${r.shown} / ${r.calls.join(', ')} / ${await listNow()}`);
+
+      // Opening Home again (a reload, or coming from another page) with both reminders showing: both
+      // stay in the shade. Before, every load of Home scheduled them again, which removed them.
+      await fireAll();
+      await p.reload({ waitUntil: 'networkidle' });
+      await p.waitForFunction(() => window.__ln.LocalNotifications.calls.some((c) => c.startsWith('cancel [10')), null, { timeout: 5000 }).catch(() => {});
+      await settle();
+      const reload = await lnCalls();
+      check('in the app (decision 3): opening Home again keeps both reminders\' notifications in the shade, and schedules neither again',
+        await dailyShown() === '[101,102]' && !reload.some((c) => c.startsWith('schedule:daily')), `shade ${await dailyShown()} / ${reload.join(', ')}`);
       check('in the app: no page errors (no unhandled rejection)', errs.length === 0, errs.join(' | '));
       await ctx.close();
     }
