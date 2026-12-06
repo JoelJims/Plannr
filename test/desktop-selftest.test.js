@@ -20,17 +20,25 @@ const importDesktop = (name) => import(pathToFileURL(path.join(DESKTOP, name)).h
 // Like Electron, a new window's contents go to the app's 'web-contents-created' handlers. With
 // T_LINK set, the page "clicks" a link to T_LINK once the first page has loaded: the stand-in calls
 // the will-navigate handlers and records whether the navigation was stopped, and shell.openExternal
-// records what it was asked to open.
+// records what it was asked to open. dialog.showMessageBox records which window it was given (by
+// id) and its options, and answers with the button number in T_ANSWER (default 0).
 const FAKE_ELECTRON = `
 import fs from 'node:fs';
 const rec = { setPath: [], windows: [], loaded: [], executed: 0, handlers: [], commandLine: [], exitCode: null,
-  navigations: [], shellOpened: [] };
+  navigations: [], shellOpened: [], dialogs: [] };
 const save = () => fs.writeFileSync(process.env.T_RECORD, JSON.stringify(rec));
 let userData = process.env.T_DEFAULT_USERDATA;
 const appHandlers = {};
+const windowOf = new Map();
 save();
 export const shell = {
   async openExternal(url) { rec.shellOpened.push(url); save(); },
+};
+export const dialog = {
+  async showMessageBox(window, options) {
+    rec.dialogs.push({ window: window && window.id, options }); save();
+    return { response: Number(process.env.T_ANSWER || 0), checkboxChecked: false };
+  },
 };
 export const app = {
   setPath(k, v) { rec.setPath.push([k, v]); if (k === 'userData') userData = v; save(); },
@@ -54,6 +62,7 @@ export const session = { defaultSession: {
 export class BrowserWindow {
   constructor(options) {
     rec.windows.push(options); save();
+    this.id = rec.windows.length;
     const contentsHandlers = {};
     this.webContents = {
       executeJavaScript: async () => { rec.executed += 1; save(); return undefined; },
@@ -63,9 +72,11 @@ export class BrowserWindow {
       once() {}, setWindowOpenHandler() {},
     };
     this.contentsHandlers = contentsHandlers;
+    windowOf.set(this.webContents, this);
     for (const fn of appHandlers['web-contents-created'] || []) fn({}, this.webContents);
   }
-  once() {} show() {} isMinimized() { return false; } focus() {} restore() {}
+  static fromWebContents(contents) { return windowOf.get(contents) || null; }
+  once() {} show() {} isMinimized() { return false; } focus() {} restore() {} isDestroyed() { return false; }
   async loadURL(u) {
     rec.loaded.push(u); save();
     if (process.env.T_LINK && rec.navigations.length === 0) {
@@ -80,12 +91,13 @@ export class BrowserWindow {
       const event = { url, defaultPrevented: false, preventDefault() { event.defaultPrevented = true; } };
       for (const fn of this.contentsHandlers['will-navigate'] || []) fn(event, url);
       await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
       rec.navigations.push({ url, prevented: event.defaultPrevented }); save();
     }
   }
   static getAllWindows() { return []; }
 }
-export default { app, protocol, session, BrowserWindow, shell };
+export default { app, protocol, session, BrowserWindow, shell, dialog };
 `;
 
 function hookFiles(dir) {
@@ -105,8 +117,8 @@ registerHooks({ resolve(specifier, context, next) {
 
 // One main.js run under the fake electron. `userData` = PLANNR_DESKTOP_USERDATA (undefined = unset).
 // `link`: a link the page follows once the first page has loaded (see FAKE_ELECTRON), after a click,
-// or with `noClick`, without one.
-function runMain({ args = [], userData, link, noClick = false } = {}) {
+// or with `noClick`, without one. `answer`: the button the dialog answers with (0 Open, 1 Cancel).
+function runMain({ args = [], userData, link, noClick = false, answer } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plannr-desktop-main-'));
   const register = hookFiles(dir);
   const record = path.join(dir, 'record.json');
@@ -116,9 +128,11 @@ function runMain({ args = [], userData, link, noClick = false } = {}) {
   delete env.PLANNR_DESKTOP_USERDATA;
   delete env.T_LINK;
   delete env.T_NO_CLICK;
+  delete env.T_ANSWER;
   if (userData !== undefined) env.PLANNR_DESKTOP_USERDATA = userData;
   if (link !== undefined) env.T_LINK = link;
   if (noClick) env.T_NO_CLICK = '1';
+  if (answer !== undefined) env.T_ANSWER = String(answer);
   const r = spawnSync(process.execPath, ['--import', pathToFileURL(register).href, path.join(DESKTOP, 'main.js'), ...args],
     { env, encoding: 'utf8', cwd: ROOT, timeout: 60000 });
   const rec = JSON.parse(fs.readFileSync(record, 'utf8'));
@@ -234,34 +248,78 @@ test('main.js: the self-test opens the same window with the same security option
   }
 });
 
-test('main.js: an https link goes to the system browser (shell.openExternal); an own page opens in the app', () => {
+// The question main.js asks before an http(s) link goes to the system browser (the owner's
+// decision, 2026-12-06), as dialog.showMessageBox gets it: on the app's window (id 1), the owner's
+// words, Open or Cancel, Cancel the default and the answer to Escape and closing.
+const QUESTION_FOR_HELP = {
+  type: 'question',
+  message: 'Open this link in your browser?',
+  detail: 'https://example.com/help',
+  buttons: ['Open', 'Cancel'],
+  defaultId: 1,
+  cancelId: 1,
+  noLink: true,
+};
+
+test('main.js: an https link is asked about in a dialog on the window first; Open hands it to shell.openExternal; an own page opens in the app', async () => {
+  const { openQuestion } = await importDesktop('security.js');
+  assert.deepEqual(openQuestion('https://example.com/help?q=secret'), QUESTION_FOR_HELP, 'main.js shows openQuestion(url)');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plannr-desktop-ud-'));
-  const outside = runMain({ userData: path.join(tmp, 'outside'), link: 'https://example.com/help' });
+  const outside = runMain({ userData: path.join(tmp, 'outside'), link: 'https://example.com/help?q=secret' });
   const own = runMain({ userData: path.join(tmp, 'own'), link: 'app://plannr/cash-flow.html' });
   const blocked = runMain({ userData: path.join(tmp, 'blocked'), link: 'mailto:someone@example.com' });
   try {
-    assert.deepEqual(outside.rec.navigations, [{ url: 'https://example.com/help', prevented: true }], 'the https link does not load in the window');
-    assert.deepEqual(outside.rec.shellOpened, ['https://example.com/help'], 'shell.openExternal opens it in the system browser');
+    assert.deepEqual(outside.rec.navigations, [{ url: 'https://example.com/help?q=secret', prevented: true }], 'the https link does not load in the window');
+    assert.deepEqual(outside.rec.dialogs, [{ window: 1, options: QUESTION_FOR_HELP }], 'one dialog, on the app window, with the exact question');
+    assert.deepEqual(outside.rec.shellOpened, ['https://example.com/help?q=secret'], 'Open: shell.openExternal opens it in the system browser, exactly as given');
     assert.deepEqual(own.rec.navigations, [{ url: 'app://plannr/cash-flow.html', prevented: false }], 'the own page opens in the window');
     assert.deepEqual(own.rec.shellOpened, []);
+    assert.deepEqual(own.rec.dialogs, [], 'an own page is never asked about');
     assert.deepEqual(blocked.rec.navigations, [{ url: 'mailto:someone@example.com', prevented: true }]);
     assert.deepEqual(blocked.rec.shellOpened, [], 'a mailto: link is blocked, not handed to the system');
+    assert.deepEqual(blocked.rec.dialogs, [], 'a blocked link is never asked about');
   } finally {
     for (const r of [outside, own, blocked]) fs.rmSync(r.dir, { recursive: true, force: true });
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('main.js: an https link nobody clicked is stopped and logged, not handed to shell.openExternal', () => {
+test('main.js: Cancel (also Escape or closing the dialog: cancelId) opens nothing and logs one line; only button 0 is Open', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plannr-desktop-ud-'));
-  const noClick = runMain({ userData: path.join(tmp, 'no-click'), link: 'https://example.com/help?q=secret', noClick: true });
+  const runs = [1, 2, -1].map((answer) => runMain({ userData: path.join(tmp, `answer-${answer}`), link: 'https://example.com/help?q=secret', answer }));
   try {
-    assert.deepEqual(noClick.rec.navigations, [{ url: 'https://example.com/help?q=secret', prevented: true }], 'it does not load in the window');
-    assert.deepEqual(noClick.rec.shellOpened, [], 'shell.openExternal is not called without a click');
-    assert.match(noClick.stderr, /Plannr: blocked a link to https:\/\/example\.com, because nobody clicked it just before/, noClick.stderr);
-    assert.doesNotMatch(noClick.stderr, /help|secret/, 'the log names the scheme and host only');
+    for (const r of runs) {
+      assert.deepEqual(r.rec.navigations, [{ url: 'https://example.com/help?q=secret', prevented: true }]);
+      assert.deepEqual(r.rec.dialogs, [{ window: 1, options: QUESTION_FOR_HELP }]);
+      assert.deepEqual(r.rec.shellOpened, [], 'not Open: shell.openExternal is never called');
+      assert.match(r.stderr, /Plannr: did not open a link to https:\/\/example\.com, because the person chose Cancel\./, r.stderr);
+      assert.doesNotMatch(r.stderr, /help|secret/, 'the log names the scheme and host only');
+    }
   } finally {
-    fs.rmSync(noClick.dir, { recursive: true, force: true });
+    for (const r of runs) fs.rmSync(r.dir, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// The 1 s rule is gone (2026-12-06): an https link the page follows with nobody clicking (a script,
+// a <meta refresh>) is asked about too, and opens only on Open. Until then it was stopped and logged
+// "because nobody clicked it just before", without a question.
+test('main.js: an https link nobody clicked is asked about too; Cancel opens nothing, Open hands it to shell.openExternal', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plannr-desktop-ud-'));
+  const cancel = runMain({ userData: path.join(tmp, 'no-click-cancel'), link: 'https://example.com/help?q=secret', noClick: true, answer: 1 });
+  const open = runMain({ userData: path.join(tmp, 'no-click-open'), link: 'https://example.com/help?q=secret', noClick: true, answer: 0 });
+  try {
+    for (const r of [cancel, open]) {
+      assert.deepEqual(r.rec.navigations, [{ url: 'https://example.com/help?q=secret', prevented: true }], 'it does not load in the window');
+      assert.deepEqual(r.rec.dialogs, [{ window: 1, options: QUESTION_FOR_HELP }], 'asked about, with nobody clicking');
+      assert.doesNotMatch(r.stderr, /nobody clicked/);
+    }
+    assert.deepEqual(cancel.rec.shellOpened, [], 'Cancel: shell.openExternal is not called');
+    assert.match(cancel.stderr, /Plannr: did not open a link to https:\/\/example\.com, because the person chose Cancel\./, cancel.stderr);
+    assert.doesNotMatch(cancel.stderr, /help|secret/, 'the log names the scheme and host only');
+    assert.deepEqual(open.rec.shellOpened, ['https://example.com/help?q=secret'], 'Open: shell.openExternal opens it');
+  } finally {
+    for (const r of [cancel, open]) fs.rmSync(r.dir, { recursive: true, force: true });
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
@@ -293,13 +351,14 @@ test('main.js: a blocked link is logged with why (stderr), naming only its schem
   assert.deepEqual(recorder.logged, ['Plannr: blocked a link to mailto: (will-navigate): mailto: addresses are never opened']);
 });
 
-test('main.js: in self-test mode an outside link goes to a recorder, never to shell.openExternal', async () => {
+test('main.js: in self-test mode an outside link goes to a recorder, never to shell.openExternal, and no real dialog shows', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plannr-desktop-ud-'));
   const self = runMain({ args: ['--self-test=write'], userData: path.join(tmp, 'self'), link: 'https://example.com/help' });
   try {
     assert.equal(self.lines.length, 1, `the self-test ran: ${self.stdout} ${self.stderr}`);
     assert.deepEqual(self.rec.navigations, [{ url: 'https://example.com/help', prevented: true }], 'the link does not load in the window');
     assert.deepEqual(self.rec.shellOpened, [], 'no real browser opens during a self-test');
+    assert.deepEqual(self.rec.dialogs, [], 'no real dialog shows during a self-test');
   } finally {
     fs.rmSync(self.dir, { recursive: true, force: true });
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -313,6 +372,18 @@ test('main.js: in self-test mode an outside link goes to a recorder, never to sh
   assert.equal(typeof answer.then, 'function');
   await answer;
   assert.deepEqual(recorder.opened, ['https://plannr-selftest.invalid/?link']);
+  // It stands in for the question too: it keeps each question as the dialog would show it, with
+  // when it was asked and answered, and answers Open (true) at once.
+  assert.deepEqual(recorder.questions, []);
+  const asked = recorder.confirm('https://plannr-selftest.invalid/?link&x=1');
+  assert.equal(typeof asked.then, 'function');
+  assert.equal(await asked, true);
+  assert.equal(recorder.questions.length, 1);
+  const [q] = recorder.questions;
+  assert.deepEqual({ url: q.url, message: q.message, detail: q.detail, buttons: q.buttons, answer: q.answer },
+    { url: 'https://plannr-selftest.invalid/?link&x=1', message: 'Open this link in your browser?', detail: 'https://plannr-selftest.invalid/', buttons: ['Open', 'Cancel'], answer: 'Open' });
+  assert.equal(typeof q.at, 'number');
+  assert.ok(q.answeredAt >= q.at, 'answered after it was asked');
 });
 
 test('self-test redirect: one own address redirects to the .invalid address; main.js serves it only in self-test mode', async () => {
@@ -352,17 +423,19 @@ test('main process: no remote debugging, no inspector, no open port, no network 
 
 // The step double-click-opens-one-outside-link (self-test.js doubleClickStep) without Electron: a
 // stand-in window on a clock the test moves, with the real link rules (security.js
-// lockDownContents) and a recorder in place of openExternal. A click sends its button down and up
-// at once, as sendInputEvent does (before-mouse-event, numbered as the step numbers it). The page
-// follows the placed link after the delays (ms) that click's entry in `clicks` lists, one
-// navigation per delay; an empty entry: that click made no navigation. With `planted`, the link
-// rules never see a click's number, as if every click of a run counted (the bug fixed 2026-12-04).
+// lockDownContents), a recorder in place of openExternal, and in place of the dialog a recorder that
+// answers Open at once, as the self-test's does. A click sends its button down and up at once, as
+// sendInputEvent does (before-mouse-event, numbered as the step numbers it). The page follows the
+// placed link after the delays (ms) that click's entry in `clicks` lists, one navigation per delay;
+// an empty entry: that click made no navigation. With `planted`, the link rules never see a click's
+// number, as if every click of a run were a new press (the bug fixed 2026-12-04).
 const DC_HOME = 'app://plannr/home.html';
 const DC_URL = 'https://plannr-selftest.invalid/?double-click-link';
-const DC_WHY = 'Plannr: blocked a link to https://plannr-selftest.invalid, because nobody clicked it just before';
+const DC_WHY = 'Plannr: blocked a link to https://plannr-selftest.invalid, because a double-click, triple-click or held Enter asks only once';
+const DC_QUIET_MS = 1300; // self-test.js QUIET_MS
 async function doubleClickRun({ clicks, planted = false }) {
   const { doubleClickStep } = await importDesktop('self-test.js');
-  const { lockDownContents, USER_INPUT_MS } = await importDesktop('security.js');
+  const { lockDownContents } = await importDesktop('security.js');
   let t = 100000;
   let seq = 0;
   const timers = [];
@@ -386,7 +459,9 @@ async function doubleClickRun({ clicks, planted = false }) {
     : contents;
   const opened = [];
   const logged = [];
-  lockDownContents(gate, { openExternal: async (u) => { opened.push(u); }, log: (m) => logged.push(m), now: () => t });
+  const questions = [];
+  const confirmOpen = async (u) => { questions.push({ url: u, at: t, answeredAt: t }); return true; };
+  lockDownContents(gate, { openExternal: async (u) => { opened.push(u); }, confirmOpen, log: (m) => logged.push(m) });
   // runSelfTest's own listeners, set after the link rules', as in the app.
   const navigations = [];
   const inputs = [];
@@ -410,7 +485,7 @@ async function doubleClickRun({ clicks, planted = false }) {
       clickNo += 1;
     },
     samePage: async () => ({ ok: true, detail: { url: DC_HOME, sameDocument: true } }),
-    noRecentInput: async () => { const left = lastInput + USER_INPUT_MS + 300 - t; if (left > 0) await sleep(left); },
+    noRecentInput: async () => { const left = lastInput + DC_QUIET_MS - t; if (left > 0) await sleep(left); },
     sleep,
     waitUntil: async (check, ms, every = 10) => {
       const start = t;
@@ -422,28 +497,67 @@ async function doubleClickRun({ clicks, planted = false }) {
       }
     },
     now: () => t,
-    seen: { navigations, opened, logged, inputs },
+    seen: { navigations, opened, logged, inputs, questions },
     windowUrl: () => DC_HOME,
     newWindows: () => 0,
   };
   const r = await doubleClickStep(io, { url: DC_URL, why: DC_WHY, home: DC_HOME });
   await sleep(10000); // anything still on its way arrives
-  return { ...r, opened, logged, navigations, clicksSent: clickNo };
+  return { ...r, opened, logged, navigations, questions, clicksSent: clickNo };
 }
 
-test('self-test double-click step: one try when the double-click opens the link once', async () => {
+test('self-test double-click step: one try when the double-click asks once and opens the link once', async () => {
   const r = await doubleClickRun({ clicks: [[30], [30]] });
   assert.equal(r.ok, true, JSON.stringify(r.detail));
   assert.equal(r.detail.tries.length, 1);
+  assert.equal(r.questions.length, 1);
   assert.equal(r.opened.length, 1);
   assert.equal(r.logged.length, 1);
 });
 
-test('self-test double-click step: a link the double-click opens twice fails on the first try', async () => {
+test('self-test double-click step: a link the double-click asks about and opens twice fails on the first try', async () => {
   const r = await doubleClickRun({ clicks: [[30], [30]], planted: true });
   assert.equal(r.ok, false);
   assert.equal(r.detail.tries.length, 1);
+  assert.equal(r.questions.length, 2, 'the planted link rules asked twice');
   assert.equal(r.opened.length, 2, 'the planted link rules opened it twice');
+});
+
+// The question still open when the second click's navigation comes: then one question at a time
+// stops it, whatever the double-click rule does, so the try proves nothing and is tried again. Here
+// the stand-in dialog of the first try is answered only 600 ms after it was asked.
+test('self-test double-click step: a try whose second navigation came while its question was open is tried again', async () => {
+  const { doubleClickStep } = await importDesktop('self-test.js');
+  const seen = { navigations: [], opened: [], logged: [], inputs: [], questions: [] };
+  let t = 0;
+  let tryNo = 0;
+  const io = {
+    place: async () => ({ ok: true, detail: { at: { x: 1, y: 1 } } }),
+    click: (_at, clickCount) => {
+      if (clickCount === 1) tryNo += 1;
+      const address = `${DC_URL}&try=${tryNo}`;
+      seen.navigations.push({ url: address, prevented: true, at: t + 30 });
+      if (clickCount === 1) {
+        seen.questions.push({ url: address, at: t + 30, answeredAt: t + 30 + (tryNo === 1 ? 600 : 0) });
+        seen.opened.push(address);
+      } else {
+        seen.logged.push(`${DC_WHY}.`);
+      }
+    },
+    samePage: async () => ({ ok: true, detail: {} }),
+    noRecentInput: async () => {},
+    sleep: async (ms) => { t += ms; },
+    waitUntil: async (check) => check() || null,
+    now: () => t,
+    seen,
+    windowUrl: () => DC_HOME,
+    newWindows: () => 0,
+  };
+  const r = await doubleClickStep(io, { url: DC_URL, why: DC_WHY, home: DC_HOME });
+  assert.equal(r.ok, true, JSON.stringify(r.detail));
+  assert.equal(r.detail.tries.length, 2);
+  assert.equal(r.detail.tries[0].verdict, 'inconclusive');
+  assert.match(r.detail.tries[0].reason, /before its question was answered/);
 });
 
 test('self-test double-click step: a try whose second click made no navigation is tried again; three such fail', async () => {
@@ -456,35 +570,46 @@ test('self-test double-click step: a try whose second click made no navigation i
   assert.match(never.detail.inconclusive, /in three tries/);
 });
 
-// 2026-12-05 review: a try's late navigation must never count as a later try's. Try 1's second
-// click navigates 1.6 s late (after try 1 has looked); try 2's first click is slow (its navigation
-// 250 ms after it) and its second click makes no navigation (the page merged the two). With the
-// link rules planted to count every click of a run, the step passed on try 2: try 1's late
-// navigation, stopped and logged during try 2, was taken for try 2's second click. Neither try
-// shows anything (try 1's second click came too late for any rule to open it, try 2's never came),
-// so the third, an ordinary double-click, must decide: it opens the planted link twice.
-test("self-test double-click step: a try's late navigation is never counted as a later try's", async () => {
+// 2026-12-05 review: a try's late navigation must never count as a later try's. Until 2026-12-06 a
+// second navigation 1.6 s late proved nothing (no rule would open it after the 1 s window), so the
+// step tried again, and every try clicks its own address so the late one could not be taken for the
+// next try's. With the question there is no time window: a second navigation 1.6 s late still shows
+// what the double-click rule does, so the first try decides (the planted rules ask again and open
+// the link twice). A second navigation later than the try waits for (5 s) proves nothing, and when
+// it then comes during the next try, it fails that try: it is never counted as that try's.
+test("self-test double-click step: a late second navigation decides its own try, and is never counted as a later try's", async () => {
   const clicks = [[30], [1600], [250], [], [30], [30]];
   const planted = await doubleClickRun({ clicks, planted: true });
   assert.equal(planted.ok, false, `the planted link rules must fail: ${JSON.stringify(planted.detail)}`);
-  assert.equal(planted.detail.tries.length, 3);
+  assert.equal(planted.detail.tries.length, 1);
+  assert.match(planted.detail.tries[0].reason, /recorded more than once/);
   const fine = await doubleClickRun({ clicks });
   assert.equal(fine.ok, true, JSON.stringify(fine.detail));
-  assert.equal(fine.detail.tries.length, 3);
-  assert.deepEqual(fine.detail.tries.map((x) => x.address), [1, 2, 3].map((n) => `${DC_URL}&try=${n}`), 'each try clicks its own address');
+  assert.equal(fine.detail.tries.length, 1);
+
+  const later = [[30], [5600], [30], [30], [30], [30]];
+  for (const run of [await doubleClickRun({ clicks: later }), await doubleClickRun({ clicks: later, planted: true })]) {
+    assert.equal(run.ok, false, JSON.stringify(run.detail));
+    assert.equal(run.detail.tries.length, 2);
+    assert.match(run.detail.tries[0].reason, /did not reach the link rules within 5 s/);
+    assert.match(run.detail.tries[1].reason, /a navigation to an address other than this try's came during it/);
+    assert.deepEqual(run.detail.tries.map((x) => x.address), [1, 2].map((n) => `${DC_URL}&try=${n}`), 'each try clicks its own address');
+  }
 });
 
-// A double-click proves something only if the first click's navigation reached the link rules
-// before the second click was sent: otherwise the second click's press may be the one its
-// navigation uses up, as when every click counted. The planted rules passed such a try.
-test('self-test double-click step: a try whose first navigation came after the second click is tried again', async () => {
+// Until 2026-12-06 a try whose first navigation came after its second click proved nothing: the
+// second click's press could have been the one that navigation used up. With the question it
+// decides: the double-click rule holds whichever navigation comes first, and the planted rules ask
+// again (the second click starts a new run) and open the link twice.
+test('self-test double-click step: a try whose first navigation came after the second click still decides', async () => {
   const clicks = [[500], [30], [30], [30]];
   const planted = await doubleClickRun({ clicks, planted: true });
   assert.equal(planted.ok, false, `the planted link rules must fail: ${JSON.stringify(planted.detail)}`);
-  assert.equal(planted.detail.tries.length, 2);
+  assert.equal(planted.detail.tries.length, 1);
   const fine = await doubleClickRun({ clicks });
   assert.equal(fine.ok, true, JSON.stringify(fine.detail));
-  assert.equal(fine.detail.tries.length, 2);
+  assert.equal(fine.detail.tries.length, 1);
+  assert.equal(fine.detail.tries[0].firstNavigationBeforeSecondClick, false);
 });
 
 // Anything that reaches the link rules after the last try has looked (here a second navigation of

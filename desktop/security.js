@@ -30,8 +30,8 @@ export const allowRequest = (url) => typeof url === 'string' && url.startsWith('
 // Where a link may go (the owner's decision, 2026-11-28; desktop/README.md, "Links"):
 //   'app'      Plannr's own pages (app://plannr/...) open in the app window;
 //   'external' http and https links open in the system browser, never inside the app (from
-//              will-navigate and window.open only right after a person's click, and one per
-//              click: lockDownContents);
+//              will-navigate and window.open only, and only after the person answers Open to
+//              "Open this link in your browser?": lockDownContents);
 //   'block'    everything else: file:, javascript:, data:, blob:, mailto:, tel:, ftp:, ws:, any
 //              other scheme, another app: host (app://plannr.evil/, app://other/) and anything that
 //              is not a valid absolute URL.
@@ -65,60 +65,87 @@ export function describeUrl(url) {
   return u.host ? `${u.protocol}//${u.host}` : u.protocol;
 }
 
-// Outside links nobody clicked. Electron 45's navigation events and window-open details do not say
-// whether a person started them (electron.d.ts: WebContentsWillNavigateEventParams, HandlerDetails),
-// but the main process sees real input before the page acts on it: 'before-mouse-event' and
-// 'before-input-event' on the window's contents. A page's own script or markup (location.href,
-// el.click(), form.submit(), window.open, a <meta refresh>) makes no such input. So an http(s)
-// address from will-navigate or window.open opens in the system browser only if a real click (left
-// or middle button up; of a double-click, its first click only), Enter or Space came at most
-// USER_INPUT_MS before it, and only the first such address after that press: opening it uses the
-// press up. Every other one is stopped and logged. This is a heuristic: a script that runs within
-// that time after a real click (or markup that a click makes the page show) can still get its one
-// address through.
-/** How long after a real click, Enter or Space an http(s) link may still open outside, in ms. */
-export const USER_INPUT_MS = 1000;
-const NOBODY_CLICKED = 'nobody clicked it just before (a page or a script started it), so it is not opened in the system browser';
-// One press counts once (checked in a real Electron 45 window, 2026-11-29): a click counts on its
-// button up (the page acts on the click after it), never its button down. A double-click or
-// triple-click is one press: Chromium numbers the clicks of a quick run on one spot (clickCount 1,
-// 2, 3 on the button down), and only the first click of the run counts (2026-12-04: when every
-// click counted, an ordinary double-click opened the same link twice). The button up usually has
-// its button down's number, but when the pointer moved out of the system's double-click square
-// (about 2 px each way) while the button was down, Chromium sends that button up with clickCount 0,
-// and the page still gets the second click (2026-12-05, mouse messages posted to a real Electron 45
-// window: a double-click whose second click moved 3 px while held opened the link twice). So a
-// button up counts only if neither it nor the button down that started it is numbered above 1. A
-// button up that gives no clickCount, or 0, counts as a first click when its button down did not
-// say 2 or more, or when no button down was seen. Enter counts on its key down only (a focused link
-// follows, a form sends, on Enter's key down; its key up comes a moment later from a real keyboard,
-// and counting it too let one Enter open two addresses). Space counts on its key up only (a focused
-// button presses on Space's key up). A key the system repeats while it is held down (isAutoRepeat)
-// never counts. Electron reports a raw key down as 'keyDown'.
+// The question before an http(s) link goes to the system browser (the owner's decision, 2026-12-06:
+// "Replace the 1-second rule with a confirmation dialog"). main.js shows it with Electron's
+// dialog.showMessageBox(window, openQuestion(url)). Button 0 is Open. Cancel is the default button
+// (defaultId) and the answer when the dialog is closed or Escape is pressed (cancelId), so Enter on
+// the default, Escape and closing the dialog all mean Cancel.
+/** The question's text, word for word. */
+export const OPEN_QUESTION = 'Open this link in your browser?';
+/** The longest address the question shows, in characters; a longer one is cut and ends in "…". */
+export const QUESTION_ADDRESS_MAX = 200;
+/**
+ * The options for dialog.showMessageBox. The detail is where the link goes, so the person can judge
+ * it: the scheme, the host (with any port; a name in other letters in Chromium's xn-- spelling, so
+ * look-alike letters show) and the path. Never the query or fragment: they can be long, and hold a
+ * password or personal data.
+ */
+export function openQuestion(url) {
+  let shown;
+  try {
+    const u = new URL(url);
+    shown = `${u.protocol}//${u.host}${u.pathname}`;
+  } catch {
+    shown = '(not a valid address)';
+  }
+  if (shown.length > QUESTION_ADDRESS_MAX) shown = `${shown.slice(0, QUESTION_ADDRESS_MAX - 1)}…`;
+  return { type: 'question', message: OPEN_QUESTION, detail: shown, buttons: ['Open', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true };
+}
+
+// Why an http(s) address is not opened (lockDownContents's log lines).
+const ONE_AT_A_TIME = 'only one question is asked at a time';
+const RUN_ASKED = 'a double-click, triple-click or held Enter asks only once';
+const CANCELLED = 'the person chose Cancel';
+const NOT_ASKED = 'the question could not be asked';
+const GONE = 'the window is gone';
+
+// A double-click asks once (the owner's decision, 2026-12-06: "Keep the double-click protection").
+// Electron 45's navigation events and window-open details do not say which click, if any, started
+// them (electron.d.ts: WebContentsWillNavigateEventParams, HandlerDetails), but the main process
+// sees real input before the page acts on it: 'before-mouse-event' and 'before-input-event' on the
+// window's contents. A press is a click (left or middle button up), Enter (key down) or Space (key
+// up). A double-click or triple-click is one press with later clicks: Chromium numbers the clicks of
+// a quick run on one spot (clickCount 1, 2, 3 on the button down), and a link double-clicked is
+// followed once per click (2026-12-04: an ordinary double-click opened the same link twice). The
+// button up usually has its button down's number, but when the pointer moved out of the system's
+// double-click square (about 2 px each way) while the button was down, Chromium sends that button
+// up with clickCount 0, and the page still gets the second click (2026-12-05, mouse messages posted
+// to a real Electron 45 window). So a button up is a later click if it or the button down that
+// started it is numbered above 1; otherwise (also with no clickCount, or 0, after a first button
+// down or none) it is a new first click. Enter counts on its key down (a focused link follows, a
+// form sends, on Enter's key down); the key downs the system repeats while Enter is held
+// (isAutoRepeat) are later presses of the same run, since a held Enter follows a focused link again
+// on each. Space counts on its key up (a focused button presses on it). Electron reports a raw key
+// down as 'keyDown'.
 const isRunClick = (mouse) => mouse.clickCount > 1;
-// -> (mouse event) => whether it is a click that counts. It keeps, per button, whether that button's
-// last button down was a later click of a run, until its button up.
+// -> (mouse event) => 'first' (a new press), 'later' (a later click of a run) or null (no click).
+// It keeps, per button, whether that button's last button down was a later click of a run, until
+// its button up.
 function clickCounter() {
   const downOfRun = new Map();
   return (mouse) => {
-    if (!mouse || (mouse.button !== 'left' && mouse.button !== 'middle')) return false;
+    if (!mouse || (mouse.button !== 'left' && mouse.button !== 'middle')) return null;
     if (mouse.type === 'mouseDown') {
       downOfRun.set(mouse.button, isRunClick(mouse));
-      return false;
+      return null;
     }
-    if (mouse.type !== 'mouseUp') return false;
+    if (mouse.type !== 'mouseUp') return null;
     const ofRun = downOfRun.get(mouse.button) === true;
     downOfRun.delete(mouse.button);
-    return !ofRun && !isRunClick(mouse);
+    return ofRun || isRunClick(mouse) ? 'later' : 'first';
   };
 }
-const isPress = (input) => !!input && input.isAutoRepeat !== true
-  && ((input.type === 'keyDown' && input.key === 'Enter') || (input.type === 'keyUp' && input.key === ' '));
+// (key event) => 'first', 'later' or null, as clickCounter.
+function keyPress(input) {
+  if (!input) return null;
+  if (input.type === 'keyDown' && input.key === 'Enter') return input.isAutoRepeat === true ? 'later' : 'first';
+  if (input.type === 'keyUp' && input.key === ' ' && input.isAutoRepeat !== true) return 'first';
+  return null;
+}
 
 // Hand a link to the system browser. If that fails (no browser, the system refuses), the app window
 // stays as it is: the link simply does not open.
-function openOutside(openExternal, url) {
-  const href = new URL(url).href; // what was checked is what is opened
+function openOutside(openExternal, href) {
   try {
     const opening = openExternal(href);
     if (opening && typeof opening.catch === 'function') opening.catch((e) => console.error('Plannr: the link could not be opened in the system browser:', e && e.message));
@@ -130,43 +157,92 @@ function openOutside(openExternal, url) {
 /**
  * The link rules (linkAction) on a window's contents. `openExternal` opens a URL in the system
  * browser: shell.openExternal in the app, a recorder in the self-test, so no real browser opens there.
- * `log` gets one line for every address the rules block, with why (default: console.warn). The line
- * names only the address's scheme and host (describeUrl). `now` is a millisecond clock for the
- * "nobody clicked" check (default: performance.now; the tests pass their own).
+ * `confirmOpen(url)` asks the person "Open this link in your browser?" and answers a promise of true
+ * (Open) or anything else (Cancel): a dialog on the window in the app (main.js), a recorder in the
+ * self-test, so no real dialog shows there. `log` gets one line for every address the rules block or
+ * do not open, with why (default: console.warn). The line names only the address's scheme and host
+ * (describeUrl).
  */
-export function lockDownContents(contents, { openExternal, log = (message) => console.warn(message), now = () => performance.now() } = {}) {
+export function lockDownContents(contents, { openExternal, confirmOpen, log = (message) => console.warn(message) } = {}) {
   if (typeof openExternal !== 'function') {
     throw new TypeError('lockDownContents needs openExternal (shell.openExternal, or the self-test recorder).');
   }
+  if (typeof confirmOpen !== 'function') {
+    throw new TypeError('lockDownContents needs confirmOpen (the question before an http(s) link opens: a dialog, or the self-test recorder).');
+  }
   if (typeof log !== 'function') throw new TypeError('lockDownContents: log must be a function.');
-  if (typeof now !== 'function') throw new TypeError('lockDownContents: now must be a function.');
-  const blocked = (what, url, reason) => {
-    try { log(`Plannr: blocked ${what} to ${describeUrl(url)}, because ${reason}.`); } catch { /* a log that fails changes nothing */ }
+  const say = (verb, what, url, reason) => {
+    try { log(`Plannr: ${verb} ${what} to ${describeUrl(url)}, because ${reason}.`); } catch { /* a log that fails changes nothing */ }
   };
-  // The last real click, Enter or Space in this window that has not opened an outside link yet
-  // (see USER_INPUT_MS above).
-  let lastInput = -Infinity;
+  const blocked = (what, url, reason) => say('blocked', what, url, reason);
+  const notOpened = (what, url, reason) => say('did not open', what, url, reason);
+  const gone = () => typeof contents.isDestroyed === 'function' && contents.isDestroyed() === true;
+
+  // The run of clicks the latest press started (see clickCounter above): whether an outside address
+  // has been asked about since its first press, and whether it has had a later click (a double-click's
+  // second click, a triple-click's third, a repeated Enter). A new press starts a new run.
+  let run = { asked: false, repeated: false };
+  const pressed = (kind) => {
+    if (kind === 'first') run = { asked: false, repeated: false };
+    else if (kind === 'later') run.repeated = true;
+  };
   const isClick = clickCounter();
-  contents.on('before-mouse-event', (_event, mouse) => { if (isClick(mouse)) lastInput = now(); });
-  contents.on('before-input-event', (_event, input) => { if (isPress(input)) lastInput = now(); });
-  const someoneClicked = () => now() - lastInput <= USER_INPUT_MS;
-  // An http(s) address from will-navigate or window.open: to the system browser if a person just
-  // clicked and that press has not opened one yet, else blocked and logged. The press is used up
-  // before the address is handed over, so it is used up even if the system browser fails. An own
-  // page or a blocked address never gets here, so it does not use a press up.
+  contents.on('before-mouse-event', (_event, mouse) => pressed(isClick(mouse)));
+  contents.on('before-input-event', (_event, input) => pressed(keyPress(input)));
+  // Whether "Open this link in your browser?" is open now. One question at a time, per window.
+  let asking = false;
+
+  // An http(s) address from will-navigate or window.open (the navigation itself is always stopped).
+  // It is asked about, and opened in the system browser only on Open, unless:
+  //   - a question is open: it is stopped and logged, with no second question (so a script's
+  //     window.open flood, or a double-click's second click while the person reads the question,
+  //     gives one question);
+  //   - the run of clicks it may have come with has asked already and has had a later click: it is
+  //     stopped and logged. The rules cannot tell which click an address came with, so every
+  //     outside address from then until the next new press is taken as the double-click's. So a
+  //     double-click's second click that reaches the rules just after the question was answered
+  //     does not ask again, and the first click's answer stands.
+  // An own page or a blocked address never gets here: it never asks and does not count as asked.
   const outsideLink = (what, url) => {
-    if (!someoneClicked()) {
-      blocked(what, url, NOBODY_CLICKED);
+    if (asking) {
+      blocked(what, url, ONE_AT_A_TIME);
       return;
     }
-    lastInput = -Infinity;
-    openOutside(openExternal, url);
+    if (run.asked && run.repeated) {
+      blocked(what, url, RUN_ASKED);
+      return;
+    }
+    run.asked = true;
+    // What is asked about is what is opened.
+    ask(what, new URL(url).href).catch((e) => console.error('Plannr: the link could not be asked about:', e && e.message));
+  };
+  // Ask, then open on Open. Nothing opens if the window is gone (before or after the question), if
+  // the question cannot be asked (confirmOpen throws or rejects), or on any answer but true.
+  const ask = async (what, href) => {
+    if (gone()) {
+      notOpened(what, href, GONE);
+      return;
+    }
+    asking = true;
+    let answer;
+    let failed = false;
+    try {
+      answer = await confirmOpen(href);
+    } catch {
+      failed = true;
+    } finally {
+      asking = false;
+    }
+    if (failed) notOpened(what, href, NOT_ASKED);
+    else if (gone()) notOpened(what, href, GONE);
+    else if (answer !== true) notOpened(what, href, CANCELLED);
+    else openOutside(openExternal, href);
   };
   // The URL is on the event; the second argument is Electron's deprecated copy of it.
   const urlOf = (event, deprecatedUrl) => (event && typeof event.url === 'string' ? event.url : deprecatedUrl);
   // will-navigate, the main frame (a link click, location.href = ..., a form, <meta refresh>): an
-  // own page goes ahead in this window; anything else is stopped, and an http(s) link a person just
-  // clicked goes to the system browser instead.
+  // own page goes ahead in this window; anything else is stopped, and an http(s) link is asked about
+  // and goes to the system browser instead on Open.
   contents.on('will-navigate', (event, deprecatedUrl) => {
     const url = urlOf(event, deprecatedUrl);
     const { action, reason } = linkDecision(url);
@@ -221,7 +297,7 @@ export function lockDownContents(contents, { openExternal, log = (message) => co
   // window.open and target=_blank never make a second window: the app is one window on one
   // database (the single-instance lock). An own page loads in the same window instead, so it opens
   // as a plain link would (a page can already go to its own pages with location.href, so this
-  // allows nothing new); an http(s) link a person just clicked goes to the system browser;
+  // allows nothing new); an http(s) link is asked about and goes to the system browser on Open;
   // anything else does nothing.
   contents.setWindowOpenHandler(({ url } = {}) => {
     const { action, reason } = linkDecision(url);

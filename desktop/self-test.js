@@ -8,12 +8,12 @@
 // to runSelfTest(), which drives the page in-process with webContents.executeJavaScript: no remote
 // debugging port, no IPC, no network. The page side is desktop/self-test-page.js. Each run prints one
 // JSON line, { "selfTest": "write"|"verify", "ok": true|false, "steps": [...] }, and exits 0 or 1.
-// In self-test mode main.js gives the window linkRecorder() instead of shell.openExternal, so the
-// link checks never open a real browser.
+// In self-test mode main.js gives the window linkRecorder() instead of shell.openExternal and the
+// dialog, so the link checks never open a real browser or show a real dialog.
 // This module does not import Electron, so the node tests can load it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { USER_INPUT_MS } from './security.js';
+import { openQuestion } from './security.js';
 
 const MODES = ['write', 'verify'];
 /** The file a write run leaves in the test folder; a verify run needs it. */
@@ -84,15 +84,28 @@ const isOwn = (url) => typeof url === 'string' && url.startsWith('app://plannr/'
  * nothing, so the self-test can follow outside links without a real browser ever opening.
  * `log` is the link rules' log in self-test mode: it keeps each line (and still prints it), so a
  * step can check why something was blocked.
+ * `confirm` stands in for the question "Open this link in your browser?" (main.js: a dialog), so no
+ * real dialog shows. It keeps each question as the dialog would show it (security.js openQuestion),
+ * with when it was asked and answered (performance.now, ms), and answers Open at once.
  */
 export function linkRecorder() {
   const opened = [];
   const logged = [];
+  const questions = [];
   return {
     opened,
     open: async (url) => { opened.push(String(url)); },
     logged,
     log: (message) => { logged.push(String(message)); console.warn(message); },
+    questions,
+    confirm: async (url) => {
+      const { message, detail, buttons } = openQuestion(url);
+      const question = { url: String(url), message, detail, buttons, at: Math.round(performance.now()), answer: null, answeredAt: null };
+      questions.push(question);
+      question.answer = 'Open';
+      question.answeredAt = Math.round(performance.now());
+      return true;
+    },
   };
 }
 
@@ -157,43 +170,48 @@ const DOUBLE_CLICK_MAX_GAP_MS = 400;
 /** How long a try of the double-click step waits for its second click's navigation, in ms. */
 const SECOND_NAVIGATION_WAIT_MS = 5000;
 /**
- * A second click's navigation that reaches the link rules later than this after the click (a little
- * under USER_INPUT_MS) proves nothing: rules that counted the second click would block it too.
+ * How long the self-test waits after its last real input before a step that must not count what
+ * that input still brings (a late navigation, a log line), in ms (noRecentInput in runSelfTest).
  */
-const SECOND_NAVIGATION_PROVES_MS = USER_INPUT_MS - 50;
+const QUIET_MS = 1300;
 
 /**
  * The step double-click-opens-one-outside-link (runSelfTest; desktop/README.md, "Self-test"), apart
- * from the window so the node tests can drive it. A double-click is one press. After no real input
- * for USER_INPUT_MS, a real double-click on a visible outside link, its clicks numbered 1 and 2 as
- * the system numbers them. Each try clicks its own address (`url` with &try=1, 2, 3), so a navigation
- * that comes late is never taken for a later try's. The second click is sent once the first click's
- * navigation has reached the link rules (at least DOUBLE_CLICK_GAP_MS, at most DOUBLE_CLICK_MAX_GAP_MS
- * after the first click): by then the link must have been recorded once and nothing logged. The
- * second click's navigation must reach the link rules too, be stopped and be logged as one nobody
- * clicked (`why`: the start of that line), and the link must still be recorded once.
+ * from the window so the node tests can drive it. A double-click asks once and opens once. After
+ * QUIET_MS with no real input, a real double-click on a visible outside link, its clicks numbered 1
+ * and 2 as the system numbers them. Each try clicks its own address (`url` with &try=1, 2, 3), so a
+ * navigation that comes late is never taken for a later try's: it fails that try. The second click
+ * is sent once the first click's navigation has reached the link rules, or when it is due (at least
+ * DOUBLE_CLICK_GAP_MS, at most DOUBLE_CLICK_MAX_GAP_MS after the first click). The question is
+ * answered Open at once (the recorder), so it is closed again before the second click: this checks
+ * the double-click rule itself, not the one-question-at-a-time rule. If the first click's navigation
+ * came before the second click, the link must by then have been asked about once and recorded once,
+ * with nothing logged. The second click's navigation must reach the link rules too, be stopped and
+ * be logged (`why`: the start of that line) with no second question, and the link must still be
+ * asked about and recorded once, whichever of the two navigations came first.
  * A try proves nothing either way, and is kept in the detail and tried again (up to three tries),
- * only for what was measured: the first click's navigation had not reached the link rules when the
- * second click was due (the second click's press could then be the one it used up, as when every
- * click counted), or the second click's navigation did not reach them within
- * SECOND_NAVIGATION_PROVES_MS (then no rule would open it, whether or not the second click counted).
- * Anything else that is wrong ends the step at once: the link recorded twice, or not at the first
- * click; a navigation not stopped, or to another address (also a late one of an earlier try); a log
- * line missing or extra; the window not on Home. Each try counts from where the last try's count
- * ended, so what came between two tries is in the second. After the last try the step waits until
- * its clicks no longer count: anything that reached the link rules or the recorder after the last
- * count fails the step.
+ * only for what was measured: the second click's navigation did not reach the link rules within
+ * SECOND_NAVIGATION_WAIT_MS (there is nothing to see), or the try's later navigation reached them
+ * before its question was answered (then the one-question-at-a-time rule stopped it, whatever the
+ * double-click rule does).
+ * Anything else that is wrong ends the step at once: the link recorded or asked about twice, or not
+ * at the first navigation; a navigation not stopped, or to another address (also a late one of an
+ * earlier try); a log line missing or extra; the window not on Home. Each try counts from where the
+ * last try's count ended, so what came between two tries is in the second. After the last try the
+ * step waits QUIET_MS after its last click: anything that reached the link rules, the question or
+ * the recorder after the last count fails the step.
  * `io` is the window, as runSelfTest gives it: place(url) puts a visible link on Home and answers
  * the page's { ok, detail: { at } }; click(at, clickCount) is one real click (button down and up);
  * samePage() answers whether the window is still on Home, the same document (and removes the link);
  * noRecentInput(), sleep(ms), waitUntil(check, ms, every) and now() wait and tell the time (ms, the
  * clock of the lists' `at`); seen holds the live lists { navigations: [{ url, prevented, at }],
- * opened, logged, inputs: [{ at, ... }] }; windowUrl() and newWindows() tell where the window is and
- * how many windows were made. -> { ok, detail: { tries, inconclusive?, late? } }
+ * opened, logged, inputs: [{ at, ... }], questions: [{ url, at, answeredAt }] }; windowUrl() and
+ * newWindows() tell where the window is and how many windows were made.
+ * -> { ok, detail: { tries, inconclusive?, late? } }
  */
 export async function doubleClickStep(io, { url, why, home }) {
-  const { navigations, opened, logged, inputs } = io.seen;
-  const counts = () => ({ nav: navigations.length, opened: opened.length, logged: logged.length, inputs: inputs.length });
+  const { navigations, opened, logged, inputs, questions } = io.seen;
+  const counts = () => ({ nav: navigations.length, opened: opened.length, logged: logged.length, inputs: inputs.length, questions: questions.length });
   // One try, on its own address, counting from `from`. -> { verdict, end, detail }
   const oneTry = async (n, from) => {
     const address = `${url}&try=${n}`;
@@ -209,7 +227,7 @@ export async function doubleClickStep(io, { url, why, home }) {
     const left = DOUBLE_CLICK_GAP_MS - (io.now() - click1At);
     if (left > 0) await io.sleep(left);
     const firstReached = toAddress().length > 0;
-    const beforeSecond = { opened: opened.slice(from.opened), logged: logged.length - from.logged };
+    const beforeSecond = { opened: opened.slice(from.opened), logged: logged.length - from.logged, questions: questions.length - from.questions };
     const click2At = io.now();
     io.click(placed.detail.at, 2);
     await io.waitUntil(() => toAddress().length >= 2, SECOND_NAVIGATION_WAIT_MS, 10);
@@ -218,17 +236,18 @@ export async function doubleClickStep(io, { url, why, home }) {
     const end = counts();
     const navs = navigations.slice(from.nav, end.nav);
     const own = navs.filter((x) => x.url === address);
-    const since = (at) => Math.round(at - click1At);
+    const asked = questions.slice(from.questions, end.questions);
+    const since = (at) => (typeof at === 'number' ? Math.round(at - click1At) : null);
     const seen = {
       address,
       opened: opened.slice(from.opened, end.opened),
+      questions: asked.map((q) => ({ url: q.url, at: since(q.at), answeredAt: since(q.answeredAt) })),
       navigations: navs.map((x) => ({ ...x, at: since(x.at) })),
       logged: logged.slice(from.logged, end.logged),
       inputs: inputs.slice(from.inputs, end.inputs).map((i) => ({ ...i, at: since(i.at) })),
       secondClickAt: since(click2At),
       firstNavigationBeforeSecondClick: firstReached,
       beforeSecondClick: beforeSecond,
-      secondNavigationInMs: firstReached && own.length >= 2 ? Math.round(own[1].at - click2At) : null,
       url: io.windowUrl(),
       page: placed.detail,
       samePage: stayed && stayed.detail,
@@ -237,28 +256,29 @@ export async function doubleClickStep(io, { url, why, home }) {
     const problems = [];
     if (seen.opened.length > 1) problems.push('the link was recorded more than once');
     if (seen.opened.some((u) => u !== address)) problems.push("an address other than this try's was recorded");
+    if (asked.length > 1) problems.push('the link was asked about more than once');
+    if (asked.some((q) => q.url !== address)) problems.push("a question about an address other than this try's");
     if (navs.some((x) => x.url !== address)) problems.push("a navigation to an address other than this try's came during it");
     if (own.length > 2) problems.push('more than two navigations');
+    if (own.length >= 1 && (asked.length !== 1 || seen.opened.length !== 1)) problems.push('the link was not asked about and recorded once');
     if (navs.some((x) => x.prevented !== true)) problems.push('a navigation was not stopped');
     if (seen.logged.length !== navs.length - seen.opened.length || !seen.logged.every((l) => l.startsWith(why))) {
       problems.push(`not one line "${why}" for each navigation that was not recorded`);
     }
-    if (firstReached && (JSON.stringify(beforeSecond.opened) !== JSON.stringify([address]) || beforeSecond.logged !== 0)) {
-      problems.push("the first click's navigation did not record the link (once, with nothing logged)");
+    if (firstReached && (JSON.stringify(beforeSecond.opened) !== JSON.stringify([address]) || beforeSecond.logged !== 0 || beforeSecond.questions !== 1)) {
+      problems.push("the first click's navigation did not ask once and record the link (once, with nothing logged)");
     }
     if (seen.url !== home || !stayed || stayed.ok !== true || seen.newWindows !== 0) {
       problems.push('the window did not stay on Home, the same document, with no other window');
     }
     const verdict = (v, reason) => ({ verdict: v, end, detail: reason ? { ...seen, verdict: v, reason } : { ...seen, verdict: v } });
     if (problems.length) return verdict('failed', problems.join('; '));
-    if (!firstReached) {
-      return verdict('inconclusive', `the first click's navigation had not reached the link rules when the second click was due (${DOUBLE_CLICK_MAX_GAP_MS} ms)`);
-    }
     if (own.length < 2) {
       return verdict('inconclusive', `the second click's navigation did not reach the link rules within ${SECOND_NAVIGATION_WAIT_MS / 1000} s`);
     }
-    if (seen.secondNavigationInMs > SECOND_NAVIGATION_PROVES_MS) {
-      return verdict('inconclusive', `the second click's navigation reached the link rules ${seen.secondNavigationInMs} ms after it, when no rule would open it`);
+    const answeredAt = asked[0].answeredAt;
+    if (typeof answeredAt !== 'number' || own[1].at < answeredAt) {
+      return verdict('inconclusive', "the try's later navigation reached the link rules before its question was answered, so one question at a time stopped it");
     }
     return verdict('passed');
   };
@@ -273,8 +293,11 @@ export async function doubleClickStep(io, { url, why, home }) {
     if (r.verdict !== 'inconclusive') decided = r.verdict;
   }
   await io.noRecentInput();
-  const late = { navigations: navigations.slice(from.nav), opened: opened.slice(from.opened), logged: logged.slice(from.logged) };
-  const anyLate = late.navigations.length + late.opened.length + late.logged.length > 0;
+  const late = {
+    navigations: navigations.slice(from.nav), opened: opened.slice(from.opened), logged: logged.slice(from.logged),
+    questions: questions.slice(from.questions).map((q) => q.url),
+  };
+  const anyLate = late.navigations.length + late.opened.length + late.logged.length + late.questions.length > 0;
   const detail = { tries };
   if (!decided) detail.inconclusive = `in three tries no double-click showed what its second click does: ${tries.map((x) => x.reason).join(' / ')}`;
   if (anyLate) detail.late = late;
@@ -330,9 +353,8 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   // Real input, as a person gives it. webContents.sendInputEvent goes the way the system's mouse and
   // keyboard go, so the main process sees it (before-mouse-event, before-input-event) before the
   // page acts on it; a page's own el.click(), form.submit() or location.href makes none. The link
-  // rules open an http(s) link only within USER_INPUT_MS of such input, and only one per press
-  // (security.js). Every input the window gets is kept (mouse moves left out), with its time, for
-  // the steps' details.
+  // rules use it to tell a double-click's later clicks from a new press (security.js). Every input
+  // the window gets is kept (mouse moves left out), with its time, for the steps' details.
   const inputs = [];
   let lastInput = -Infinity;
   wc.on('before-mouse-event', (_event, m) => { if (m && m.type !== 'mouseMove') inputs.push({ at: Math.round(performance.now()), mouse: m.type, button: m.button, clickCount: m.clickCount }); });
@@ -351,10 +373,10 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     wc.sendInputEvent({ type: 'rawKeyDown', keyCode });
     wc.sendInputEvent({ type: 'keyUp', keyCode });
   };
-  // Before a check of what the page starts on its own: wait until the last real input no longer
-  // counts, so only "nobody clicked" can explain what the link rules do.
+  // Before a check of what the page starts on its own: wait QUIET_MS after the last real input, so
+  // what that input still brings (a late navigation, a log line) is not counted for this check.
   const noRecentInput = async () => {
-    const left = lastInput + USER_INPUT_MS + 300 - performance.now();
+    const left = lastInput + QUIET_MS - performance.now();
     if (left > 0) await sleep(left);
   };
   const markerFile = path.join(userData, SELF_TEST_MARKER);
@@ -422,7 +444,7 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     return followOutsideOrBlocked(op, url, [], extra, { why: `Plannr: blocked ${what} to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before` });
   };
 
-  // A double-click is one press: doubleClickStep (above), on this window.
+  // A double-click asks once and opens once: doubleClickStep (above), on this window.
   const doubleClickOneLink = () => doubleClickStep({
     place: (url) => page('place', { control: 'link', url, mark }),
     click: (at, clickCount) => realClick(at, 'left', clickCount),
@@ -431,13 +453,13 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     sleep,
     waitUntil,
     now: () => performance.now(),
-    seen: { navigations, opened: outsideLinks.opened, logged: outsideLinks.logged, inputs },
+    seen: { navigations, opened: outsideLinks.opened, logged: outsideLinks.logged, inputs, questions: outsideLinks.questions },
     windowUrl: () => wc.getURL(),
     newWindows: () => newWindows.length,
-  }, { url: LINKS.doubleClick, why: `Plannr: blocked a link to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before`, home: HOME });
+  }, { url: LINKS.doubleClick, why: `Plannr: blocked a link to ${OUTSIDE.slice(0, -1)}, because a double-click, triple-click or held Enter asks only once`, home: HOME });
 
   // One press opens at most one outside link. A script in the page calls window.open every 25 ms,
-  // from 300 ms before until well past USER_INPUT_MS after one real click on a placed outside link.
+  // from 300 ms before until 1.7 s after one real click on a placed outside link.
   // Exactly one address may reach the recorder (the link, or a window.open that came just after the
   // click: whichever the main process sees first), and every other window.open and the link (if it
   // was not the one) must be stopped and logged as nobody clicked. The window stays on Home.
@@ -450,7 +472,7 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     const placed = await page('place', { control: 'link', url: LINKS.oneClick.link, mark });
     if (!placed || placed.ok !== true) return { ok: false, detail: { page: placed && placed.detail } };
     const flood = { calls: 0, callsBeforeClick: null, notNull: 0 };
-    const floodMs = 300 + USER_INPUT_MS + 700;
+    const floodMs = 2000;
     const floodStart = performance.now();
     while (performance.now() - floodStart < floodMs) {
       if (flood.callsBeforeClick === null && performance.now() - floodStart >= 300) {
@@ -627,7 +649,7 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     // browser gets the address only (a POST's fields are not sent); a GET form's fields are in it.
     await step('form-post-goes-outside', () => personFollows('form-post', LINKS.formPost, [LINKS.formPost], { field: 'plannr-self-test' }));
     await step('form-get-goes-outside', () => personFollows('form-get', LINKS.formGet.action, [LINKS.formGet.opens], { field: 'plannr-self-test' }));
-    // Outside links the page starts with nobody clicking (no real input in the last USER_INPUT_MS):
+    // Outside links the page starts with nobody clicking (no real input in the last QUIET_MS):
     // a <meta refresh> put in as markup (no script, as an unescaped value in innerHTML would be), a
     // script's location.href, a script's el.click() on a link, a script's form.submit() (POST), and
     // a script's window.open. Each is stopped, logged with why, and not recorded. Each leaves the
@@ -642,9 +664,9 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     await step('one-click-opens-one-outside-link', () => oneClickOneLink(), { goOn: true });
     // A real double-click on a placed outside link (its own address each try), its clicks numbered 1
     // and 2 as the system numbers them, the second sent once the first click's navigation has
-    // reached the link rules (120 to 400 ms after it): one press, so the link is recorded once; the
-    // second click's navigation reaches the link rules too and is stopped and logged as one nobody
-    // clicked.
+    // reached the link rules (120 to 400 ms after it): one question (answered Open at once), so the
+    // link is recorded once; the second click's navigation reaches the link rules too and is
+    // stopped and logged, with no second question.
     await step('double-click-opens-one-outside-link', () => doubleClickOneLink(), { goOn: true });
     // An iframe pointed outside: it must not load and must not open the browser. Today the Content
     // Security Policy (frame-src, from default-src 'self') stops it before will-frame-navigate; the

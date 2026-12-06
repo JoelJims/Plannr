@@ -3,11 +3,11 @@
 // Pages come from public/ through a privileged app://plannr scheme; /api/* is answered in this
 // process by the shared core (core-api.js) on userData/plannr.db. No HTTP server, no open port, no
 // file:// pages, and every request that is not app://plannr/ is cancelled.
-import { app, BrowserWindow, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, protocol, session, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolvePublicFile } from './paths.js';
-import { windowOptions, allowRequest, lockDownContents, denyPermissions } from './security.js';
+import { windowOptions, allowRequest, lockDownContents, denyPermissions, openQuestion } from './security.js';
 import { createDesktopApi } from './core-api.js';
 import { parseSelfTest, selfTestRefusal, runSelfTest, selfTestLine, linkRecorder, selfTestRedirect } from './self-test.js';
 
@@ -72,13 +72,27 @@ async function start() {
   });
 
   // The link rules (security.js linkAction): own pages open in this window, http(s) links in the
-  // system browser, everything else is blocked. In self-test mode no real browser may ever open:
-  // outside links go to a recorder instead, and the self-test checks what it holds. Every blocked
-  // address is logged with why (scheme and host only); the recorder keeps those lines too.
+  // system browser after the person answers Open to "Open this link in your browser?", everything
+  // else is blocked. The question is a dialog on the window the link came from (security.js
+  // openQuestion): Open or Cancel, with Cancel the default and the answer to Escape and to closing
+  // it. No window, no question, so nothing opens. In self-test mode no real browser may ever open
+  // and no real dialog may show: outside links go to a recorder instead, which also answers the
+  // questions, and the self-test checks what it holds. Every blocked or unopened address is logged
+  // with why (scheme and host only); the recorder keeps those lines too.
   const outsideLinks = selfTest ? linkRecorder() : null;
   const openExternal = outsideLinks ? outsideLinks.open : (url) => shell.openExternal(url);
   const log = outsideLinks ? outsideLinks.log : (message) => console.warn(message);
-  app.on('web-contents-created', (_event, contents) => lockDownContents(contents, { openExternal, log }));
+  const askInWindow = (contents) => async (url) => {
+    const window = BrowserWindow.fromWebContents(contents);
+    if (!window || window.isDestroyed()) throw new Error('the window is gone');
+    const { response } = await dialog.showMessageBox(window, openQuestion(url));
+    return response === 0; // 0 is Open (openQuestion's buttons); anything else is Cancel
+  };
+  app.on('web-contents-created', (_event, contents) => lockDownContents(contents, {
+    openExternal,
+    confirmOpen: outsideLinks ? outsideLinks.confirm : askInWindow(contents),
+    log,
+  }));
 
   const win = new BrowserWindow(windowOptions(PRELOAD));
   win.once('ready-to-show', () => win.show());

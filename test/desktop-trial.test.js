@@ -116,11 +116,21 @@ test('requests and navigation: only app: loads, outside navigation and new windo
   // The link rules in full are in test/desktop-links.test.js.
   const handlers = {};
   let openHandler;
-  lockDownContents({ on: (ev, fn) => { handlers[ev] = fn; }, setWindowOpenHandler: (fn) => { openHandler = fn; } }, { openExternal: () => {} });
+  const asked = [];
+  const opened = [];
+  lockDownContents({ on: (ev, fn) => { handlers[ev] = fn; }, setWindowOpenHandler: (fn) => { openHandler = fn; } }, {
+    openExternal: (url) => { opened.push(url); },
+    confirmOpen: async (url) => { asked.push(url); return false; }, // the person chooses Cancel
+    log: () => {},
+  });
   let prevented = false;
   handlers['will-navigate']({ url: 'https://example.com/', preventDefault: () => { prevented = true; } }, 'https://example.com/');
   assert.ok(prevented, 'will-navigate to an outside address is stopped');
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(openHandler({ url: 'https://example.com/' }), { action: 'deny' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(asked, ['https://example.com/', 'https://example.com/'], 'an outside address is asked about first');
+  assert.deepEqual(opened, [], 'Cancel: nothing opens');
   let permissionAnswer;
   let checkAnswer;
   denyPermissions({

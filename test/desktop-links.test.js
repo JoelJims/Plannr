@@ -1,8 +1,10 @@
 // The desktop trial's link rules (desktop/security.js: linkAction and lockDownContents). The owner's
 // decision (2026-11-28): links to Plannr's own pages (app://plannr/...) stay in the app; http and
-// https links open in the system browser, never inside the app; everything else is blocked.
-// These tests run WITHOUT Electron: the window's contents and the system browser are recording
-// stand-ins. The real window is checked by the self-test (`node desktop/smoke.js`).
+// https links open in the system browser, never inside the app; everything else is blocked. And
+// (2026-12-06): before an http(s) link goes to the system browser, a dialog asks "Open this link in
+// your browser?"; a double-click still asks once.
+// These tests run WITHOUT Electron: the window's contents, the question and the system browser are
+// recording stand-ins. The real window is checked by the self-test (`node desktop/smoke.js`).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -78,7 +80,6 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 //     it: 'before-mouse-event' (electron.d.ts:17100) or 'before-input-event' (:17070, keys:
 //     keyDown and keyUp only), then 'input-event' (:18167). A page's own script (el.click(),
 //     location.href, form.submit(), window.open, <meta refresh>) makes none of these.
-// The contents also hold a clock (`now`) that the tests move by hand.
 function fakeWindow() {
   const w = { destroyed: false, closed: false };
   w.destroy = () => { w.destroyed = true; };
@@ -121,9 +122,6 @@ function fakeContents() {
     c.emit('will-attach-webview', e, webPreferences, params);
     return e.defaultPrevented ? 'destroyed' : 'attached';
   };
-  c.time = 5000;
-  c.now = () => c.time;
-  c.wait = (ms) => { c.time += ms; };
   const inputEvent = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
   // One mouse event (type, button) as the main process sees it. clickCount is the click's place in
   // a run of quick clicks on one spot: 1, then 2 for a double-click's second click and 3 for a
@@ -145,23 +143,83 @@ function fakeContents() {
   return c;
 }
 
-function lockedDown(lockDownContents, openExternal, log) {
+// The question, as a stand-in for main.js's dialog ("Open this link in your browser?", Open or
+// Cancel). It records every address it is asked about. By default it answers Open at once (a
+// resolved promise, so the question is closed again before the next input or navigation comes);
+// `answer` gives another answer (only true means Open). With `hold`, each question stays open until
+// the test answers it with open(), cancel() or answer(value), like a person who is still reading it.
+function fakeQuestion(options = {}) {
+  const answer = 'answer' in options ? options.answer : true; // also an answer of undefined
+  const hold = options.hold === true;
+  const q = { asked: [], waiting: [] };
+  q.confirmOpen = (url) => {
+    q.asked.push(url);
+    if (!hold) return Promise.resolve(answer);
+    return new Promise((resolve) => { q.waiting.push(resolve); });
+  };
+  q.answer = (value) => {
+    const resolve = q.waiting.shift();
+    assert.equal(typeof resolve, 'function', 'a question is open');
+    resolve(value);
+  };
+  q.open = () => q.answer(true);
+  q.cancel = () => q.answer(false);
+  return q;
+}
+
+function lockedDown(lockDownContents, { openExternal, log, question = fakeQuestion() } = {}) {
   const contents = fakeContents();
   const opened = [];
   const logged = [];
   lockDownContents(contents, {
     openExternal: openExternal || ((url) => { opened.push(url); return Promise.resolve(); }),
+    confirmOpen: question.confirmOpen,
     log: log || ((message) => { logged.push(String(message)); }),
-    now: contents.now,
   });
-  return { contents, opened, logged };
+  return { contents, opened, logged, question };
 }
+
+// The log lines of the question (security.js), for an address on example.com.
+const LINE = {
+  oneAtATime: (way) => `Plannr: blocked ${way} to https://example.com, because only one question is asked at a time.`,
+  runAsked: (way) => `Plannr: blocked ${way} to https://example.com, because a double-click, triple-click or held Enter asks only once.`,
+  cancelled: (way) => `Plannr: did not open ${way} to https://example.com, because the person chose Cancel.`,
+  noQuestion: (way) => `Plannr: did not open ${way} to https://example.com, because the question could not be asked.`,
+  gone: (way) => `Plannr: did not open ${way} to https://example.com, because the window is gone.`,
+};
+
+test('the question: "Open this link in your browser?", Open or Cancel, Cancel the default and the answer to Escape; the address shown is short', async () => {
+  const { openQuestion, OPEN_QUESTION } = await importSecurity();
+  assert.equal(OPEN_QUESTION, 'Open this link in your browser?', 'the owner\'s words, exactly');
+  assert.equal(typeof openQuestion, 'function', 'security.js exports openQuestion (main.js passes it to dialog.showMessageBox)');
+  assert.deepEqual(openQuestion('https://example.com/help?q=secret#top'), {
+    type: 'question',
+    message: 'Open this link in your browser?',
+    detail: 'https://example.com/help',
+    buttons: ['Open', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  });
+  // The detail: the scheme, the host (with any port; a name in other letters as Chromium spells it,
+  // xn--...) and the path. Never the query or fragment, which can hold a password or personal data.
+  assert.equal(openQuestion('HTTPS://EXAMPLE.COM:8443/A/b?x=1').detail, 'https://example.com:8443/A/b');
+  assert.equal(openQuestion('http://example.com').detail, 'http://example.com/');
+  assert.equal(openQuestion('https://b\u00fccher.example/x').detail, 'https://xn--bcher-kva.example/x');
+  // At most 200 characters: a longer address is cut, and ends in an ellipsis.
+  const base = 'https://example.com/';
+  assert.equal(openQuestion(`${base}${'a'.repeat(200 - base.length)}`).detail, `${base}${'a'.repeat(200 - base.length)}`, 'exactly 200: not cut');
+  const cut = openQuestion(`${base}${'a'.repeat(400)}?q=secret`).detail;
+  assert.equal(cut.length, 200);
+  assert.equal(cut, `${base}${'a'.repeat(199 - base.length)}\u2026`);
+  assert.doesNotMatch(cut, /secret/);
+});
 
 // will-redirect has its own rule (below): a redirect is never opened outside.
 for (const event of ['will-navigate']) {
-  test(`${event}: an own page goes ahead; http(s) is stopped and opened outside; anything else is stopped and not opened`, async () => {
+  test(`${event}: an own page goes ahead; http(s) is stopped, asked about and opened outside; anything else is stopped and not opened`, async () => {
     const { lockDownContents } = await importSecurity();
-    const { contents, opened } = lockedDown(lockDownContents);
+    const { contents, opened, question } = lockedDown(lockDownContents);
     const handler = contents.handlers[event];
     assert.equal(typeof handler, 'function', `a ${event} handler is set`);
 
@@ -171,13 +229,16 @@ for (const event of ['will-navigate']) {
       assert.equal(e.defaultPrevented, false, `${url} opens in the app window`);
     }
     assert.deepEqual(opened, [], 'an own page never goes to the system browser');
+    assert.deepEqual(question.asked, [], 'an own page is never asked about');
 
     for (const url of ['https://example.com/help?q=1', 'http://example.com/page']) {
       const e = navEvent(url);
-      contents.click(); // a person clicked it (see the gate's own test below)
+      contents.click(); // a person clicked it
       handler(e); // the current form: the URL only on the event
       assert.equal(e.defaultPrevented, true, `${url} does not load inside the app`);
-      assert.deepEqual(opened.splice(0), [url], `${url} goes to the system browser, exactly as given`);
+      await settle();
+      assert.deepEqual(question.asked.splice(0), [url], `${url} is asked about once, exactly as given`);
+      assert.deepEqual(opened.splice(0), [url], `${url} goes to the system browser after Open, exactly as given`);
     }
 
     for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'mailto:someone@example.com', 'tel:+911234567890',
@@ -189,13 +250,14 @@ for (const event of ['will-navigate']) {
     }
     await settle();
     assert.deepEqual(opened, [], 'nothing blocked reaches the system browser');
+    assert.deepEqual(question.asked, [], 'nothing blocked is asked about (a link with a password neither)');
     assert.deepEqual(contents.loaded, [], 'the handler never loads anything itself');
   });
 }
 
-test('will-redirect: an own page goes ahead; anything else is stopped and logged, never opened outside (nobody clicked it)', async () => {
+test('will-redirect: an own page goes ahead; anything else is stopped and logged, never asked about or opened outside', async () => {
   const { lockDownContents } = await importSecurity();
-  const { contents, opened, logged } = lockedDown(lockDownContents);
+  const { contents, opened, logged, question } = lockedDown(lockDownContents);
   assert.equal(typeof contents.handlers['will-redirect'], 'function', 'a will-redirect handler is set');
   for (const mainFrame of [true, false]) {
     assert.equal(contents.redirects('app://plannr/cash-flow.html', { mainFrame }), 'goes ahead', `own page (main frame: ${mainFrame})`);
@@ -207,6 +269,7 @@ test('will-redirect: an own page goes ahead; anything else is stopped and logged
   // system browser, logged with why.
   const outside = ['https://example.com/help?q=1', 'http://example.com/page'];
   for (const mainFrame of [true, false]) {
+    contents.click();
     for (const url of outside) assert.equal(contents.redirects(url, { mainFrame }), 'stopped', `${url} (main frame: ${mainFrame})`);
   }
   const other = ['file:///etc/passwd', 'javascript:alert(1)', 'mailto:someone@example.com', 'data:text/html,x',
@@ -214,6 +277,7 @@ test('will-redirect: an own page goes ahead; anything else is stopped and logged
   for (const url of other) assert.equal(contents.redirects(url), 'stopped', url);
   await settle();
   assert.deepEqual(opened, [], 'a redirect never opens the system browser');
+  assert.deepEqual(question.asked, [], 'a redirect is never asked about');
   assert.deepEqual(contents.loaded, [], 'the handler never loads anything itself');
   assert.equal(logged.length, 2 * outside.length + other.length, logged.join('\n'));
   assert.match(logged[0], /^Plannr: blocked a redirect to https:\/\/example\.com, because a redirect is not a link anyone clicked, so it is not opened in the system browser\.$/);
@@ -228,11 +292,12 @@ test('will-redirect: an own page goes ahead; anything else is stopped and logged
   assert.equal(e.defaultPrevented, true);
   await settle();
   assert.deepEqual(opened, []);
+  assert.deepEqual(question.asked, []);
 });
 
-test('will-frame-navigate: a sub-frame loads only own pages; anything else is stopped, logged, never opened outside', async () => {
+test('will-frame-navigate: a sub-frame loads only own pages; anything else is stopped, logged, never asked about or opened outside', async () => {
   const { lockDownContents } = await importSecurity();
-  const { contents, opened, logged } = lockedDown(lockDownContents);
+  const { contents, opened, logged, question } = lockedDown(lockDownContents);
   assert.equal(typeof contents.handlers['will-frame-navigate'], 'function', 'a will-frame-navigate handler is set');
 
   // An own page may load in a frame (as far as the link rules go).
@@ -240,9 +305,10 @@ test('will-frame-navigate: a sub-frame loads only own pages; anything else is st
   assert.deepEqual(logged, []);
 
   // http(s) in a sub-frame (an <iframe src>, a frame's own link or location, a form or
-  // window.open aimed at a frame's name): stopped, and NOT opened in the system browser, because
-  // nobody clicked it; logged with why.
+  // window.open aimed at a frame's name): stopped, and NOT opened in the system browser or asked
+  // about, because nobody clicked it; logged with why.
   const outside = ['https://example.com/', 'http://example.com/embed?x=1', 'https://plannr-selftest.invalid/?iframe'];
+  contents.click();
   for (const url of outside) assert.equal(contents.pageNavigates(url, { mainFrame: false }), 'stopped', url);
   // Everything else in a sub-frame is stopped too.
   const other = ['file:///C:/x', 'data:text/html,x', 'javascript:alert(1)', 'about:blank', 'blob:app://plannr/1',
@@ -250,6 +316,7 @@ test('will-frame-navigate: a sub-frame loads only own pages; anything else is st
   for (const url of other) assert.equal(contents.pageNavigates(url, { mainFrame: false }), 'stopped', url);
   await settle();
   assert.deepEqual(opened, [], 'a sub-frame never opens the system browser');
+  assert.deepEqual(question.asked, [], 'a sub-frame is never asked about');
   assert.deepEqual(contents.loaded, []);
   assert.equal(logged.length, outside.length + other.length, logged.join('\n'));
   assert.match(logged[0], /^Plannr: blocked a frame to https:\/\/example\.com, because a frame may show only Plannr's own pages.*not opened in the system browser/);
@@ -258,12 +325,14 @@ test('will-frame-navigate: a sub-frame loads only own pages; anything else is st
   for (const line of logged) assert.doesNotMatch(line, /embed|x=1|iframe|alert|someone|\bpw\b/, line);
 
   // The main frame is left to will-navigate (Electron sends will-frame-navigate first, then
-  // will-navigate): an http(s) link opens outside exactly once, an own page goes ahead.
+  // will-navigate): an http(s) link is asked about and opened outside exactly once, an own page
+  // goes ahead.
   logged.length = 0;
   contents.click();
   assert.equal(contents.pageNavigates('https://example.com/help'), 'stopped');
   assert.equal(contents.pageNavigates('app://plannr/home.html'), 'goes ahead');
   await settle();
+  assert.deepEqual(question.asked, ['https://example.com/help'], 'one link, one question');
   assert.deepEqual(opened, ['https://example.com/help'], 'one link, one browser tab');
   assert.deepEqual(logged, []);
 
@@ -276,12 +345,13 @@ test('will-frame-navigate: a sub-frame loads only own pages; anything else is st
   }
   await settle();
   assert.deepEqual(opened, ['https://example.com/help']);
+  assert.deepEqual(question.asked, ['https://example.com/help']);
 });
 
 test('will-attach-webview: a <webview> never attaches, whatever its address (the wall behind webviewTag: false)', async () => {
   const { lockDownContents, windowOptions } = await importSecurity();
   assert.equal(windowOptions('/x/preload.cjs').webPreferences.webviewTag, false, 'webviewTag stays off');
-  const { contents, opened, logged } = lockedDown(lockDownContents);
+  const { contents, opened, logged, question } = lockedDown(lockDownContents);
   assert.equal(typeof contents.handlers['will-attach-webview'], 'function', 'a will-attach-webview handler is set');
   const sources = ['https://example.com/page?x=1', 'app://plannr/home.html', 'file:///C:/x', undefined];
   for (const src of sources) {
@@ -289,6 +359,7 @@ test('will-attach-webview: a <webview> never attaches, whatever its address (the
   }
   await settle();
   assert.deepEqual(opened, [], 'a <webview> address is never opened outside');
+  assert.deepEqual(question.asked, [], 'a <webview> address is never asked about');
   assert.deepEqual(contents.loaded, []);
   assert.equal(logged.length, sources.length, logged.join('\n'));
   assert.match(logged[0], /^Plannr: blocked a <webview> to https:\/\/example\.com, because the app never shows a <webview> \(webviewTag is off\)\.$/);
@@ -306,7 +377,7 @@ test('drag and drop: a file or link dropped on the window never navigates it (na
 
 test('did-create-window: a window made in spite of the deny is destroyed at once and logged', async () => {
   const { lockDownContents } = await importSecurity();
-  const { contents, opened, logged } = lockedDown(lockDownContents);
+  const { contents, opened, logged, question } = lockedDown(lockDownContents);
   assert.equal(typeof contents.handlers['did-create-window'], 'function', 'a did-create-window handler is set');
   // The window-open handler always denies, so Electron never makes a window and never sends
   // did-create-window.
@@ -314,10 +385,11 @@ test('did-create-window: a window made in spite of the deny is destroyed at once
     const { answer, window } = contents.windowOpen({ url, frameName: 'w', features: 'noopener,width=300', disposition: 'new-window' });
     assert.deepEqual(answer, { action: 'deny' }, url);
     assert.equal(window, null, `no window for ${url}`);
+    await settle();
   }
-  await settle();
   opened.length = 0;
   logged.length = 0;
+  question.asked.length = 0;
   // Should a window be made anyway (an 'allow' in some later code), it does not stay.
   for (const url of ['https://example.com/x?y=1', 'app://plannr/home.html', undefined]) {
     const win = fakeWindow();
@@ -330,25 +402,29 @@ test('did-create-window: a window made in spite of the deny is destroyed at once
   assert.doesNotThrow(() => contents.emit('did-create-window', gone, { url: 'https://example.com/' }));
   await settle();
   assert.deepEqual(opened, [], 'nothing is opened outside');
+  assert.deepEqual(question.asked, [], 'nothing is asked about');
   assert.equal(logged.length, 4, logged.join('\n'));
   assert.match(logged[0], /^Plannr: blocked a new window to https:\/\/example\.com, because the app is one window \(window\.open is always denied\)\.$/);
   assert.match(logged[1], /^Plannr: blocked a new window to app:\/\/plannr, because/);
   for (const line of logged) assert.doesNotMatch(line, /x\?y=1|home\.html/, line);
 });
 
-test('window.open / target=_blank: never a new window; an own page loads in the same window; http(s) opens outside', async () => {
+test('window.open / target=_blank: never a new window; an own page loads in the same window; http(s) is asked about and opened outside', async () => {
   const { lockDownContents } = await importSecurity();
-  const { contents, opened } = lockedDown(lockDownContents);
+  const { contents, opened, question } = lockedDown(lockDownContents);
   assert.equal(typeof contents.openHandler, 'function', 'a window-open handler is set');
 
   assert.deepEqual(contents.openHandler({ url: 'app://plannr/cash-flow.html', disposition: 'foreground-tab' }), { action: 'deny' });
   await settle();
   assert.deepEqual(contents.loaded, ['app://plannr/cash-flow.html'], 'the own page loads in the same window');
   assert.deepEqual(opened, []);
+  assert.deepEqual(question.asked, [], 'an own page is never asked about');
 
   for (const url of ['https://example.com/help', 'http://example.com/']) {
     contents.click();
     assert.deepEqual(contents.openHandler({ url, disposition: 'new-window' }), { action: 'deny' }, url);
+    await settle();
+    assert.deepEqual(question.asked.splice(0), [url], `${url} is asked about once`);
     assert.deepEqual(opened.splice(0), [url], `${url} goes to the system browser, exactly as given`);
   }
 
@@ -358,12 +434,13 @@ test('window.open / target=_blank: never a new window; an own page loads in the 
   }
   await settle();
   assert.deepEqual(opened, [], 'nothing blocked reaches the system browser');
+  assert.deepEqual(question.asked, [], 'nothing blocked is asked about');
   assert.deepEqual(contents.loaded, ['app://plannr/cash-flow.html'], 'nothing blocked loads in the window');
 });
 
 test('window.open: features, noopener, a name, the click disposition and a form POST change nothing', async () => {
   const { lockDownContents } = await importSecurity();
-  const { contents, opened, logged } = lockedDown(lockDownContents);
+  const { contents, opened, logged, question } = lockedDown(lockDownContents);
   // The details Electron 45 passes (HandlerDetails), as a real window gave them: window.open with
   // 'noopener,noreferrer', with a name and size features, without a user gesture, a target="_blank"
   // link (foreground-tab) and a <form method="post" target="_blank"> (postBody set).
@@ -380,6 +457,8 @@ test('window.open: features, noopener, a name, the click disposition and a form 
     const outside = contents.windowOpen({ url: 'https://example.com/help', referrer: { url: '', policy: 'no-referrer' }, ...v });
     assert.deepEqual(outside.answer, { action: 'deny' }, label);
     assert.equal(outside.window, null, label);
+    await settle();
+    assert.deepEqual(question.asked.splice(0), ['https://example.com/help'], `http(s) is asked about once: ${label}`);
     assert.deepEqual(opened.splice(0), ['https://example.com/help'], `http(s) opens outside: ${label}`);
     const own = contents.windowOpen({ url: 'app://plannr/cash-flow.html', ...v });
     assert.deepEqual(own.answer, { action: 'deny' }, label);
@@ -390,31 +469,47 @@ test('window.open: features, noopener, a name, the click disposition and a form 
   }
   await settle();
   assert.deepEqual(opened, [], 'only the http(s) address was opened, once per window.open');
+  assert.deepEqual(question.asked, [], 'only the http(s) address was asked about');
   assert.deepEqual(contents.loaded, variants.map(() => 'app://plannr/cash-flow.html'), 'an own page loads in the same window (as a plain GET)');
   assert.equal(logged.length, 2 * variants.length, logged.join('\n'));
 });
 
-test('link handlers: a failing system browser does not break the window; openExternal must be passed', async () => {
+test('link handlers: a failing system browser does not break the window; openExternal and confirmOpen must be passed', async () => {
   const { lockDownContents } = await importSecurity();
-  for (const openExternal of [() => { throw new Error('no browser'); }, () => Promise.reject(new Error('no browser'))]) {
-    const { contents } = lockedDown(lockDownContents, openExternal);
-    const e = navEvent('https://example.com/');
-    contents.click();
-    assert.doesNotThrow(() => contents.handlers['will-navigate'](e));
-    assert.equal(e.defaultPrevented, true);
-    contents.click();
-    assert.deepEqual(contents.openHandler({ url: 'https://example.com/' }), { action: 'deny' });
+  const realError = console.error;
+  const errors = [];
+  console.error = (...a) => errors.push(a.join(' '));
+  try {
+    for (const openExternal of [() => { throw new Error('no browser'); }, () => Promise.reject(new Error('no browser'))]) {
+      const { contents, question, logged } = lockedDown(lockDownContents, { openExternal });
+      const e = navEvent('https://example.com/');
+      contents.click();
+      assert.doesNotThrow(() => contents.handlers['will-navigate'](e));
+      assert.equal(e.defaultPrevented, true);
+      await settle();
+      contents.click();
+      assert.deepEqual(contents.openHandler({ url: 'https://example.com/' }), { action: 'deny' });
+      await settle(); // a rejected openExternal is handled (an unhandled rejection would fail this file)
+      assert.equal(question.asked.length, 2, 'a system browser that failed does not stop the next question');
+      assert.deepEqual(logged, []);
+    }
+  } finally {
+    console.error = realError;
   }
-  await settle(); // a rejected openExternal is handled (an unhandled rejection would fail this file)
+  assert.equal(errors.length, 4, errors.join('\n'));
+  for (const line of errors) assert.match(line, /^Plannr: the link could not be opened in the system browser: no browser$/);
   for (const options of [undefined, {}, { openExternal: 'yes' }]) {
     assert.throws(() => lockDownContents(fakeContents(), options), /openExternal/, JSON.stringify(options));
+  }
+  for (const confirmOpen of [undefined, 'yes', true]) {
+    assert.throws(() => lockDownContents(fakeContents(), { openExternal: () => {}, confirmOpen }), /confirmOpen/, String(confirmOpen));
   }
 });
 
 test('a blocked link is logged with why; the log names only the scheme and host, never a password, path or query', async () => {
   const { lockDownContents, describeUrl } = await importSecurity();
   assert.equal(typeof describeUrl, 'function', 'security.js exports describeUrl');
-  const { contents, opened, logged } = lockedDown(lockDownContents);
+  const { contents, opened, logged, question } = lockedDown(lockDownContents);
   assert.equal(contents.pageNavigates('mailto:someone@example.com?subject=hello'), 'stopped');
   assert.equal(contents.pageNavigates('https://user:hunter2@example.com/private/path?token=abc#frag'), 'stopped');
   assert.equal(contents.pageNavigates('file:///C:/Users/someone/notes.txt'), 'stopped');
@@ -424,6 +519,7 @@ test('a blocked link is logged with why; the log names only the scheme and host,
   assert.deepEqual(contents.windowOpen({ url: 'https://:hunter2@example.com/x?y=2', disposition: 'new-window' }).answer, { action: 'deny' });
   await settle();
   assert.deepEqual(opened, [], 'nothing blocked is opened');
+  assert.deepEqual(question.asked, [], 'nothing blocked is asked about');
   assert.equal(logged.length, 7, logged.join('\n'));
   for (const line of logged) assert.match(line, /^Plannr: blocked /, line);
   assert.match(logged[0], /mailto:.*never opened/);
@@ -445,25 +541,27 @@ test('a blocked link is logged with why; the log names only the scheme and host,
   assert.equal(describeUrl('app://plannr/home.html?x'), 'app://plannr');
   for (const bad of ['not a url', '', null, undefined, 42]) assert.match(describeUrl(bad), /^\(not a valid address\)$/, String(bad));
 
-  // Own pages and http(s) links are not blocked, so they are not logged.
+  // Own pages, and http(s) links answered Open, are not blocked, so they are not logged.
   logged.length = 0;
   assert.equal(contents.pageNavigates('app://plannr/cash-flow.html'), 'goes ahead');
   contents.click();
   assert.equal(contents.pageNavigates('https://example.com/help'), 'stopped');
+  await settle();
   contents.click();
   contents.windowOpen({ url: 'https://example.com/help', disposition: 'foreground-tab' });
+  await settle();
   contents.windowOpen({ url: 'app://plannr/cash-flow.html', disposition: 'foreground-tab' });
   await settle();
   assert.deepEqual(logged, []);
 
   // log must be a function when given; without it, a blocked link goes to console.warn.
-  assert.throws(() => lockDownContents(fakeContents(), { openExternal: () => {}, log: 'yes' }), /log/);
+  assert.throws(() => lockDownContents(fakeContents(), { openExternal: () => {}, confirmOpen: async () => false, log: 'yes' }), /log/);
   const warned = [];
   const realWarn = console.warn;
   console.warn = (...a) => warned.push(a.join(' '));
   try {
     const bare = fakeContents();
-    lockDownContents(bare, { openExternal: () => {} });
+    lockDownContents(bare, { openExternal: () => {}, confirmOpen: async () => false });
     bare.pageNavigates('mailto:someone@example.com');
   } finally {
     console.warn = realWarn;
@@ -472,76 +570,65 @@ test('a blocked link is logged with why; the log names only the scheme and host,
   assert.match(warned[0], /^Plannr: blocked .*mailto:/);
 });
 
-// Outside links nobody clicked (2026-11-29). Electron 45's navigation events and window-open
-// details do not say whether a person started them (electron.d.ts:25651-25740,
-// WebContentsWill*NavigateEventParams; :23034, HandlerDetails), but the main process sees real
-// input before the page acts on it (before-mouse-event, before-input-event). So an http(s) address
-// from will-navigate or window.open is opened in the system browser only within USER_INPUT_MS of a
-// real click (left or middle button up), Enter or Space; otherwise it is stopped and logged.
-test('an http(s) link nobody clicked is stopped and logged, never opened: will-navigate and window.open', async () => {
+// No time window (the owner's decision, 2026-12-06: "Replace the 1-second rule with a confirmation
+// dialog"). Every http(s) address from will-navigate or window.open is asked about, whatever came
+// before it: a click, a key, or nothing at all (a script or a <meta refresh>). Until 2026-12-06 an
+// address with no real click, Enter or Space in the second before it was stopped and logged without
+// a question (USER_INPUT_MS).
+test('an http(s) link is always asked about, whatever came before it (no time window): will-navigate and window.open', async () => {
   const security = await importSecurity();
   const { lockDownContents } = security;
-  const USER_INPUT_MS = 1000; // checked against security.js's export at the end
-  const { contents, opened, logged } = lockedDown(lockDownContents);
   const URL_ = 'https://example.com/help?q=secret';
   const ways = {
-    'a link': () => contents.pageNavigates(URL_),
-    'window.open': () => {
-      const { answer, window } = contents.windowOpen({ url: URL_, frameName: '', features: '', disposition: 'foreground-tab' });
+    'a link': (c) => c.pageNavigates(URL_),
+    'window.open': (c) => {
+      const { answer, window } = c.windowOpen({ url: URL_, frameName: '', features: '', disposition: 'foreground-tab' });
       assert.deepEqual(answer, { action: 'deny' });
       assert.equal(window, null);
       return 'stopped';
     },
   };
-  // [what came just before, whether the link opens]
+  // [what came just before]
   const cases = [
-    ['nothing (a script or <meta refresh>)', () => {}, false],
-    ['a left click', () => contents.click('left'), true],
-    ['a middle click', () => contents.click('middle'), true],
-    ['a right click', () => contents.click('right'), false],
-    ['a left button down only', () => contents.mouse('mouseDown'), false],
-    ['mouse moves and a wheel', () => { contents.mouse('mouseMove'); contents.mouse('mouseEnter'); contents.mouse('mouseWheel'); }, false],
-    ['Enter, key down', () => contents.key('Enter', 'keyDown'), true],
-    ['Enter on the number pad', () => contents.key('Enter', 'keyDown', 'NumpadEnter'), true],
-    ['Space, key up (a button)', () => contents.key(' ', 'keyUp'), true],
-    // Enter acts on its key down and Space on its key up (a real window: a focused link follows on
-    // Enter's key down, a focused button presses on Space's key up), so only that half counts: one
-    // press, one chance. A key the system repeats while it is held down never counts.
-    ['Enter, key up only', () => contents.key('Enter', 'keyUp'), false],
-    ['Space, key down only', () => contents.key(' ', 'keyDown'), false],
-    ['Enter held down: a repeated key down only', () => contents.repeat('Enter'), false],
-    ['Space held down: repeated key downs, then its key up', () => { contents.key(' ', 'keyDown'); contents.repeat(' '); contents.repeat(' '); contents.key(' ', 'keyUp'); }, true],
-    ['other keys', () => { contents.press('a'); contents.press('Escape'); contents.press('Tab'); contents.press('Shift'); }, false],
-    ['empty input events', () => { contents.emit('before-mouse-event', {}, undefined); contents.emit('before-input-event', {}, null); contents.emit('input-event', {}, undefined); }, false],
-    [`a click ${USER_INPUT_MS} ms before`, () => { contents.click(); contents.wait(USER_INPUT_MS); }, true],
-    [`a click ${USER_INPUT_MS + 1} ms before`, () => { contents.click(); contents.wait(USER_INPUT_MS + 1); }, false],
-    [`Enter ${USER_INPUT_MS + 1} ms before`, () => { contents.press('Enter'); contents.wait(USER_INPUT_MS + 1); }, false],
+    ['nothing (a script or <meta refresh>)', () => {}],
+    ['a left click', (c) => c.click('left')],
+    ['a middle click', (c) => c.click('middle')],
+    ['a right click', (c) => c.click('right')],
+    ['a left button down only', (c) => c.mouse('mouseDown')],
+    ['mouse moves and a wheel', (c) => { c.mouse('mouseMove'); c.mouse('mouseEnter'); c.mouse('mouseWheel'); }],
+    ['Enter, key down', (c) => c.key('Enter', 'keyDown')],
+    ['Enter on the number pad', (c) => c.key('Enter', 'keyDown', 'NumpadEnter')],
+    ['Space, key up (a button)', (c) => c.key(' ', 'keyUp')],
+    ['Enter, key up only', (c) => c.key('Enter', 'keyUp')],
+    ['Space, key down only', (c) => c.key(' ', 'keyDown')],
+    ['Enter held down: a repeated key down only', (c) => c.repeat('Enter')],
+    ['other keys', (c) => { c.press('a'); c.press('Escape'); c.press('Tab'); c.press('Shift'); }],
+    ['empty input events', (c) => { c.emit('before-mouse-event', {}, undefined); c.emit('before-input-event', {}, null); c.emit('input-event', {}, undefined); }],
   ];
   for (const [way, follow] of Object.entries(ways)) {
-    for (const [before, input, opens] of cases) {
-      contents.wait(USER_INPUT_MS + 1); // earlier input no longer counts
-      opened.length = 0;
-      logged.length = 0;
-      input();
-      assert.equal(follow(), 'stopped', `${way} after ${before}: never loads in the window`);
-      await settle();
-      assert.deepEqual(contents.loaded, [], `${way} after ${before}: nothing loads in the window`);
-      if (opens) {
-        assert.deepEqual(opened, [URL_], `${way} after ${before}: opened in the system browser`);
-        assert.deepEqual(logged, [], `${way} after ${before}: not logged`);
-      } else {
-        assert.deepEqual(opened, [], `${way} after ${before}: NOT opened in the system browser`);
-        assert.equal(logged.length, 1, `${way} after ${before}: logged once: ${logged.join(' | ')}`);
-        assert.equal(logged[0], `Plannr: blocked ${way} to https://example.com, because nobody clicked it just before (a page or a script started it), so it is not opened in the system browser.`);
+    for (const [before, input] of cases) {
+      for (const answer of [true, false]) {
+        const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ answer }) });
+        input(contents);
+        assert.equal(follow(contents), 'stopped', `${way} after ${before}: never loads in the window`);
+        await settle();
+        const label = `${way} after ${before}, answered ${answer ? 'Open' : 'Cancel'}`;
+        assert.deepEqual(question.asked, [URL_], `${label}: asked about once`);
+        assert.deepEqual(contents.loaded, [], `${label}: nothing loads in the window`);
+        if (answer) {
+          assert.deepEqual(opened, [URL_], `${label}: opened in the system browser`);
+          assert.deepEqual(logged, [], `${label}: not logged`);
+        } else {
+          assert.deepEqual(opened, [], `${label}: NOT opened`);
+          assert.deepEqual(logged, [LINE.cancelled(way)], `${label}: logged once`);
+        }
       }
     }
   }
 
-  // The gate is only for http(s): an own page needs no click, and a click does not open anything
-  // else (another scheme, a user name or password).
-  contents.wait(USER_INPUT_MS + 1);
-  opened.length = 0;
-  logged.length = 0;
+  // The question is only for http(s): an own page is never asked about, and a click does not get
+  // anything else asked about or opened (another scheme, a user name or password).
+  const { contents, opened, logged, question } = lockedDown(lockDownContents);
   assert.equal(contents.pageNavigates('app://plannr/cash-flow.html'), 'goes ahead', 'an own page, nobody clicked');
   contents.windowOpen({ url: 'app://plannr/home.html', disposition: 'foreground-tab' });
   await settle();
@@ -553,376 +640,504 @@ test('an http(s) link nobody clicked is stopped and logged, never opened: will-n
     contents.windowOpen({ url, disposition: 'foreground-tab' });
   }
   await settle();
+  assert.deepEqual(question.asked, [], 'no question for an own page or a blocked address');
   assert.deepEqual(opened, [], 'a click opens no blocked address');
   assert.equal(logged.length, 6, logged.join('\n'));
-  for (const line of logged) assert.doesNotMatch(line, /nobody clicked/, line);
+  for (const line of logged) assert.doesNotMatch(line, /question|Cancel|double-click/, line);
 
-  // now must be a function when given; without it, the real clock is used.
-  assert.throws(() => lockDownContents(fakeContents(), { openExternal: () => {}, now: 'soon' }), /now/);
-  const realOpened = [];
-  const realLogged = [];
-  const real = fakeContents();
-  lockDownContents(real, { openExternal: (url) => { realOpened.push(url); }, log: (m) => realLogged.push(m) });
-  assert.equal(real.pageNavigates('https://example.com/a'), 'stopped');
-  real.click();
-  assert.equal(real.pageNavigates('https://example.com/b'), 'stopped');
-  assert.deepEqual(realOpened, ['https://example.com/b'], 'with the real clock: only the clicked link opens');
-  assert.equal(realLogged.length, 1, realLogged.join('\n'));
-  assert.equal(security.USER_INPUT_MS, USER_INPUT_MS, 'security.js exports USER_INPUT_MS (the self-test waits it out)');
+  assert.equal(security.USER_INPUT_MS, undefined, 'the 1 s rule is gone: security.js no longer exports USER_INPUT_MS');
+  assert.throws(() => lockDownContents(fakeContents(), { openExternal: () => {} }), /confirmOpen/, 'no question, no link rules');
 });
 
-// One press, one outside link (2026-11-29, second review). The first http(s) address after a real
-// click, Enter or Space uses that press up; every next one is stopped and logged as one nobody
-// clicked, until the next press. Before, one click let every http(s) address in the next second
-// through: in a real window a script's window.open every 50 ms got 20 browser tabs from one click.
-const nobodyClickedLine = (way) => `Plannr: blocked ${way} to https://example.com, because nobody clicked it just before (a page or a script started it), so it is not opened in the system browser.`;
-
-test('one click, then two links (will-navigate): only the first opens, the second is stopped and logged', async () => {
+// Cancel, Escape and closing the dialog (main.js maps all three to Cancel) open nothing. Only an
+// answer of true is Open: anything else counts as Cancel.
+test('Cancel opens nothing and logs one line with the scheme and host only; only true means Open', async () => {
   const { lockDownContents } = await importSecurity();
-  const { contents, opened, logged } = lockedDown(lockDownContents);
+  for (const answer of [false, undefined, null, 0, 1, 'yes', 'Open', { response: 0 }]) {
+    const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ answer }) });
+    contents.click();
+    assert.equal(contents.pageNavigates('https://example.com/private/path?token=abc'), 'stopped');
+    await settle();
+    contents.click();
+    contents.windowOpen({ url: 'https://example.com/x?y=2', disposition: 'foreground-tab' });
+    await settle();
+    const label = JSON.stringify(answer);
+    assert.equal(question.asked.length, 2, label);
+    assert.deepEqual(opened, [], `${label}: nothing opens`);
+    assert.deepEqual(logged, [LINE.cancelled('a link'), LINE.cancelled('window.open')], label);
+  }
+});
+
+// If the question cannot be asked (confirmOpen throws or rejects: no window, the dialog failed) or
+// the window is gone, nothing opens, and one line says so.
+test('a question that fails, or a window that is gone, opens nothing (logged)', async () => {
+  const { lockDownContents } = await importSecurity();
+  const failing = [
+    () => { throw new Error('the window is gone'); },
+    () => Promise.reject(new Error('dialog failed')),
+  ];
+  for (const confirmOpen of failing) {
+    const asked = [];
+    const question = { confirmOpen: (url) => { asked.push(url); return confirmOpen(url); } };
+    const { contents, opened, logged } = lockedDown(lockDownContents, { question });
+    contents.click();
+    assert.doesNotThrow(() => contents.pageNavigates('https://example.com/a?secret=1'));
+    await settle();
+    contents.click();
+    assert.deepEqual(contents.windowOpen({ url: 'https://example.com/b', disposition: 'foreground-tab' }).answer, { action: 'deny' });
+    await settle();
+    assert.deepEqual(asked, ['https://example.com/a?secret=1', 'https://example.com/b'], 'a failed question does not stop the next one');
+    assert.deepEqual(opened, [], 'nothing opens');
+    assert.deepEqual(logged, [LINE.noQuestion('a link'), LINE.noQuestion('window.open')]);
+  }
+  // A window whose contents are destroyed: not asked about at all; and if they are destroyed while
+  // the question is open, the answer opens nothing.
+  {
+    const question = fakeQuestion({ hold: true });
+    const { contents, opened, logged } = lockedDown(lockDownContents, { question });
+    let destroyed = false;
+    contents.isDestroyed = () => destroyed;
+    contents.click();
+    contents.pageNavigates('https://example.com/a');
+    destroyed = true;
+    question.open();
+    await settle();
+    destroyed = false;
+    assert.deepEqual(opened, [], 'gone while the question was open: Open opens nothing');
+    destroyed = true;
+    contents.windowOpen({ url: 'https://example.com/b', disposition: 'foreground-tab' });
+    await settle();
+    assert.deepEqual(question.asked, ['https://example.com/a'], 'gone: not asked about');
+    assert.deepEqual(opened, []);
+    assert.deepEqual(logged, [LINE.gone('a link'), LINE.gone('window.open')]);
+  }
+});
+
+// One question at a time (2026-12-06). While "Open this link in your browser?" is open, every other
+// outside address (a second link, a script's next window.open) is stopped and logged, without a
+// second question. Once it is answered, the next address is asked about again, with or without a
+// click.
+test('one question at a time: a second link while the question is open is stopped and logged; after the answer the next one asks', async () => {
+  const { lockDownContents } = await importSecurity();
+  const question = fakeQuestion({ hold: true });
+  const { contents, opened, logged } = lockedDown(lockDownContents, { question });
   contents.click();
   assert.equal(contents.pageNavigates('https://example.com/first'), 'stopped');
   assert.equal(contents.pageNavigates('https://example.com/second'), 'stopped');
   await settle();
-  assert.deepEqual(opened, ['https://example.com/first'], 'one click opens one outside link');
-  assert.deepEqual(logged, [nobodyClickedLine('a link')]);
-  // The next click opens the next one (and only that one).
-  contents.wait(10);
+  assert.deepEqual(question.asked, ['https://example.com/first'], 'one question');
+  assert.deepEqual(opened, [], 'nothing opens before the answer');
+  assert.deepEqual(logged, [LINE.oneAtATime('a link')]);
+  question.open();
+  await settle();
+  assert.deepEqual(opened, ['https://example.com/first'], 'Open: the link asked about opens, once');
+  // The next click asks about the next one (and only that one).
   contents.click();
   assert.equal(contents.pageNavigates('https://example.com/third'), 'stopped');
   assert.equal(contents.pageNavigates('https://example.com/fourth'), 'stopped');
+  question.cancel();
   await settle();
-  assert.deepEqual(opened, ['https://example.com/first', 'https://example.com/third']);
-  assert.deepEqual(logged, [nobodyClickedLine('a link'), nobodyClickedLine('a link')]);
+  assert.deepEqual(question.asked, ['https://example.com/first', 'https://example.com/third']);
+  assert.deepEqual(opened, ['https://example.com/first'], 'Cancel: nothing more opens');
+  assert.deepEqual(logged, [LINE.oneAtATime('a link'), LINE.oneAtATime('a link'), LINE.cancelled('a link')]);
+  // After the answer, an address nobody clicked is asked about too.
+  assert.equal(contents.pageNavigates('https://example.com/fifth'), 'stopped');
+  question.open();
+  await settle();
+  assert.deepEqual(question.asked, ['https://example.com/first', 'https://example.com/third', 'https://example.com/fifth']);
+  assert.deepEqual(opened, ['https://example.com/first', 'https://example.com/fifth']);
+  // Own pages and blocked addresses are not held up by an open question.
+  contents.click();
+  contents.pageNavigates('https://example.com/sixth');
+  assert.equal(contents.pageNavigates('app://plannr/cash-flow.html'), 'goes ahead', 'an own page goes ahead while a question is open');
+  assert.equal(contents.pageNavigates('mailto:someone@example.com'), 'stopped');
+  question.cancel();
+  await settle();
+  assert.match(logged[logged.length - 2], /^Plannr: blocked a link to mailto:, because mailto: addresses are never opened\.$/);
   assert.deepEqual(contents.loaded, []);
 });
 
-test('one click, then two window.open calls (or a flood, or one of each): only the first opens', async () => {
+test('a 20-call window.open flood gives one question, after a click or with nobody clicking', async () => {
   const { lockDownContents } = await importSecurity();
-  {
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.click();
-    for (const url of ['https://example.com/first', 'https://example.com/second']) {
-      const { answer, window } = contents.windowOpen({ url, frameName: '', features: '', disposition: 'foreground-tab' });
-      assert.deepEqual(answer, { action: 'deny' }, url);
-      assert.equal(window, null, url);
-    }
-    await settle();
-    assert.deepEqual(opened, ['https://example.com/first'], 'one click opens one window.open address');
-    assert.deepEqual(logged, [nobodyClickedLine('window.open')]);
-  }
-  {
-    // The second review's flood: a script calls window.open every 50 ms; one click in between.
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.click();
+  for (const clicked of [true, false]) {
+    const question = fakeQuestion({ hold: true });
+    const { contents, opened, logged } = lockedDown(lockDownContents, { question });
+    if (clicked) contents.click();
     for (let i = 0; i < 20; i += 1) {
-      contents.windowOpen({ url: `https://example.com/flood/${i}`, disposition: 'foreground-tab' });
-      contents.wait(50);
+      const { answer, window } = contents.windowOpen({ url: `https://example.com/flood/${i}`, disposition: 'foreground-tab' });
+      assert.deepEqual(answer, { action: 'deny' }, `call ${i}`);
+      assert.equal(window, null, `call ${i}`);
     }
     await settle();
-    assert.deepEqual(opened, ['https://example.com/flood/0'], 'one click, 20 window.open calls: one opens');
+    const label = clicked ? 'after a click' : 'nobody clicked';
+    assert.deepEqual(question.asked, ['https://example.com/flood/0'], `${label}: one question, for the first call`);
     assert.equal(logged.length, 19, logged.join('\n'));
-    for (const line of logged) assert.equal(line, nobodyClickedLine('window.open'));
+    for (const line of logged) assert.equal(line, LINE.oneAtATime('window.open'));
+    question.open();
+    await settle();
+    assert.deepEqual(opened, ['https://example.com/flood/0'], `${label}: Open opens the one asked about`);
   }
+  // The flood while the answer comes at once, but all in one go (one script run): still one question.
   {
-    // A window.open and a link after one click (a script on the click, then the link itself).
-    const { contents, opened, logged } = lockedDown(lockDownContents);
+    const { contents, opened, logged, question } = lockedDown(lockDownContents);
+    for (let i = 0; i < 20; i += 1) contents.windowOpen({ url: `https://example.com/flood/${i}`, disposition: 'foreground-tab' });
+    await settle();
+    assert.deepEqual(question.asked, ['https://example.com/flood/0']);
+    assert.deepEqual(opened, ['https://example.com/flood/0']);
+    assert.equal(logged.length, 19);
+  }
+  // A window.open and a link after one click (a script on the click, then the link itself): one
+  // question, for whichever came first.
+  {
+    const question = fakeQuestion({ hold: true });
+    const { contents, opened, logged } = lockedDown(lockDownContents, { question });
     contents.click();
     contents.windowOpen({ url: 'https://example.com/script', disposition: 'foreground-tab' });
     assert.equal(contents.pageNavigates('https://example.com/link'), 'stopped');
+    question.cancel();
     await settle();
-    assert.deepEqual(opened, ['https://example.com/script']);
-    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
+    assert.deepEqual(question.asked, ['https://example.com/script']);
+    assert.deepEqual(opened, []);
+    assert.deepEqual(logged, [LINE.oneAtATime('a link'), LINE.cancelled('window.open')]);
   }
 });
 
-test('a held key does not open the gate again; a press is one press (down and up together)', async () => {
+// A held Enter is one press (2026-11-29; kept with the double-click protection, 2026-12-06): the key
+// downs the system repeats while Enter is held (isAutoRepeat) belong to the first one, so the link
+// they follow again is stopped and logged without another question. A new Enter (its first key
+// down), Space's key up and a click start again.
+test('a held Enter asks once; the key downs it repeats do not ask again', async () => {
   const { lockDownContents } = await importSecurity();
-  const { contents, opened, logged } = lockedDown(lockDownContents);
-  const follow = (url) => { assert.equal(contents.pageNavigates(url), 'stopped', url); };
-  // Enter held down on a link: its first key down opens the link; the key downs the system repeats
-  // while it is held (isAutoRepeat) open nothing, nor does its key up when it is let go.
-  contents.key('Enter', 'keyDown');
-  follow('https://example.com/enter');
-  for (let i = 0; i < 3; i += 1) {
-    contents.wait(30);
-    contents.repeat('Enter');
-    follow(`https://example.com/held-${i}`);
-  }
-  contents.key('Enter', 'keyUp');
-  follow('https://example.com/after-enter-up');
-  await settle();
-  assert.deepEqual(opened, ['https://example.com/enter'], 'Enter held down: one link');
-  assert.equal(logged.length, 4, logged.join('\n'));
-  for (const line of logged) assert.equal(line, nobodyClickedLine('a link'));
-
-  // Space: its key down (also repeated) opens nothing; its key up opens one.
-  opened.length = 0;
-  logged.length = 0;
-  contents.wait(10);
-  contents.key(' ', 'keyDown');
-  follow('https://example.com/space-down');
-  contents.repeat(' ');
-  follow('https://example.com/space-held');
-  contents.key(' ', 'keyUp');
-  follow('https://example.com/space-up');
-  follow('https://example.com/space-up-again');
-  // A click: its button down opens nothing, its button up opens one.
-  contents.wait(10);
-  contents.mouse('mouseDown');
-  follow('https://example.com/mouse-down');
-  contents.mouse('mouseUp');
-  follow('https://example.com/mouse-up');
-  follow('https://example.com/mouse-up-again');
-  await settle();
-  assert.deepEqual(opened, ['https://example.com/space-up', 'https://example.com/mouse-up']);
-  assert.equal(logged.length, 5, logged.join('\n'));
-
-  // A repeated key down alone, with nothing before it, opens nothing either.
-  opened.length = 0;
-  logged.length = 0;
-  contents.wait(1001);
-  contents.repeat('Enter');
-  follow('https://example.com/repeat-only');
-  await settle();
-  assert.deepEqual(opened, []);
-  assert.deepEqual(logged, [nobodyClickedLine('a link')]);
-});
-
-// A double-click is one press (2026-12-04, third review). Chromium numbers the clicks of a quick
-// run on one spot (clickCount 1, 2, 3 on the button down; the button up has the same number unless
-// the pointer left the roughly 2 px double-click square while the button was down, when it comes
-// with clickCount 0); only the first click of a run counts.
-// Before, every click of the run counted again: in a real Electron 45 window an ordinary
-// double-click (its clicks 30 to 300 ms apart) opened the same outside link twice, and a
-// triple-click three times. The link of the first click is followed before the second click comes,
-// so the tests send them in that order.
-test('a double-click or triple-click is one press: only its first click counts', async () => {
-  const { lockDownContents } = await importSecurity();
-  const follow = (contents, url) => assert.equal(contents.pageNavigates(url), 'stopped', url);
-  {
-    // A double-click on an outside link: it opens once; the second click's navigation is logged.
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.click('left', 1);
-    follow(contents, 'https://example.com/double');
-    contents.wait(120);
-    contents.click('left', 2);
-    follow(contents, 'https://example.com/double');
+  for (const hold of [false, true]) {
+    const question = fakeQuestion({ hold });
+    const { contents, opened, logged } = lockedDown(lockDownContents, { question });
+    const follow = (url) => assert.equal(contents.pageNavigates(url), 'stopped', url);
+    contents.key('Enter', 'keyDown');
+    follow('https://example.com/enter');
     await settle();
-    assert.deepEqual(opened, ['https://example.com/double'], 'a double-click opens the link once');
-    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
-  }
-  {
-    // A triple-click: once; the second and third clicks' navigations are logged.
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    for (const clickCount of [1, 2, 3]) {
-      contents.click('left', clickCount);
-      follow(contents, 'https://example.com/triple');
-      contents.wait(120);
-    }
-    await settle();
-    assert.deepEqual(opened, ['https://example.com/triple'], 'a triple-click opens the link once');
-    assert.deepEqual(logged, [nobodyClickedLine('a link'), nobodyClickedLine('a link')]);
-  }
-  // A middle-button double-click on a link, and a double-click on a target="_blank" link: Chromium
-  // hands each click to the window-open handler. Once each.
-  for (const [button, disposition] of [['middle', 'background-tab'], ['left', 'foreground-tab']]) {
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    for (const clickCount of [1, 2]) {
-      contents.click(button, clickCount);
-      const { answer } = contents.windowOpen({ url: 'https://example.com/tab', frameName: '', features: '', disposition });
-      assert.deepEqual(answer, { action: 'deny' });
-      contents.wait(120);
-    }
-    await settle();
-    assert.deepEqual(opened, ['https://example.com/tab'], `${button} double-click (${disposition})`);
-    assert.deepEqual(logged, [nobodyClickedLine('window.open')], `${button} double-click (${disposition})`);
-  }
-  {
-    // A link with a dblclick listener that calls window.open: the link opens once; its second
-    // navigation and the listener's window.open are logged.
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.click('left', 1);
-    follow(contents, 'https://example.com/link');
-    contents.wait(120);
-    contents.click('left', 2);
-    follow(contents, 'https://example.com/link');
-    contents.windowOpen({ url: 'https://example.com/on-dblclick', disposition: 'foreground-tab' });
-    await settle();
-    assert.deepEqual(opened, ['https://example.com/link']);
-    assert.deepEqual(logged, [nobodyClickedLine('a link'), nobodyClickedLine('window.open')]);
-  }
-  {
-    // Both clicks before either navigation (sent in one go): still once.
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.click('left', 1);
-    contents.click('left', 2);
-    follow(contents, 'https://example.com/first');
-    follow(contents, 'https://example.com/second');
-    await settle();
-    assert.deepEqual(opened, ['https://example.com/first']);
-    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
-  }
-  {
-    // A double-click on something that is not a link, whose dblclick listener calls window.open:
-    // the first click's press is still there (nothing used it), so that one window.open opens, once.
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.click('left', 1);
-    contents.wait(120);
-    contents.click('left', 2);
-    contents.windowOpen({ url: 'https://example.com/on-dblclick', disposition: 'foreground-tab' });
-    contents.windowOpen({ url: 'https://example.com/again', disposition: 'foreground-tab' });
-    await settle();
-    assert.deepEqual(opened, ['https://example.com/on-dblclick']);
-    assert.deepEqual(logged, [nobodyClickedLine('window.open')]);
-  }
-  {
-    // A new click after the run (clickCount 1 again: Chromium starts a new run once the system's
-    // double-click time has passed or the pointer has moved more than about 2 px) is a new press.
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.click('left', 1);
-    follow(contents, 'https://example.com/a');
-    contents.wait(120);
-    contents.click('left', 2);
-    follow(contents, 'https://example.com/a');
-    contents.wait(600);
-    contents.click('left', 1);
-    follow(contents, 'https://example.com/b');
-    await settle();
-    assert.deepEqual(opened, ['https://example.com/a', 'https://example.com/b']);
-    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
-  }
-  {
-    // A button up that does not say its clickCount (or says 0) counts as a click, as before.
-    for (const mouse of [{ type: 'mouseUp', button: 'left' }, { type: 'mouseUp', button: 'left', clickCount: 0 }]) {
-      const { contents, opened, logged } = lockedDown(lockDownContents);
-      contents.emit('before-mouse-event', {}, mouse);
-      follow(contents, 'https://example.com/plain');
+    for (let i = 0; i < 3; i += 1) {
+      contents.repeat('Enter');
+      follow('https://example.com/enter');
       await settle();
-      assert.deepEqual(opened, ['https://example.com/plain'], JSON.stringify(mouse));
-      assert.deepEqual(logged, []);
     }
-  }
-});
-
-// A hand that moves while the button is down (2026-12-05, fourth review). When the pointer leaves
-// the system's double-click square (about 2 px each way) while the button is down, Chromium sends
-// that button up with clickCount 0, not 2, though its button down said 2 and the page still gets
-// the second click (detail 2, and a dblclick). Measured with mouse messages posted to a real
-// Electron 45 window: a double-click whose second click moved 3 px or more while held opened the
-// link twice, and so did a triple-click whose third click moved. Such a button up is still part of
-// the run: it counts only if the button down that started it was not numbered above 1.
-test('a double-click whose second click moves while the button is down is still one press', async () => {
-  const { lockDownContents } = await importSecurity();
-  const follow = (contents, url) => assert.equal(contents.pageNavigates(url), 'stopped', url);
-  {
-    // Down 1, up 1, the link; 120 ms later down 2, up 0, the link: it opens once.
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.click('left', 1);
-    follow(contents, 'https://example.com/moved');
-    contents.wait(120);
-    contents.mouse('mouseDown', 'left', 2);
-    contents.wait(15);
-    contents.mouse('mouseUp', 'left', 0);
-    follow(contents, 'https://example.com/moved');
+    if (hold) question.open();
     await settle();
-    assert.deepEqual(opened, ['https://example.com/moved'], 'a double-click with a moving second click opens the link once');
-    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
-  }
-  {
-    // A triple-click whose third click moves: once; the second and third clicks are logged.
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.click('left', 1);
-    follow(contents, 'https://example.com/triple-moved');
-    contents.wait(120);
-    contents.click('left', 2);
-    follow(contents, 'https://example.com/triple-moved');
-    contents.wait(120);
-    contents.mouse('mouseDown', 'left', 3);
-    contents.mouse('mouseUp', 'left', 0);
-    follow(contents, 'https://example.com/triple-moved');
+    const label = hold ? 'the question still open' : 'answered at once';
+    assert.deepEqual(question.asked, ['https://example.com/enter'], `Enter held down (${label}): one question`);
+    assert.deepEqual(opened, ['https://example.com/enter'], `Enter held down (${label}): one link`);
+    const why = hold ? LINE.oneAtATime('a link') : LINE.runAsked('a link');
+    assert.deepEqual(logged, [why, why, why], label);
+    // A new Enter (its key up, then a new first key down) is a new press: it asks again.
+    logged.length = 0;
+    contents.key('Enter', 'keyUp');
+    contents.key('Enter', 'keyDown');
+    follow('https://example.com/enter-again');
+    if (hold) question.open();
     await settle();
-    assert.deepEqual(opened, ['https://example.com/triple-moved']);
-    assert.deepEqual(logged, [nobodyClickedLine('a link'), nobodyClickedLine('a link')]);
-  }
-  // The middle button on a link, and the left button on a target="_blank" link (window-open): once.
-  for (const [button, disposition] of [['middle', 'background-tab'], ['left', 'foreground-tab']]) {
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.click(button, 1);
-    contents.windowOpen({ url: 'https://example.com/tab-moved', frameName: '', features: '', disposition });
-    contents.wait(120);
-    contents.mouse('mouseDown', button, 2);
-    contents.mouse('mouseUp', button, 0);
-    contents.windowOpen({ url: 'https://example.com/tab-moved', frameName: '', features: '', disposition });
-    await settle();
-    assert.deepEqual(opened, ['https://example.com/tab-moved'], `${button} (${disposition})`);
-    assert.deepEqual(logged, [nobodyClickedLine('window.open')], `${button} (${disposition})`);
-  }
-  {
-    // Still a click: a single click whose button up says 0 after a first button down (down 1, up 0).
-    // After a run whose second click moved, a new click (down 1, up 1) is a new press.
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.mouse('mouseDown', 'left', 1);
-    contents.mouse('mouseUp', 'left', 0);
-    follow(contents, 'https://example.com/single');
-    contents.wait(120);
-    contents.mouse('mouseDown', 'left', 2);
-    contents.mouse('mouseUp', 'left', 0);
-    follow(contents, 'https://example.com/single');
-    contents.wait(600);
-    contents.click('left', 1);
-    follow(contents, 'https://example.com/next');
-    await settle();
-    assert.deepEqual(opened, ['https://example.com/single', 'https://example.com/next']);
-    assert.deepEqual(logged, [nobodyClickedLine('a link')]);
-  }
-  {
-    // Each button has its own run: a middle button down numbered 2 does not stop a left click.
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.mouse('mouseDown', 'middle', 2);
-    contents.click('left', 1);
-    follow(contents, 'https://example.com/left');
-    await settle();
-    assert.deepEqual(opened, ['https://example.com/left']);
+    assert.deepEqual(question.asked, ['https://example.com/enter', 'https://example.com/enter-again'], label);
+    assert.deepEqual(opened, ['https://example.com/enter', 'https://example.com/enter-again'], label);
     assert.deepEqual(logged, []);
   }
 });
 
-test('own pages and blocked addresses do not use a press up; a failing system browser does', async () => {
-  const { lockDownContents } = await importSecurity();
-  {
-    const { contents, opened, logged } = lockedDown(lockDownContents);
-    contents.click();
-    assert.equal(contents.pageNavigates('app://plannr/cash-flow.html'), 'goes ahead');
-    contents.windowOpen({ url: 'app://plannr/home.html', disposition: 'foreground-tab' });
-    assert.equal(contents.pageNavigates('mailto:someone@example.com'), 'stopped');
-    contents.windowOpen({ url: 'https://user:pw@example.com/', disposition: 'foreground-tab' });
-    assert.equal(contents.redirects('https://example.com/redirect'), 'stopped');
-    assert.equal(contents.pageNavigates('https://example.com/frame', { mainFrame: false }), 'stopped');
-    assert.equal(contents.pageNavigates('https://example.com/after'), 'stopped');
+// A double-click is one press (2026-12-04, third review), and asks once (2026-12-06: "Keep the
+// double-click protection"). Chromium numbers the clicks of a quick run on one spot (clickCount 1,
+// 2, 3 on the button down; the button up has the same number unless the pointer left the roughly
+// 2 px double-click square while the button was down, when it comes with clickCount 0). Once a run
+// has asked, the outside addresses that come after its second click are stopped and logged, until
+// a new press. The link of the first click is followed before the second click comes, so the tests
+// send them in that order. Each case runs twice: with the question answered at once (it is closed
+// when the second click comes: the second click of the run arrives just after the dialog closed),
+// and with the question still open until the end (a person still reading it).
+for (const hold of [false, true]) {
+  const why = (way) => (hold ? LINE.oneAtATime(way) : LINE.runAsked(way));
+  const finish = async (question) => {
+    while (question.waiting.length) question.open();
     await settle();
-    assert.deepEqual(opened, ['https://example.com/after'], 'the press was still there for the outside link');
-    assert.deepEqual(contents.loaded, ['app://plannr/home.html']);
-    assert.equal(logged.length, 4, logged.join('\n'));
-    for (const line of logged) assert.doesNotMatch(line, /nobody clicked it just before/, line);
-  }
-  // A system browser that fails still uses the press up: the address was handed over once.
-  const realError = console.error;
-  console.error = () => {};
-  try {
-    for (const openExternal of [() => { throw new Error('no browser'); }, () => Promise.reject(new Error('no browser'))]) {
-      const tried = [];
-      const logged = [];
-      const contents = fakeContents();
-      lockDownContents(contents, { openExternal: (url) => { tried.push(url); return openExternal(); }, log: (m) => logged.push(m), now: contents.now });
-      contents.click();
-      assert.equal(contents.pageNavigates('https://example.com/first'), 'stopped');
-      contents.windowOpen({ url: 'https://example.com/second', disposition: 'foreground-tab' });
+  };
+  const name = hold ? 'the question still open' : 'the question answered at once';
+  test(`a double-click or triple-click asks once and opens once (${name})`, async () => {
+    const { lockDownContents } = await importSecurity();
+    const follow = (contents, url) => assert.equal(contents.pageNavigates(url), 'stopped', url);
+    {
+      // A double-click on an outside link: one question, it opens once; the second click's
+      // navigation is logged.
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      contents.click('left', 1);
+      follow(contents, 'https://example.com/double');
       await settle();
-      assert.deepEqual(tried, ['https://example.com/first']);
-      assert.deepEqual(logged, [nobodyClickedLine('window.open')]);
+      contents.click('left', 2);
+      follow(contents, 'https://example.com/double');
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/double'], 'a double-click asks once');
+      assert.deepEqual(opened, ['https://example.com/double'], 'a double-click opens the link once');
+      assert.deepEqual(logged, [why('a link')]);
     }
-  } finally {
-    console.error = realError;
+    {
+      // A triple-click: once; the second and third clicks' navigations are logged.
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      for (const clickCount of [1, 2, 3]) {
+        contents.click('left', clickCount);
+        follow(contents, 'https://example.com/triple');
+        await settle();
+      }
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/triple'], 'a triple-click asks once');
+      assert.deepEqual(opened, ['https://example.com/triple'], 'a triple-click opens the link once');
+      assert.deepEqual(logged, [why('a link'), why('a link')]);
+    }
+    // A middle-button double-click on a link, and a double-click on a target="_blank" link: Chromium
+    // hands each click to the window-open handler. Once each.
+    for (const [button, disposition] of [['middle', 'background-tab'], ['left', 'foreground-tab']]) {
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      for (const clickCount of [1, 2]) {
+        contents.click(button, clickCount);
+        const { answer } = contents.windowOpen({ url: 'https://example.com/tab', frameName: '', features: '', disposition });
+        assert.deepEqual(answer, { action: 'deny' });
+        await settle();
+      }
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/tab'], `${button} double-click (${disposition})`);
+      assert.deepEqual(opened, ['https://example.com/tab'], `${button} double-click (${disposition})`);
+      assert.deepEqual(logged, [why('window.open')], `${button} double-click (${disposition})`);
+    }
+    {
+      // A link with a dblclick listener that calls window.open: one question, the link opens once;
+      // its second navigation and the listener's window.open are logged.
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      contents.click('left', 1);
+      follow(contents, 'https://example.com/link');
+      await settle();
+      contents.click('left', 2);
+      follow(contents, 'https://example.com/link');
+      contents.windowOpen({ url: 'https://example.com/on-dblclick', disposition: 'foreground-tab' });
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/link']);
+      assert.deepEqual(opened, ['https://example.com/link']);
+      assert.deepEqual(logged, [why('a link'), why('window.open')]);
+    }
+    {
+      // Both clicks before either navigation (sent in one go): still one question.
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      contents.click('left', 1);
+      contents.click('left', 2);
+      follow(contents, 'https://example.com/first');
+      await settle();
+      follow(contents, 'https://example.com/second');
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/first']);
+      assert.deepEqual(opened, ['https://example.com/first']);
+      assert.deepEqual(logged, [why('a link')]);
+    }
+    {
+      // A double-click on something that is not a link, whose dblclick listener calls window.open
+      // twice: the first window.open is the run's one question; the second is logged.
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      contents.click('left', 1);
+      contents.click('left', 2);
+      contents.windowOpen({ url: 'https://example.com/on-dblclick', disposition: 'foreground-tab' });
+      await settle();
+      contents.windowOpen({ url: 'https://example.com/again', disposition: 'foreground-tab' });
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/on-dblclick']);
+      assert.deepEqual(opened, ['https://example.com/on-dblclick']);
+      assert.deepEqual(logged, [why('window.open')]);
+    }
+    {
+      // A new click after the run (clickCount 1 again: Chromium starts a new run once the system's
+      // double-click time has passed or the pointer has moved more than about 2 px) asks again.
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      contents.click('left', 1);
+      follow(contents, 'https://example.com/a');
+      await settle();
+      contents.click('left', 2);
+      follow(contents, 'https://example.com/a');
+      await finish(question);
+      contents.click('left', 1);
+      follow(contents, 'https://example.com/b');
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/a', 'https://example.com/b']);
+      assert.deepEqual(opened, ['https://example.com/a', 'https://example.com/b']);
+      assert.deepEqual(logged, [why('a link')]);
+    }
+    {
+      // A button up that does not say its clickCount (or says 0) after no button down counts as a
+      // new first click: after a double-click that asked, it asks again.
+      for (const mouse of [{ type: 'mouseUp', button: 'left' }, { type: 'mouseUp', button: 'left', clickCount: 0 }]) {
+        const { contents, opened, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+        contents.click('left', 1);
+        follow(contents, 'https://example.com/a');
+        await settle();
+        contents.click('left', 2);
+        follow(contents, 'https://example.com/a');
+        await finish(question);
+        contents.emit('before-mouse-event', {}, mouse);
+        follow(contents, 'https://example.com/plain');
+        await finish(question);
+        assert.deepEqual(question.asked, ['https://example.com/a', 'https://example.com/plain'], JSON.stringify(mouse));
+        assert.deepEqual(opened, ['https://example.com/a', 'https://example.com/plain'], JSON.stringify(mouse));
+      }
+    }
+  });
+
+  // A hand that moves while the button is down (2026-12-05, fourth review). When the pointer leaves
+  // the system's double-click square (about 2 px each way) while the button is down, Chromium sends
+  // that button up with clickCount 0, not 2, though its button down said 2 and the page still gets
+  // the second click (detail 2, and a dblclick). Measured with mouse messages posted to a real
+  // Electron 45 window: a double-click whose second click moved 3 px or more while held opened the
+  // link twice, and so did a triple-click whose third click moved. Such a button up is still part of
+  // the run: it is a first click only if the button down that started it was not numbered above 1.
+  test(`a double-click whose second click moves while the button is down still asks once (${name})`, async () => {
+    const { lockDownContents } = await importSecurity();
+    const follow = (contents, url) => assert.equal(contents.pageNavigates(url), 'stopped', url);
+    {
+      // Down 1, up 1, the link; then down 2, up 0, the link: one question, it opens once.
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      contents.click('left', 1);
+      follow(contents, 'https://example.com/moved');
+      await settle();
+      contents.mouse('mouseDown', 'left', 2);
+      contents.mouse('mouseUp', 'left', 0);
+      follow(contents, 'https://example.com/moved');
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/moved'], 'a double-click with a moving second click asks once');
+      assert.deepEqual(opened, ['https://example.com/moved'], 'a double-click with a moving second click opens the link once');
+      assert.deepEqual(logged, [why('a link')]);
+    }
+    {
+      // A triple-click whose third click moves: once; the second and third clicks are logged.
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      contents.click('left', 1);
+      follow(contents, 'https://example.com/triple-moved');
+      await settle();
+      contents.click('left', 2);
+      follow(contents, 'https://example.com/triple-moved');
+      await settle();
+      contents.mouse('mouseDown', 'left', 3);
+      contents.mouse('mouseUp', 'left', 0);
+      follow(contents, 'https://example.com/triple-moved');
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/triple-moved']);
+      assert.deepEqual(opened, ['https://example.com/triple-moved']);
+      assert.deepEqual(logged, [why('a link'), why('a link')]);
+    }
+    // The middle button on a link, and the left button on a target="_blank" link (window-open): once.
+    for (const [button, disposition] of [['middle', 'background-tab'], ['left', 'foreground-tab']]) {
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      contents.click(button, 1);
+      contents.windowOpen({ url: 'https://example.com/tab-moved', frameName: '', features: '', disposition });
+      await settle();
+      contents.mouse('mouseDown', button, 2);
+      contents.mouse('mouseUp', button, 0);
+      contents.windowOpen({ url: 'https://example.com/tab-moved', frameName: '', features: '', disposition });
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/tab-moved'], `${button} (${disposition})`);
+      assert.deepEqual(opened, ['https://example.com/tab-moved'], `${button} (${disposition})`);
+      assert.deepEqual(logged, [why('window.open')], `${button} (${disposition})`);
+    }
+    {
+      // Still a first click: a single click whose button up says 0 after a first button down (down
+      // 1, up 0). After a run whose second click moved, a new click (down 1, up 1) asks again.
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      contents.mouse('mouseDown', 'left', 1);
+      contents.mouse('mouseUp', 'left', 0);
+      follow(contents, 'https://example.com/single');
+      await settle();
+      contents.mouse('mouseDown', 'left', 2);
+      contents.mouse('mouseUp', 'left', 0);
+      follow(contents, 'https://example.com/single');
+      await finish(question);
+      contents.click('left', 1);
+      follow(contents, 'https://example.com/next');
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/single', 'https://example.com/next']);
+      assert.deepEqual(opened, ['https://example.com/single', 'https://example.com/next']);
+      assert.deepEqual(logged, [why('a link')]);
+    }
+    {
+      // Each button has its own run: after a left double-click that asked, a middle button down
+      // numbered 2 does not make the next left click part of a run.
+      const { contents, opened, logged, question } = lockedDown(lockDownContents, { question: fakeQuestion({ hold }) });
+      contents.click('left', 1);
+      follow(contents, 'https://example.com/a');
+      await settle();
+      contents.click('left', 2);
+      follow(contents, 'https://example.com/a');
+      await finish(question);
+      contents.mouse('mouseDown', 'middle', 2);
+      contents.click('left', 1);
+      follow(contents, 'https://example.com/left');
+      await finish(question);
+      assert.deepEqual(question.asked, ['https://example.com/a', 'https://example.com/left']);
+      assert.deepEqual(opened, ['https://example.com/a', 'https://example.com/left']);
+      assert.deepEqual(logged, [why('a link')]);
+    }
+  });
+}
+
+// What a double-click leaves behind. The rules cannot tell which click an address came with, so
+// after a double-click or triple-click has asked, every outside address up to the next new press
+// (a first click, a first Enter key down, Space's key up) is taken as one of its later clicks:
+// stopped and logged, not asked about. Without that, a second click whose navigation reaches the
+// rules just after the question was answered would ask again.
+test('after a double-click has asked, outside addresses are stopped until the next new press', async () => {
+  const { lockDownContents } = await importSecurity();
+  for (const [press, startAgain] of [
+    ['a click', (c) => c.click('left', 1)],
+    ['Enter', (c) => c.key('Enter', 'keyDown')],
+    ['Space', (c) => { c.key(' ', 'keyDown'); c.key(' ', 'keyUp'); }],
+  ]) {
+    const { contents, opened, logged, question } = lockedDown(lockDownContents);
+    contents.click('left', 1);
+    contents.pageNavigates('https://example.com/link');
+    await settle();
+    contents.click('left', 2); // a second click whose own navigation comes late
+    contents.windowOpen({ url: 'https://example.com/late', disposition: 'foreground-tab' });
+    await settle();
+    // Keys that are no press (letters, Escape, Enter's key up, Space's key down) start nothing again.
+    contents.press('a');
+    contents.press('Escape');
+    contents.key('Enter', 'keyUp');
+    contents.key(' ', 'keyDown');
+    contents.pageNavigates('https://example.com/script');
+    await settle();
+    assert.deepEqual(question.asked, ['https://example.com/link'], press);
+    assert.deepEqual(logged, [LINE.runAsked('window.open'), LINE.runAsked('a link')], press);
+    startAgain(contents);
+    contents.pageNavigates('https://example.com/after');
+    await settle();
+    assert.deepEqual(question.asked, ['https://example.com/link', 'https://example.com/after'], `${press} starts again`);
+    assert.deepEqual(opened, ['https://example.com/link', 'https://example.com/after'], press);
   }
+  // A single click that asked leaves nothing behind: the next address asks, with nobody clicking.
+  const { contents, question } = lockedDown(lockDownContents);
+  contents.click('left', 1);
+  contents.pageNavigates('https://example.com/link');
+  await settle();
+  contents.pageNavigates('https://example.com/script');
+  await settle();
+  assert.deepEqual(question.asked, ['https://example.com/link', 'https://example.com/script']);
+});
+
+test('own pages, blocked addresses, sub-frames and redirects never ask and do not count as the run\'s question', async () => {
+  const { lockDownContents } = await importSecurity();
+  const { contents, opened, logged, question } = lockedDown(lockDownContents);
+  contents.click('left', 1);
+  contents.click('left', 2);
+  assert.equal(contents.pageNavigates('app://plannr/cash-flow.html'), 'goes ahead');
+  contents.windowOpen({ url: 'app://plannr/home.html', disposition: 'foreground-tab' });
+  assert.equal(contents.pageNavigates('mailto:someone@example.com'), 'stopped');
+  contents.windowOpen({ url: 'https://user:pw@example.com/', disposition: 'foreground-tab' });
+  assert.equal(contents.redirects('https://example.com/redirect'), 'stopped');
+  assert.equal(contents.pageNavigates('https://example.com/frame', { mainFrame: false }), 'stopped');
+  await settle();
+  assert.deepEqual(question.asked, [], 'none of them is asked about');
+  // So the double-click has not asked yet: the first outside address after it asks.
+  assert.equal(contents.pageNavigates('https://example.com/after'), 'stopped');
+  await settle();
+  assert.deepEqual(question.asked, ['https://example.com/after']);
+  assert.deepEqual(opened, ['https://example.com/after'], 'the run had not asked yet');
+  assert.deepEqual(contents.loaded, ['app://plannr/home.html']);
+  assert.equal(logged.length, 4, logged.join('\n'));
+  for (const line of logged) assert.doesNotMatch(line, /question|Cancel|double-click/, line);
 });
