@@ -542,13 +542,21 @@
       // resolves (a file left in the app's cache folder is not a backup the user has); in the browser
       // fallback, after the download is triggered (there's nothing further to wait for). Best-effort: a
       // failed recording must never fail an otherwise-successful backup.
-      const markBackupExported = () => fetch('/api/backup/mark-exported', { method: 'POST' }).catch(() => {});
+      // The owner's decision of 2026-12-06: any successful backup (JSON or encrypted) resets the backup
+      // reminder. So a JSON backup (plannr-backup-<date>.json) is recorded too, at the same points, as
+      // kind 'json': it stamps the last backup of any kind only. An encrypted one is kind 'encrypted':
+      // it also stamps the last encrypted backup, which the storage move needs (core/routes/
+      // backup-reminder.js). A save that fails or is cancelled throws before these points, so it is
+      // never recorded. A CSV export is not a backup and is never recorded.
+      const markBackupExported = (kind) => fetch('/api/backup/mark-exported', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind }),
+      }).catch(() => {});
       // The owner's decision 3 (2026-11-29): once a backup is made, the backup reminder already in the
-      // notification shade (id 201) goes, at the same point: after an encrypted backup (recorded just
-      // above; this covers the Ledger List import's safety backup and the storage move's backup, which
-      // are saved here too) and after a JSON backup (plannr-backup-<date>.json). A CSV export is not a
-      // backup. notifications.js clearBackupReminder never asks for permission and is a no-op outside
-      // the app; a failure must never fail the backup either.
+      // notification shade (id 201) goes, at the same point: after an encrypted backup (this covers the
+      // Ledger List import's safety backup and the storage move's backup, which are saved here too)
+      // and after a JSON backup, each recorded just above. A CSV export is not a backup.
+      // notifications.js clearBackupReminder never asks for permission and is a no-op outside the
+      // app; a failure must never fail the backup either.
       const clearBackupReminder = () => import('/notifications.js').then((n) => n.clearBackupReminder()).catch(() => {});
       async function saveFile(blob, fname, dialogTitle, msg) {
         return saveFiles([{ blob, fname }], dialogTitle, msg);
@@ -590,7 +598,7 @@
           }
           ok((items.length > 1 ? `browser download() triggered for ${items.length} files (your browser may ask to allow multiple downloads)` : 'browser download() triggered')
             + ' — cannot verify a file actually landed from in-page JS');
-          if (isBackup) await markBackupExported();
+          if (isBackup || isJsonBackup) await markBackupExported(isBackup ? 'encrypted' : 'json');
           if (isBackup || isJsonBackup) await clearBackupReminder();
           report('success');
           return;
@@ -647,7 +655,7 @@
           bail('Share.share threw', err);
         } finally { clearTimeout(stillWaiting); }
         ok(uris.length > 1 ? `share sheet invoked with ${uris.length} files` : 'share sheet invoked');
-        if (isBackup) await markBackupExported();
+        if (isBackup || isJsonBackup) await markBackupExported(isBackup ? 'encrypted' : 'json');
         if (isBackup || isJsonBackup) await clearBackupReminder();
 
         report('success');

@@ -1,10 +1,19 @@
 // The backup-overdue reminder, shared by the phone and the dev server (step 1.4 A6; Phase 15).
 //
 // last_encrypted_export_at is stamped only by a VERIFIED encrypted full backup (see saveFile() in
-// data-backup.html, gated on the encrypted file name). A JSON export or a Ledger List CSV is not a
-// complete restore point, so neither touches it. backup_reminder_days is the user's overdue
+// data-backup.html, gated on the encrypted file name). A JSON backup never touches it: the storage
+// move needs an encrypted backup (core/storage-move.js deleteOldCopy, which gets this time as GET's
+// lastExportAt from public/storage-move-ui.js). backup_reminder_days is the user's overdue
 // threshold: unset = the default (7), the literal string 'off' = disabled, otherwise a whole number
 // of days.
+//
+// The owner's decision of 2026-12-06: any successful backup (JSON or encrypted) resets the backup
+// reminder. So last_backup_at is stamped by every backup Data Backup records (POST mark-exported,
+// kind 'json' or 'encrypted'), and the reminder counts from the LATER of last_backup_at and
+// last_encrypted_export_at (an install from before this change has only the second; a restored
+// encrypted backup brings both back as they were in that file). A CSV export is never recorded.
+// last_backup_at belongs to this install, not to the data: backup-format.js leaves it out of a JSON
+// backup, and a JSON restore never writes it (DEVICE_SETTINGS_KEYS there).
 //
 // The time comes from ctx.host.now() (core/host.js), never from the platform or from SQLite's
 // datetime('now'), so a test can fix the clock. The settings are read and written through ctx.adapter,
@@ -29,6 +38,24 @@ export function daysSinceUtc(utc, now) {
   return Math.max(0, Math.floor((now.getTime() - then) / DAY_MS));
 }
 
+// The later of two stamps ('YYYY-MM-DD HH:MM:SS', UTC, or null). With only one set, that one as it
+// is (so an install with only last_encrypted_export_at reads exactly as before); with neither, null.
+// With both set, one that does not read as a time loses to the other.
+export function laterStamp(a, b) {
+  if (!a || !b) return a || b || null;
+  const t = (s) => new Date(String(s).replace(' ', 'T') + 'Z').getTime();
+  if (Number.isNaN(t(b))) return a;
+  if (Number.isNaN(t(a))) return b;
+  return t(b) > t(a) ? b : a;
+}
+
+// What POST /api/backup/mark-exported stamps, by `kind`. No kind is 'encrypted', as before the
+// decision of 2026-12-06 (the only kind there was).
+const MARK_KINDS = {
+  encrypted: ['last_encrypted_export_at', 'last_backup_at'],
+  json: ['last_backup_at'],
+};
+
 export function register(app, ctx) {
   const { auth, adapter, host } = ctx;
 
@@ -36,8 +63,8 @@ export function register(app, ctx) {
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
   [key, value]);
 
-  async function getLastExportAt() {
-    const r = await adapter.get("SELECT value FROM settings WHERE key = 'last_encrypted_export_at'");
+  async function getSetting(key) {
+    const r = await adapter.get('SELECT value FROM settings WHERE key = ?', [key]);
     return (r && r.value) ? r.value : null;
   }
 
@@ -49,12 +76,16 @@ export function register(app, ctx) {
     return Number.isInteger(n) && n >= BACKUP_REMINDER_MIN_DAYS && n <= BACKUP_REMINDER_MAX_DAYS ? n : BACKUP_REMINDER_DEFAULT_DAYS;
   }
 
+  // lastExportAt: the last encrypted backup (its meaning is unchanged; the storage move reads it).
+  // lastBackupAt: the last backup of either kind, the later of the two; daysSince and overdue count
+  // from it.
   async function getBackupReminderStatus() {
-    const lastExportAt = await getLastExportAt();
+    const lastExportAt = await getSetting('last_encrypted_export_at');
+    const lastBackupAt = laterStamp(await getSetting('last_backup_at'), lastExportAt);
     const reminderDays = await getBackupReminderDays();
-    const since = lastExportAt ? daysSinceUtc(lastExportAt, host.now()) : null;
+    const since = lastBackupAt ? daysSinceUtc(lastBackupAt, host.now()) : null;
     const overdue = reminderDays != null && (since === null || since > reminderDays);
-    return { lastExportAt, reminderDays, daysSince: since, overdue };
+    return { lastExportAt, lastBackupAt, reminderDays, daysSince: since, overdue };
   }
 
   app.get('/api/backup/reminder', auth, async (req, res) => { res.json(await getBackupReminderStatus()); });
@@ -73,10 +104,16 @@ export function register(app, ctx) {
     res.json(await getBackupReminderStatus());
   });
 
-  // Called only after the encrypted backup file is verified to actually exist (Filesystem.stat() on
-  // native, the closest browser equivalent otherwise): see saveFile() in data-backup.html.
+  // Called only once a backup file is handed over (after Share.share() resolves on native, once the
+  // download is triggered in a browser): see saveFiles() in data-backup.html. Body { kind }:
+  // 'encrypted' (the default) for a verified encrypted full backup, 'json' for a JSON backup.
+  // Anything else is refused and stamps nothing.
   app.post('/api/backup/mark-exported', auth, async (req, res) => {
-    await setSetting('last_encrypted_export_at', toUtcStamp(host.now()));
+    const kind = req.body && req.body.kind !== undefined ? req.body.kind : 'encrypted';
+    const keys = typeof kind === 'string' && Object.prototype.hasOwnProperty.call(MARK_KINDS, kind) ? MARK_KINDS[kind] : null;
+    if (!keys) return res.status(400).json({ error: 'The backup kind must be "json" or "encrypted".' });
+    const at = toUtcStamp(host.now());
+    for (const key of keys) await setSetting(key, at);
     res.json(await getBackupReminderStatus());
   });
 }

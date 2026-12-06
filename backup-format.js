@@ -80,6 +80,14 @@ const PRIMARY_KEY = { ledger_mains: 'code', ledger_subs: 'code', settings: 'key'
 // of a user-facing export unless explicitly asked for, so a backup you share carries no personal data.
 // share_email_to (the share-PDF email recipients, core/routes/notification-times.js) is contact data too.
 export const CONTACT_SETTINGS_KEYS = ['daily_report_recipients', 'daily_report_whatsapp', 'share_email_to'];
+// Settings keys that belong to this install, not to the data (the owner's decision of 2026-12-06):
+// last_backup_at, when this install last handed over a backup of any kind (core/routes/backup-reminder.js).
+// A JSON backup always leaves them out (the pre-import safety snapshot too), and a JSON restore never
+// writes them, even from a file that has them: a file's value would describe another install or an
+// older moment, and an edited one could silence the backup reminder. So a restore never sets a false
+// "last backup" time. (An encrypted restore replaces the whole database file, so it brings back the
+// value that file had, which is older than the file itself.)
+export const DEVICE_SETTINGS_KEYS = ['last_backup_at'];
 // What a restored user's password_hash is set to: there is no login, so no real hash is ever needed.
 export const NO_PASSWORD = 'local-single-user-no-auth';
 
@@ -115,6 +123,7 @@ export async function buildBackup(adapter, { includeContacts = false } = {}) {
     if (!present.has(t)) { tables[t] = []; continue; }
     tables[t] = (await adapter.all(`SELECT ${BACKUP_COLS[t].join(', ')} FROM ${t} ORDER BY ${PRIMARY_KEY[t] || 'id'}`)).map((r) => ({ ...r }));
   }
+  tables.settings = tables.settings.filter((r) => !DEVICE_SETTINGS_KEYS.includes(r.key));
   if (!includeContacts) tables.settings = tables.settings.filter((r) => !CONTACT_SETTINGS_KEYS.includes(r.key));
   const sequences = {};
   if (present.has('sqlite_sequence') || await adapter.get("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'")) {
@@ -389,6 +398,7 @@ export async function applyBackup(adapter, data) {
       if (!full && V2_TABLES.includes(t)) continue;
       if (t === 'settings') {
         for (const r of (T.settings || [])) {
+          if (DEVICE_SETTINGS_KEYS.includes(r.key)) continue; // this install's own, never from a file
           await tx.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [r.key, r.value === undefined ? null : r.value]);
         }
         continue;

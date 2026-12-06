@@ -11,6 +11,10 @@
 // file is saved; the CSV exports (not backups) remove nothing; a failed removal does not fail the
 // backup. On Home: while a backup is overdue the reminder is shown (not removed); once it is no
 // longer overdue, Home removes it. In a plain browser nothing breaks. Nothing is sent anywhere.
+// And the owner's decision of 2026-12-06: any successful backup (JSON or encrypted) resets the backup
+// reminder. After a JSON backup and after an encrypted one, the next Home load does not post the
+// backup reminder (201) again and its banner is gone; after a save that failed, or a CSV export, it
+// still does. A JSON backup leaves the last encrypted backup time alone (the storage move needs it).
 const H = require('../test/helpers');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -22,7 +26,9 @@ const PASS = 'backup-shade-passphrase';
 
 (async () => {
   const base = (await H.startApp()).base;
-  H.db.prepare("DELETE FROM settings WHERE key IN ('last_encrypted_export_at', 'backup_reminder_days')").run();
+  H.db.prepare("DELETE FROM settings WHERE key IN ('last_encrypted_export_at', 'last_backup_at', 'backup_reminder_days')").run();
+  // Forgets the last backup of any kind (the encrypted one is never stamped before the encrypted part).
+  const forgetBackups = () => H.db.prepare("DELETE FROM settings WHERE key = 'last_backup_at'").run();
   const browser = await chromium.launch();
   try {
     // ---- The app: notifications.js with the recording stand-ins ----
@@ -90,15 +96,44 @@ const PASS = 'backup-shade-passphrase';
     const status = async () => (await H.get('/api/backup/reminder')).json;
     const backupShown = () => page.evaluate(() => window.__ln.LocalNotifications.shown().includes(201));
     const showBackup = () => page.evaluate(() => window.__ln.LocalNotifications.showBackup());
+    // The banner's RENDERED state (as test-ui/static-hosting.js checks it), not only its attribute.
+    const bannerVisible = () => page.$eval('#backupBanner', (el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0).catch(() => false);
+    // A fresh load of Home: what it did with the backup reminder (it always cancels 201 first, then
+    // posts it again while overdue, or removes the shown one), and whether its banner shows.
+    const homeLoad = async () => {
+      await page.goto(`${base}/home.html`, { waitUntil: 'networkidle' });
+      await page.waitForFunction(() => window.__ln.LocalNotifications.calls.some((x) => x === 'schedule [201]' || x.startsWith('removeDelivered')), null, { timeout: 10000 }).catch(() => {});
+      const got = await calls();
+      return { posted: got.includes('schedule [201]'), calls: got.join(', '), banner: await bannerVisible(), status: JSON.stringify(await status()) };
+    };
+    // Makes the next browser download fail (download() in data-backup.html throws), once.
+    const failNextDownload = () => page.evaluate(() => {
+      const real = URL.createObjectURL;
+      URL.createObjectURL = function () { URL.createObjectURL = real; throw new Error('stand-in: the save failed'); };
+    });
 
     // ---- Home while a backup is overdue: the reminder is shown, nothing removed ----
     await page.goto(`${base}/home.html`, { waitUntil: 'networkidle' });
     await page.waitForFunction(() => window.__ln.LocalNotifications.calls.some((c) => c.startsWith('schedule [201]')), null, { timeout: 10000 }).catch(() => {});
     let c = await calls();
     check('Home, never backed up (overdue): the backup reminder is shown, and not removed', c.includes('schedule [201]') && !c.some((x) => x.startsWith('removeDelivered')) && await backupShown(), c.join(', '));
+    check('…and the banner shows', await bannerVisible());
 
     await page.goto(`${base}/data-backup.html`, { waitUntil: 'networkidle' });
     check('…and it is still in the shade on Data Backup', await backupShown());
+
+    // ---- A JSON backup whose save fails does not count (the decision of 2026-12-06) ----
+    await reset();
+    await failNextDownload();
+    await page.click('#downloadJsonBtn');
+    await done('jsonMsg');
+    let st = await status();
+    check('a JSON backup whose save fails says so, records nothing and removes nothing',
+      /\berror\b/.test(await cls('jsonMsg')) && st.overdue === true && st.lastBackupAt === null && (await removals()).length === 0 && await backupShown(),
+      `${await cls('jsonMsg')} / ${JSON.stringify(st)} / ${(await calls()).join(', ')}`);
+    let home = await homeLoad();
+    check('…so the next Home load posts the backup reminder (201) again, and the banner shows', home.posted && home.banner, `${home.calls} / banner ${home.banner} / ${home.status}`);
+    await page.goto(`${base}/data-backup.html`, { waitUntil: 'networkidle' });
 
     // ---- The JSON backup ----
     await reset();
@@ -107,8 +142,17 @@ const PASS = 'backup-shade-passphrase';
     check('the JSON backup is saved', !!dl && /^plannr-backup-.*\.json$/.test(dl.suggestedFilename()) && /\bsuccess\b/.test(await cls('jsonMsg')), dl ? dl.suggestedFilename() : 'no download');
     check('…and the backup reminder (201) is removed from the shade', JSON.stringify(await removals()) === '["removeDelivered [201]"]' && !await backupShown(), (await calls()).join(', '));
     check('…without asking for permission', !(await calls()).some((x) => /Permissions/.test(x)), (await calls()).join(', '));
+    st = await status();
+    check('…and it is recorded (the decision of 2026-12-06): no longer overdue, and the last encrypted backup time is unchanged (none)',
+      st.overdue === false && st.daysSince === 0 && !!st.lastBackupAt && st.lastExportAt === null, JSON.stringify(st));
+    await showBackup(); // as if Home had still shown it: the next Home load must take it away
+    home = await homeLoad();
+    check('Home after a JSON backup: the backup reminder (201) is not posted again, the shown one is removed, and the banner is gone',
+      !home.posted && home.calls.includes('removeDelivered [201]') && !await backupShown() && !home.banner, `${home.calls} / banner ${home.banner} / ${home.status}`);
+    await page.goto(`${base}/data-backup.html`, { waitUntil: 'networkidle' });
 
-    // ---- The CSV exports are not backups: nothing is removed ----
+    // ---- The CSV exports are not backups: nothing is removed, nothing recorded ----
+    forgetBackups(); // overdue again, so a CSV export that counted would show
     await showBackup();
     await reset();
     await page.click('#downloadCsvBtn');
@@ -118,6 +162,8 @@ const PASS = 'backup-shade-passphrase';
     [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }).catch(() => null), page.click('#downloadLedgerCsvBtn')]);
     await done('ledgerCsvMsg');
     check('the Ledger List CSV export removes nothing', !!dl && (await removals()).length === 0 && await backupShown(), (await calls()).join(', '));
+    st = await status();
+    check('…and neither CSV export counts as a backup (still overdue)', st.overdue === true && st.lastBackupAt === null, JSON.stringify(st));
 
     // ---- A removal that fails does not fail the backup ----
     await page.evaluate(() => { window.__ln.LocalNotifications.failRemoves = 1; });
@@ -128,16 +174,33 @@ const PASS = 'backup-shade-passphrase';
       `${await cls('jsonMsg')} / ${(await calls()).join(', ')}`);
 
     // ---- The encrypted backup (it records the backup) ----
+    // The JSON backup just above counts now (the decision of 2026-12-06), so its record is forgotten
+    // first: overdue again, as before any backup.
+    forgetBackups();
     check('before the encrypted backup, a backup is overdue', (await status()).overdue === true, JSON.stringify(await status()));
     check('…and the backup reminder is still in the shade (the removal above failed)', await backupShown());
-    await reset();
     await page.fill('#encExportPass', PASS);
     await page.fill('#encExportPass2', PASS);
+    await reset();
+    await failNextDownload();
+    await page.click('#encExportBtn');
+    await done('encExportMsg');
+    st = await status();
+    check('an encrypted backup whose save fails says so and records nothing', /\berror\b/.test(await cls('encExportMsg')) && st.overdue === true && st.lastExportAt === null && st.lastBackupAt === null && (await removals()).length === 0,
+      `${await cls('encExportMsg')} / ${JSON.stringify(st)}`);
+    await reset();
     [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }).catch(() => null), page.click('#encExportBtn')]);
     await done('encExportMsg');
     check('the encrypted backup is saved and recorded (no longer overdue)', !!dl && /\.db\.enc$/.test(dl.suggestedFilename()) && /\bsuccess\b/.test(await cls('encExportMsg')) && (await status()).overdue === false,
       `${dl ? dl.suggestedFilename() : 'no download'} / ${JSON.stringify(await status())}`);
     check('…and the backup reminder (201) is removed from the shade', JSON.stringify(await removals()) === '["removeDelivered [201]"]' && !await backupShown(), (await calls()).join(', '));
+    st = await status();
+    check('…and it stamps the last encrypted backup time too (the storage move needs it)', !!st.lastExportAt && st.lastBackupAt === st.lastExportAt && st.daysSince === 0, JSON.stringify(st));
+    await showBackup();
+    home = await homeLoad();
+    check('Home after an encrypted backup: the backup reminder (201) is not posted again, the shown one is removed, and the banner is gone',
+      !home.posted && home.calls.includes('removeDelivered [201]') && !await backupShown() && !home.banner, `${home.calls} / banner ${home.banner} / ${home.status}`);
+    await page.goto(`${base}/data-backup.html`, { waitUntil: 'networkidle' });
 
     // ---- The Ledger List import's automatic safety backup (encrypted, recorded) ----
     // Stopped at "Confirm you have the safety backup" (Cancel): the safety backup is saved by then,
@@ -165,6 +228,7 @@ const PASS = 'backup-shade-passphrase';
     check('Home, backed up (not overdue): the backup reminder is cancelled and removed from the shade, not shown again',
       c.includes('cancel [201]') && c.includes('removeDelivered [201]') && !c.includes('schedule [201]') && c.indexOf('cancel [201]') < c.indexOf('removeDelivered [201]') && !await backupShown(), c.join(', '));
     check('…without asking for permission', !c.includes('requestPermissions'), c.join(', '));
+    check('…and the banner is gone', !await bannerVisible());
     check('the app: no page errors', errors.length === 0, errors.join(' | '));
     await ctx.close();
 

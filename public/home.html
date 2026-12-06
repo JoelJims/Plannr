@@ -230,12 +230,13 @@
 
         <div class="notif-settings" id="backupReminderSettings">
           <p class="lead">Backup reminder</p>
-          <p class="notif-hint">Warns you when the encrypted full backup is overdue.</p>
+          <p class="notif-hint">Warns you when a backup is overdue.</p>
           <details class="wt">
             <summary>What's this</summary>
             <div class="wt-body">
-              <p>In-app, and as a notification on Android. Only a full encrypted backup clears it — a JSON
-                export or a Ledger List CSV doesn't count, because neither is a complete restore point.</p>
+              <p>In-app, and as a notification on Android. A JSON backup or an encrypted full backup clears
+                it, once the file is saved. The Ledger List import's safety backup counts too: it is an
+                encrypted full backup. A CSV export doesn't count: it is not a backup you can restore.</p>
             </div>
           </details>
           <label for="backupReminderSelect">Remind me if overdue by</label>
@@ -504,7 +505,8 @@
     // Phase 15 — backup-overdue reminder. The banner can't be dismissed or muted the way a
     // notification can, so it's the reliable surface; the notification (native only, via the same
     // plugin as the daily reports above) is a bonus nudge. Both come from /api/backup/reminder, which
-    // computes "overdue" from the last VERIFIED encrypted full backup and the configured threshold.
+    // computes "overdue" from the last backup Data Backup recorded, JSON or encrypted (the owner's
+    // decision of 2026-12-06), and the configured threshold.
     // ---------------------------------------------------------------------------
     const backupBanner = document.getElementById('backupBanner');
     const backupBannerText = document.getElementById('backupBannerText');

@@ -586,20 +586,23 @@ test('decision 3: Data Backup removes the shown backup reminder after every back
   const save = page.slice(page.indexOf('async function saveFiles('), page.indexOf('const today = () =>'));
   assert.ok(save.length > 0, 'saveFiles found');
   // Both places that treat the file as handed over (the browser download, and the share sheet on the
-  // phone) record an encrypted backup, then remove the shown reminder for it and for a JSON backup.
-  const both = save.match(/if \(isBackup\) await markBackupExported\(\);\s*if \(isBackup \|\| isJsonBackup\) await clearBackupReminder\(\);/g) || [];
+  // phone) record the backup, then remove the shown reminder. Rewritten on 2026-12-06 (the owner's
+  // decision: any successful backup, JSON or encrypted, resets the backup reminder): a JSON backup is
+  // recorded too now, as kind 'json'; an encrypted one as kind 'encrypted'.
+  const both = save.match(/if \(isBackup \|\| isJsonBackup\) await markBackupExported\(isBackup \? 'encrypted' : 'json'\);\s*if \(isBackup \|\| isJsonBackup\) await clearBackupReminder\(\);/g) || [];
   assert.strictEqual(both.length, 2);
   assert.match(save, /const isJsonBackup = names\.some\(/);
+  assert.match(page, /const markBackupExported = \(kind\) => fetch\('\/api\/backup\/mark-exported', \{\s*method: 'POST', headers: \{ 'Content-Type': 'application\/json' \}, body: JSON\.stringify\(\{ kind \}\),\s*\}\)\.catch\(\(\) => \{\}\);/);
   assert.match(page, /const clearBackupReminder = \(\) => import\('\/notifications\.js'\)\.then\(\(n\) => n\.clearBackupReminder\(\)\)\.catch\(\(\) => \{\}\);/);
   // The only thing that records a backup is POST /api/backup/mark-exported, called from saveFiles
-  // alone (the encrypted export, the Ledger List import's safety backup, and the storage move's
-  // backup, which storage-move-ui.js saves with this page's saveFile).
+  // alone (the JSON backup, the encrypted export, the Ledger List import's safety backup, and the
+  // storage move's backup, which storage-move-ui.js saves with this page's saveFile).
   const files = ['public', 'core'].flatMap((d) => fs.readdirSync(path.join(__dirname, '..', d), { recursive: true })
     .map((f) => `${d}/${String(f).split(path.sep).join('/')}`))
     .filter((f) => /\.(js|html)$/.test(f) && !/^public\/(core|vendor|node_modules)\//.test(f));
   const callers = files.filter((f) => /fetch\(\s*['"`]\/api\/backup\/mark-exported/.test(read(f)));
   assert.deepStrictEqual(callers, ['public/data-backup.html']);
-  assert.strictEqual((page.match(/markBackupExported\(\)/g) || []).length, 2, 'called at the two places above only');
+  assert.strictEqual((page.match(/markBackupExported\(/g) || []).length, 2, 'called at the two places above only');
   assert.match(read('public/storage-move-ui.js'), /await saveFile\(/);
 });
 
