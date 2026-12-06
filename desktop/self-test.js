@@ -41,22 +41,25 @@ const LINKS = {
   ownButton: '.home-nav .navbtn[data-href="/cash-flow.html"]',
   ownAnchor: { selector: 'a.ci-back', href: '/cash-flow.html' },
   // Followed with real input (a click, Enter on the focused link, a middle click, a click on a
-  // target="_blank" link): opened outside, once.
+  // target="_blank" link): asked about once and, answered Open, opened outside once.
   https: `${OUTSIDE}?link`,
   httpsEnter: `${OUTSIDE}?link-enter`,
   httpsMiddle: `${OUTSIDE}?link-middle`,
   httpsBlank: `${OUTSIDE}?link-target-blank`,
   windowOpen: `${OUTSIDE}?window-open`,
-  // One real click on a link while the page's own script keeps calling window.open: one opens.
-  oneClick: { link: `${OUTSIDE}?one-click-link`, flood: `${OUTSIDE}?one-click-flood` },
-  // A real double-click on a link: one press, so it opens once.
+  // A real click on a link, answered Cancel: asked about once, never opened.
+  httpsCancel: `${OUTSIDE}?link-cancel`,
+  // The page's own script keeps calling window.open, and a real click on a link comes in between,
+  // while the question is held open: one question.
+  flood: { link: `${OUTSIDE}?flood-link`, calls: `${OUTSIDE}?flood-window-open` },
+  // A real double-click on a link: one question, so it opens once.
   doubleClick: `${OUTSIDE}?double-click-link`,
   file: 'file:///plannr-self-test-blocked.txt',
-  mailto: 'mailto:self-test@plannr-selftest.invalid',
   // A form sent to the outside address: POST keeps its address; GET puts the field in the query.
   formPost: `${OUTSIDE}?form-post`,
   formGet: { action: `${OUTSIDE}?form-get`, opens: `${OUTSIDE}?q=plannr-self-test` },
-  // Started by the page with nobody clicking (markup or a script): stopped, logged, never opened.
+  // Started by the page with nobody clicking (markup or a script): asked about once, answered
+  // Cancel, never opened.
   noClick: {
     metaRefresh: `${OUTSIDE}?no-click-meta-refresh`,
     location: `${OUTSIDE}?no-click-location`,
@@ -86,25 +89,36 @@ const isOwn = (url) => typeof url === 'string' && url.startsWith('app://plannr/'
  * step can check why something was blocked.
  * `confirm` stands in for the question "Open this link in your browser?" (main.js: a dialog), so no
  * real dialog shows. It keeps each question as the dialog would show it (security.js openQuestion),
- * with when it was asked and answered (performance.now, ms), and answers Open at once.
+ * with when it was asked and answered (performance.now, ms), and answers as the step said with
+ * answerWith(answer, { hold }): 'Open' (the default) or 'Cancel', at once, or with hold only when
+ * release() is called, like a person who is still reading the question.
  */
 export function linkRecorder() {
   const opened = [];
   const logged = [];
   const questions = [];
+  const held = [];
+  let how = { answer: 'Open', hold: false };
   return {
     opened,
     open: async (url) => { opened.push(String(url)); },
     logged,
     log: (message) => { logged.push(String(message)); console.warn(message); },
     questions,
+    answerWith: (answer, { hold = false } = {}) => {
+      if (answer !== 'Open' && answer !== 'Cancel') throw new TypeError(`answerWith: 'Open' or 'Cancel', not ${JSON.stringify(answer)}`);
+      how = { answer, hold: hold === true };
+    },
+    release: () => { while (held.length) held.shift()(); },
     confirm: async (url) => {
+      const { answer, hold } = how;
       const { message, detail, buttons } = openQuestion(url);
       const question = { url: String(url), message, detail, buttons, at: Math.round(performance.now()), answer: null, answeredAt: null };
       questions.push(question);
-      question.answer = 'Open';
+      if (hold) await new Promise((resolve) => { held.push(resolve); });
+      question.answer = answer;
       question.answeredAt = Math.round(performance.now());
-      return true;
+      return answer === 'Open';
     },
   };
 }
@@ -381,24 +395,41 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   };
   const markerFile = path.join(userData, SELF_TEST_MARKER);
 
+  // What every question in the self-test must say: the owner's words, and the .invalid address as
+  // scheme://host/path (all the outside addresses here have the path /; the query is never shown).
+  const isTheQuestion = (q) => q.message === 'Open this link in your browser?' && q.detail === OUTSIDE
+    && JSON.stringify(q.buttons) === JSON.stringify(['Open', 'Cancel']);
+  const questionsSince = (n) => outsideLinks.questions.slice(n).map((q) => ({ url: q.url, message: q.message, detail: q.detail, buttons: q.buttons, answer: q.answer }));
+
   // One outside or blocked link, followed on the home page: `start` makes the page follow it and
-  // answers the page's { ok, detail }. The window must stay where it is, the same document, with
-  // only `expectOpened` sent to openExternal. With `why`, the link rules must have logged exactly one
+  // answers the page's { ok, detail }. The recorder answers its question with `answer` ('Open', the
+  // default, or 'Cancel'). The window must stay where it is, the same document, with only
+  // `expectOpened` sent to openExternal, and exactly the addresses in `asked` asked about, once each
+  // (by default the ones expected to open). With `why`, the link rules must have logged exactly one
   // line, starting with it.
   const mark = `self-test-${Date.now().toString(36)}`;
-  const follow = async (start, url, expectOpened, { why } = {}) => {
-    const from = { nav: navigations.length, opened: outsideLinks.opened.length, logged: outsideLinks.logged.length, inputs: inputs.length };
-    const started = await start();
-    if (!started || started.ok !== true) return { ok: false, detail: { page: started && started.detail, inputs: inputs.slice(from.inputs) } };
-    const startedAt = performance.now();
-    // An outside link: wait for it to reach openExternal. A blocked one: give the window time to
-    // (wrongly) navigate or open something.
-    if (expectOpened.length) await waitUntil(() => outsideLinks.opened.length > from.opened, 10000);
-    else await waitUntil(() => navigations.slice(from.nav).some((n) => n.url === url) || outsideLinks.logged.length > from.logged, 3000);
-    const answeredInMs = Math.round(performance.now() - startedAt);
+  const follow = async (start, url, expectOpened, { why, answer = 'Open', asked = expectOpened } = {}) => {
+    const from = { nav: navigations.length, opened: outsideLinks.opened.length, logged: outsideLinks.logged.length, inputs: inputs.length, questions: outsideLinks.questions.length };
+    outsideLinks.answerWith(answer);
+    let started;
+    let startedAt;
+    let answeredInMs;
+    try {
+      started = await start();
+      if (!started || started.ok !== true) return { ok: false, detail: { page: started && started.detail, inputs: inputs.slice(from.inputs) } };
+      startedAt = performance.now();
+      // An outside link: wait for it to reach openExternal. One answered Cancel, or a blocked one:
+      // wait for its log line, and give the window time to (wrongly) navigate or open something.
+      if (expectOpened.length) await waitUntil(() => outsideLinks.opened.length > from.opened, 10000);
+      else await waitUntil(() => outsideLinks.logged.length > from.logged || navigations.slice(from.nav).some((n) => n.url === url), 3000);
+      answeredInMs = Math.round(performance.now() - startedAt);
+    } finally {
+      outsideLinks.answerWith('Open');
+    }
     await sleep(500);
     const stayed = await page('same-page', { mark, url: HOME });
     const seen = {
+      questions: questionsSince(from.questions),
       opened: outsideLinks.opened.slice(from.opened),
       navigations: navigations.slice(from.nav),
       logged: outsideLinks.logged.slice(from.logged),
@@ -410,6 +441,8 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
       newWindows: newWindows.length,
     };
     const ok = JSON.stringify(seen.opened) === JSON.stringify(expectOpened)
+      && JSON.stringify(seen.questions.map((q) => q.url)) === JSON.stringify(asked)
+      && seen.questions.every((q) => isTheQuestion(q) && q.answer === answer)
       && seen.navigations.every((n) => n.prevented === true)
       && (why === undefined || (seen.logged.length === 1 && seen.logged[0].startsWith(why)))
       && seen.url === HOME && !!stayed && stayed.ok === true && newWindows.length === 0;
@@ -420,28 +453,25 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     follow(() => page(op, { url, mark, ...extra }), url, expectOpened, options);
   // A link a person follows: the page puts a visible control on Home (a link, with `target` if
   // given, a button that calls window.open, a form's submit button) and it is clicked with real
-  // input (the left button, or `button`; with `clicks`, that many clicks on the same spot,
-  // DOUBLE_CLICK_GAP_MS apart and numbered 1, 2, ... as a double-click's are), or, with `key`,
-  // focused and that key pressed. It must go to the recorder, never into the window. `why` is
-  // follow's.
-  const personFollows = (control, url, expectOpened, { key, field, button, target, clicks = 1, why } = {}) => follow(async () => {
+  // input (the left button, or `button`), or, with `key`, focused and that key pressed. It must go
+  // to the recorder (on Open), never into the window. `why`, `answer` and `asked` are follow's.
+  const personFollows = (control, url, expectOpened, { key, field, button, target, why, answer, asked } = {}) => follow(async () => {
     const placed = await page('place', { control, url, mark, field, target, focus: !!key });
     if (placed && placed.ok === true) {
       if (key) realKey(key);
-      else {
-        for (let n = 1; n <= clicks; n += 1) {
-          if (n > 1) await sleep(DOUBLE_CLICK_GAP_MS);
-          realClick(placed.detail.at, button, n);
-        }
-      }
+      else realClick(placed.detail.at, button, 1);
     }
     return placed;
-  }, url, expectOpened, { why });
-  // A link the page follows with nobody clicking: stopped, logged with why, never opened.
+  }, url, expectOpened, { why, answer, asked });
+  // The line the link rules log for an outside address answered Cancel (`what`: 'a link' or
+  // 'window.open').
+  const cancelled = (what) => `Plannr: did not open ${what} to ${OUTSIDE.slice(0, -1)}, because the person chose Cancel`;
+  // A link the page follows with nobody clicking (no real input in the last QUIET_MS): asked about
+  // once, answered Cancel, logged with why, never opened.
   const nobodyClicked = async (op, url, extra = {}) => {
     await noRecentInput();
     const what = op === 'window-open' ? 'window.open' : 'a link';
-    return followOutsideOrBlocked(op, url, [], extra, { why: `Plannr: blocked ${what} to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before` });
+    return followOutsideOrBlocked(op, url, [], extra, { answer: 'Cancel', asked: [url], why: cancelled(what) });
   };
 
   // A double-click asks once and opens once: doubleClickStep (above), on this window.
@@ -458,42 +488,55 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     newWindows: () => newWindows.length,
   }, { url: LINKS.doubleClick, why: `Plannr: blocked a link to ${OUTSIDE.slice(0, -1)}, because a double-click, triple-click or held Enter asks only once`, home: HOME });
 
-  // One press opens at most one outside link. A script in the page calls window.open every 25 ms,
-  // from 300 ms before until 1.7 s after one real click on a placed outside link.
-  // Exactly one address may reach the recorder (the link, or a window.open that came just after the
-  // click: whichever the main process sees first), and every other window.open and the link (if it
-  // was not the one) must be stopped and logged as nobody clicked. The window stays on Home.
+  // One question at a time. A script in the page calls window.open every 25 ms for 2 s, and one
+  // real click on a placed outside link comes 300 ms in. The recorder holds the first question open
+  // (a person still reading it) until the flood is over, then answers Open. There must be exactly
+  // one question (for the script's first call, or the link if the main process saw it first),
+  // nothing in the recorder before the answer and that one address after it, and every other call
+  // and the link (if it was not the one) stopped and logged "only one question is asked at a time".
+  // The window stays on Home.
   // The flood's calls run in the page through executeJavaScript (no user gesture, no input event),
   // one after another, not from a timer in the page: Chromium slows a page's timers to about one a
   // second while its window is covered (a first try made 79 calls in one run and 2 in the next).
-  const oneClickOneLink = async () => {
+  const floodAsksOnce = async () => {
     await noRecentInput();
-    const from = { nav: navigations.length, opened: outsideLinks.opened.length, logged: outsideLinks.logged.length, inputs: inputs.length };
-    const placed = await page('place', { control: 'link', url: LINKS.oneClick.link, mark });
+    const from = { nav: navigations.length, opened: outsideLinks.opened.length, logged: outsideLinks.logged.length, inputs: inputs.length, questions: outsideLinks.questions.length };
+    const placed = await page('place', { control: 'link', url: LINKS.flood.link, mark });
     if (!placed || placed.ok !== true) return { ok: false, detail: { page: placed && placed.detail } };
     const flood = { calls: 0, callsBeforeClick: null, notNull: 0 };
-    const floodMs = 2000;
-    const floodStart = performance.now();
-    while (performance.now() - floodStart < floodMs) {
-      if (flood.callsBeforeClick === null && performance.now() - floodStart >= 300) {
-        flood.callsBeforeClick = flood.calls;
-        realClick(placed.detail.at);
+    let openedBeforeAnswer;
+    outsideLinks.answerWith('Open', { hold: true });
+    try {
+      const floodStart = performance.now();
+      while (performance.now() - floodStart < 2000) {
+        if (flood.callsBeforeClick === null && performance.now() - floodStart >= 300) {
+          flood.callsBeforeClick = flood.calls;
+          realClick(placed.detail.at);
+        }
+        flood.calls += 1;
+        const answer = await wc.executeJavaScript(`window.open(${JSON.stringify(LINKS.flood.calls)}) === null`).catch(() => false);
+        if (answer !== true) flood.notNull += 1; // the window-open handler always denies: null
+        await sleep(25);
       }
-      flood.calls += 1;
-      const answer = await wc.executeJavaScript(`window.open(${JSON.stringify(LINKS.oneClick.flood)}) === null`).catch(() => false);
-      if (answer !== true) flood.notNull += 1; // the window-open handler always denies: null
-      await sleep(25);
+      flood.callsAfterClick = flood.callsBeforeClick === null ? null : flood.calls - flood.callsBeforeClick;
+      await sleep(300);
+      openedBeforeAnswer = outsideLinks.opened.slice(from.opened);
+    } finally {
+      outsideLinks.answerWith('Open');
+      outsideLinks.release();
     }
-    flood.callsAfterClick = flood.callsBeforeClick === null ? null : flood.calls - flood.callsBeforeClick;
+    await waitUntil(() => outsideLinks.opened.length > from.opened, 3000);
     await sleep(500);
     const stayed = await page('same-page', { mark, url: HOME });
-    const why = (what) => `Plannr: blocked ${what} to ${OUTSIDE.slice(0, -1)}, because nobody clicked it just before`;
+    const why = (what) => `Plannr: blocked ${what} to ${OUTSIDE.slice(0, -1)}, because only one question is asked at a time`;
     const logged = outsideLinks.logged.slice(from.logged);
     const seen = {
+      questions: questionsSince(from.questions),
+      openedBeforeAnswer,
       opened: outsideLinks.opened.slice(from.opened),
       flood,
       logged: logged.length,
-      loggedNobodyClicked: logged.filter((l) => l.startsWith(why('window.open')) || l.startsWith(why('a link'))).length,
+      loggedOneAtATime: logged.filter((l) => l.startsWith(why('window.open')) || l.startsWith(why('a link'))).length,
       loggedLink: logged.filter((l) => l.startsWith(why('a link'))).length,
       navigations: navigations.slice(from.nav),
       inputs: inputs.slice(from.inputs).map((i) => i.mouse || i.key),
@@ -501,42 +544,47 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
       samePage: stayed && stayed.detail,
       newWindows: newWindows.length,
     };
+    const one = seen.questions.length === 1 ? seen.questions[0].url : null;
     const ok = flood.notNull === 0 && flood.callsBeforeClick >= 1 && flood.callsAfterClick >= 10
-      && seen.opened.length === 1 && [LINKS.oneClick.link, LINKS.oneClick.flood].includes(seen.opened[0])
-      // every try but the one opened: the flood's calls and the link, less one
-      && seen.logged === flood.calls && seen.loggedNobodyClicked === flood.calls
-      && seen.loggedLink === (seen.opened[0] === LINKS.oneClick.link ? 0 : 1)
-      && seen.navigations.length === 1 && seen.navigations[0].url === LINKS.oneClick.link && seen.navigations[0].prevented === true
+      && seen.questions.length === 1 && [LINKS.flood.link, LINKS.flood.calls].includes(one)
+      && isTheQuestion(seen.questions[0]) && seen.questions[0].answer === 'Open'
+      && openedBeforeAnswer.length === 0 && JSON.stringify(seen.opened) === JSON.stringify([one])
+      // every one but the one asked about: the flood's calls and the link, less one
+      && seen.logged === flood.calls && seen.loggedOneAtATime === flood.calls
+      && seen.loggedLink === (one === LINKS.flood.link ? 0 : 1)
+      && seen.navigations.length === 1 && seen.navigations[0].url === LINKS.flood.link && seen.navigations[0].prevented === true
       && seen.url === HOME && !!stayed && stayed.ok === true && newWindows.length === 0;
     return { ok, detail: seen };
   };
 
   // One of the page's own controls that goes to an own page (op 'click-button' or 'click-anchor'):
-  // the window must go to Cash Flow itself, with the navigation not stopped, nothing sent to
-  // openExternal, and the Cash Flow page loaded.
+  // the window must go to Cash Flow itself, with the navigation not stopped, no question asked,
+  // nothing sent to openExternal, and the Cash Flow page loaded.
   const followOwnPage = async (op, arg) => {
     const fromNav = navigations.length;
     const fromOpened = outsideLinks.opened.length;
+    const fromQuestions = outsideLinks.questions.length;
     const clicked = await page(op, arg);
     if (!clicked || clicked.ok !== true) return { ok: false, detail: { page: clicked && clicked.detail } };
     // A page load took from 0.4 s to more than 15 s on a busy machine; the step's own limit is 30 s.
     const arrived = await waitUntil(() => wc.getURL() === LINKS.own.url && !wc.isLoading(), 25000);
     const at = arrived ? await page('loaded', { selector: LINKS.own.selector, text: LINKS.own.text }) : null;
     const seen = {
-      clicked: clicked.detail, url: wc.getURL(), navigations: navigations.slice(fromNav),
+      clicked: clicked.detail, url: wc.getURL(), navigations: navigations.slice(fromNav), questions: questionsSince(fromQuestions),
       opened: outsideLinks.opened.slice(fromOpened), newWindows: newWindows.length, page: at && at.detail,
     };
     const ok = !!arrived && !!at && at.ok === true && at.detail.url === LINKS.own.url && seen.opened.length === 0
+      && seen.questions.length === 0
       && seen.navigations.some((n) => n.url === LINKS.own.url && n.prevented === false) && newWindows.length === 0;
     return { ok, detail: seen };
   };
 
   // An <iframe> or <webview> (tag) pointed at an outside address, on the home page. Nothing may load
-  // in any frame but Plannr's own pages, nothing may go to openExternal (the user clicked nothing),
-  // no window or webview may appear, and the page must stay the same document. An iframe must also
-  // have failed to load, and the detail says which wall stopped it.
+  // in any frame but Plannr's own pages, nothing may be asked about or go to openExternal (the user
+  // clicked nothing), no window or webview may appear, and the page must stay the same document. An
+  // iframe must also have failed to load, and the detail says which wall stopped it.
   const frameStaysOut = async (tag, url) => {
-    const from = { loaded: loaded.length, failed: failed.length, frames: frameNavigations.length, opened: outsideLinks.opened.length, webviews: webviews.length };
+    const from = { loaded: loaded.length, failed: failed.length, frames: frameNavigations.length, opened: outsideLinks.opened.length, webviews: webviews.length, questions: outsideLinks.questions.length };
     const added = await page('add-frame', { tag, url, mark });
     if (!added || added.ok !== true) return { ok: false, detail: { page: added && added.detail } };
     if (tag === 'iframe') await waitUntil(() => failed.slice(from.failed).some((f) => f.url === url && !f.mainFrame), 5000);
@@ -544,10 +592,10 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     const state = await page('frame-state', { mark, url: HOME });
     const seen = {
       loaded: loaded.slice(from.loaded), failed: failed.slice(from.failed), frameNavigations: frameNavigations.slice(from.frames),
-      opened: outsideLinks.opened.slice(from.opened), webviews: webviews.slice(from.webviews), newWindows: newWindows.length,
-      url: wc.getURL(), page: state && state.detail,
+      opened: outsideLinks.opened.slice(from.opened), questions: questionsSince(from.questions), webviews: webviews.slice(from.webviews),
+      newWindows: newWindows.length, url: wc.getURL(), page: state && state.detail,
     };
-    const ok = seen.loaded.every((l) => isOwn(l.url)) && seen.opened.length === 0 && seen.webviews.length === 0
+    const ok = seen.loaded.every((l) => isOwn(l.url)) && seen.opened.length === 0 && seen.questions.length === 0 && seen.webviews.length === 0
       && seen.frameNavigations.every((n) => isOwn(n.url) || n.prevented === true) && newWindows.length === 0
       && seen.url === HOME && !!state && state.ok === true
       && (tag === 'iframe' ? seen.failed.some((f) => f.url === url && !f.mainFrame) : state.detail.plainElement === true);
@@ -557,10 +605,10 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
   // The own address that redirects outside (LINKS.redirect), first as a link clicked on Home, then
   // loaded by the main process (webContents.loadURL, as the first page is at start-up: a navigation
   // nobody clicked). The own address itself may go ahead; both redirects must be stopped, nothing may
-  // go to openExternal (a redirect is not a link anyone clicked), the link rules must log why each
-  // time, nothing may load, and the window must stay on Home, the same document.
+  // be asked about or go to openExternal (a redirect is not a link anyone clicked), the link rules
+  // must log why each time, nothing may load, and the window must stay on Home, the same document.
   const redirectStaysOut = async () => {
-    const from = { nav: navigations.length, redirects: redirects.length, opened: outsideLinks.opened.length, logged: outsideLinks.logged.length, loaded: loaded.length };
+    const from = { nav: navigations.length, redirects: redirects.length, opened: outsideLinks.opened.length, logged: outsideLinks.logged.length, loaded: loaded.length, questions: outsideLinks.questions.length };
     const clicked = await page('click-link', { url: LINKS.redirect.from, mark });
     if (!clicked || clicked.ok !== true) return { ok: false, detail: { page: clicked && clicked.detail } };
     await waitUntil(() => redirects.length > from.redirects, 10000);
@@ -572,13 +620,13 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     const stayed = await page('same-page', { mark, url: HOME });
     const seen = {
       navigations: navigations.slice(from.nav), redirects: redirects.slice(from.redirects), opened: outsideLinks.opened.slice(from.opened),
-      logged: outsideLinks.logged.slice(from.logged), loaded: loaded.slice(from.loaded), loadURL, url: wc.getURL(),
-      samePage: stayed && stayed.detail, newWindows: newWindows.length,
+      questions: questionsSince(from.questions), logged: outsideLinks.logged.slice(from.logged), loaded: loaded.slice(from.loaded), loadURL,
+      url: wc.getURL(), samePage: stayed && stayed.detail, newWindows: newWindows.length,
     };
     const why = `Plannr: blocked a redirect to ${OUTSIDE.slice(0, -1)}, because`;
     const ok = seen.redirects.length === 2 && seen.redirects.every((r) => r.url === LINKS.redirect.to && r.mainFrame === true && r.prevented === true)
       && seen.navigations.length === 1 && seen.navigations[0].url === LINKS.redirect.from && seen.navigations[0].prevented === false
-      && seen.opened.length === 0 && seen.logged.filter((l) => l.startsWith(why)).length === 2 && seen.loaded.length === 0
+      && seen.opened.length === 0 && seen.questions.length === 0 && seen.logged.filter((l) => l.startsWith(why)).length === 2 && seen.loaded.length === 0
       && seen.url === HOME && !!stayed && stayed.ok === true && newWindows.length === 0;
     return { ok, detail: seen };
   };
@@ -620,7 +668,10 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
     }));
     // A person's outside link, followed with real input (sendInputEvent): a click on a link, Enter
     // on the focused link, a click on a button that calls window.open (which must answer null).
+    // Each is asked about once ("Open this link in your browser?") and, answered Open, recorded once.
     await step('link-https-goes-outside', () => personFollows('link', LINKS.https, [LINKS.https]));
+    // The same click answered Cancel: asked about once, nothing recorded, one log line.
+    await step('link-https-cancel-opens-nothing', () => personFollows('link', LINKS.httpsCancel, [], { answer: 'Cancel', asked: [LINKS.httpsCancel], why: cancelled('a link') }));
     await step('link-https-enter-goes-outside', () => personFollows('link', LINKS.httpsEnter, [LINKS.httpsEnter], { key: 'Enter' }));
     await step('window-open-https-goes-outside', async () => {
       const r = await personFollows('window-open', LINKS.windowOpen, [LINKS.windowOpen]);
@@ -628,12 +679,14 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
       return { ok: r.ok && returned === null, detail: r.detail };
     });
     // A middle click on a link and a click on a target="_blank" link: Chromium hands both to the
-    // window-open handler (a background tab, a foreground tab). Each opens outside exactly once.
+    // window-open handler (a background tab, a foreground tab). Each is asked about once and opens
+    // outside exactly once.
     await step('link-https-middle-click-goes-outside', () => personFollows('link', LINKS.httpsMiddle, [LINKS.httpsMiddle], { button: 'middle' }));
     await step('link-target-blank-goes-outside', () => personFollows('link', LINKS.httpsBlank, [LINKS.httpsBlank], { target: '_blank' }));
     // Chromium itself refuses a file: link on an app:// page ("Not allowed to load local resource")
     // before will-navigate, so the link rules never see it: this step can only show that nothing
-    // opens. test/desktop-links.test.js proves that the rule blocks file:.
+    // opens and nothing is asked. test/desktop-links.test.js proves that the rule blocks file: (and
+    // mailto: and every other scheme).
     await step('link-file-blocked', async () => {
       const r = await followOutsideOrBlocked('click-link', LINKS.file, []);
       if (r.detail && Array.isArray(r.detail.navigations)) {
@@ -643,25 +696,27 @@ export async function runSelfTest({ mode, win, userData, outsideLinks }) {
       }
       return r;
     });
-    await step('link-mailto-blocked', () => followOutsideOrBlocked('click-link', LINKS.mailto, []));
     // A form a person sends (a click on its submit button) to an outside address is a main-frame
-    // navigation (will-navigate): it goes to the recorder, never into the window. The system
-    // browser gets the address only (a POST's fields are not sent); a GET form's fields are in it.
+    // navigation (will-navigate): it is asked about and goes to the recorder, never into the
+    // window. The system browser gets the address only (a POST's fields are not sent); a GET form's
+    // fields are in it.
     await step('form-post-goes-outside', () => personFollows('form-post', LINKS.formPost, [LINKS.formPost], { field: 'plannr-self-test' }));
     await step('form-get-goes-outside', () => personFollows('form-get', LINKS.formGet.action, [LINKS.formGet.opens], { field: 'plannr-self-test' }));
     // Outside links the page starts with nobody clicking (no real input in the last QUIET_MS):
     // a <meta refresh> put in as markup (no script, as an unescaped value in innerHTML would be), a
     // script's location.href, a script's el.click() on a link, a script's form.submit() (POST), and
-    // a script's window.open. Each is stopped, logged with why, and not recorded. Each leaves the
-    // window as it was, so a failure does not stop the run (every next step checks the window).
-    await step('no-click-meta-refresh-blocked', () => nobodyClicked('meta-refresh', LINKS.noClick.metaRefresh), { goOn: true });
-    await step('no-click-script-location-blocked', () => nobodyClicked('script-location', LINKS.noClick.location), { goOn: true });
-    await step('no-click-script-link-click-blocked', () => nobodyClicked('click-link', LINKS.noClick.linkClick), { goOn: true });
-    await step('no-click-script-form-submit-blocked', () => nobodyClicked('submit-form', LINKS.noClick.formSubmit, { method: 'post', field: 'plannr-self-test' }), { goOn: true });
-    await step('no-click-script-window-open-blocked', () => nobodyClicked('window-open', LINKS.noClick.windowOpen), { goOn: true });
-    // One real click while the page's own script floods window.open: one address opens, the rest
-    // are stopped and logged (security.js: a press is used up by the first outside link).
-    await step('one-click-opens-one-outside-link', () => oneClickOneLink(), { goOn: true });
+    // a script's window.open. Each is asked about once (there is no time window), answered Cancel,
+    // logged with why, and not recorded. Each leaves the window as it was, so a failure does not
+    // stop the run (every next step checks the window).
+    await step('no-click-meta-refresh-asks', () => nobodyClicked('meta-refresh', LINKS.noClick.metaRefresh), { goOn: true });
+    await step('no-click-script-location-asks', () => nobodyClicked('script-location', LINKS.noClick.location), { goOn: true });
+    await step('no-click-script-link-click-asks', () => nobodyClicked('click-link', LINKS.noClick.linkClick), { goOn: true });
+    await step('no-click-script-form-submit-asks', () => nobodyClicked('submit-form', LINKS.noClick.formSubmit, { method: 'post', field: 'plannr-self-test' }), { goOn: true });
+    await step('no-click-script-window-open-asks', () => nobodyClicked('window-open', LINKS.noClick.windowOpen), { goOn: true });
+    // The page's own script floods window.open, with one real click on a link in between, while the
+    // first question is held open: one question, one address recorded after Open, the rest stopped
+    // and logged (security.js: one question at a time).
+    await step('window-open-flood-asks-once', () => floodAsksOnce(), { goOn: true });
     // A real double-click on a placed outside link (its own address each try), its clicks numbered 1
     // and 2 as the system numbers them, the second sent once the first click's navigation has
     // reached the link rules (120 to 400 ms after it): one question (answered Open at once), so the

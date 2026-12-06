@@ -386,6 +386,74 @@ test('main.js: in self-test mode an outside link goes to a recorder, never to sh
   assert.ok(q.answeredAt >= q.at, 'answered after it was asked');
 });
 
+// The recorder answers each question as the step says (2026-12-06): Open (the default) or Cancel, at
+// once, or held open until release(), like a person still reading it (the window.open flood step).
+test('self-test recorder: each step chooses the answer, Open or Cancel, at once or held until release()', async () => {
+  const { linkRecorder } = await importDesktop('self-test.js');
+  const recorder = linkRecorder();
+  assert.equal(typeof recorder.answerWith, 'function', 'the recorder has answerWith');
+  assert.equal(typeof recorder.release, 'function', 'the recorder has release');
+  assert.equal(await recorder.confirm('https://plannr-selftest.invalid/?a'), true, 'Open by default');
+  recorder.answerWith('Cancel');
+  assert.equal(await recorder.confirm('https://plannr-selftest.invalid/?b'), false, 'Cancel');
+  recorder.answerWith('Open');
+  assert.equal(await recorder.confirm('https://plannr-selftest.invalid/?c'), true, 'Open again');
+  assert.deepEqual(recorder.questions.map((q) => [q.url, q.answer]), [
+    ['https://plannr-selftest.invalid/?a', 'Open'],
+    ['https://plannr-selftest.invalid/?b', 'Cancel'],
+    ['https://plannr-selftest.invalid/?c', 'Open'],
+  ]);
+  // Held: no answer until release(); the answer is the one set when the question was asked.
+  recorder.answerWith('Cancel', { hold: true });
+  let answered = null;
+  const held = recorder.confirm('https://plannr-selftest.invalid/?d').then((a) => { answered = a; });
+  recorder.answerWith('Open');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(answered, null, 'a held question has no answer yet');
+  assert.equal(recorder.questions[3].answeredAt, null);
+  assert.equal(await recorder.confirm('https://plannr-selftest.invalid/?e'), true, 'a later question is not held');
+  recorder.release();
+  await held;
+  assert.equal(answered, false, 'release() answers the held question as it was set: Cancel');
+  assert.equal(recorder.questions[3].answer, 'Cancel');
+  assert.equal(typeof recorder.questions[3].answeredAt, 'number');
+  for (const bad of ['open', 'cancel', true, undefined]) assert.throws(() => recorder.answerWith(bad), /Open.*Cancel/, String(bad));
+  assert.deepEqual(recorder.opened, [], 'answering opens nothing by itself');
+});
+
+// The steps of a self-test run, in order, as self-test.js lists them (the write-only and
+// verify-only steps both included). 2026-12-06: the mailto: step is dropped (the owner's decision;
+// test/desktop-links.test.js still proves that mailto: is blocked), the no-click steps now expect a
+// question, a click answered Cancel has its own step, and the window.open flood step expects one
+// question.
+test('self-test steps: the list, which ones go on after a failure, and no mailto: step', () => {
+  const src = fs.readFileSync(path.join(DESKTOP, 'self-test.js'), 'utf8');
+  const steps = [...src.matchAll(/await step\('([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(steps, [
+    'page-ready', 'window-shown', 'no-node-in-page', 'preload-is-only-plannrDesktop', 'web-preferences',
+    'page-request-outside-blocked', 'link-recorder-in-place',
+    'link-https-goes-outside', 'link-https-cancel-opens-nothing', 'link-https-enter-goes-outside',
+    'window-open-https-goes-outside', 'link-https-middle-click-goes-outside', 'link-target-blank-goes-outside',
+    'link-file-blocked', 'form-post-goes-outside', 'form-get-goes-outside',
+    'no-click-meta-refresh-asks', 'no-click-script-location-asks', 'no-click-script-link-click-asks',
+    'no-click-script-form-submit-asks', 'no-click-script-window-open-asks',
+    'window-open-flood-asks-once', 'double-click-opens-one-outside-link',
+    'iframe-outside-not-loaded', 'webview-tag-inert', 'redirect-outside-blocked', 'own-page-button-opens-in-app',
+    'open-cash-inflow',
+    'add-entry', 'edit-entry', 'edit-shows', 'marker', // write
+    'marker', 'edited-entry-after-restart', // verify
+    'own-page-anchor-opens-in-app', 'request-filter-cancels-outside',
+  ]);
+  const goOn = [...src.matchAll(/await step\('([^']+)'[^\n]*\{ goOn: true \}\);/g)].map((m) => m[1]);
+  assert.deepEqual(goOn, [
+    'no-click-meta-refresh-asks', 'no-click-script-location-asks', 'no-click-script-link-click-asks',
+    'no-click-script-form-submit-asks', 'no-click-script-window-open-asks',
+    'window-open-flood-asks-once', 'double-click-opens-one-outside-link',
+  ]);
+  const code = src.replace(/^\s*\/\/.*$/gm, '');
+  assert.doesNotMatch(code, /mailto/i, 'no mailto: step and no mailto: address in the self-test');
+});
+
 test('self-test redirect: one own address redirects to the .invalid address; main.js serves it only in self-test mode', async () => {
   const { selfTestRedirect, SELF_TEST_REDIRECT_PATH } = await importDesktop('self-test.js');
   assert.equal(typeof selfTestRedirect, 'function', 'self-test.js exports selfTestRedirect');
