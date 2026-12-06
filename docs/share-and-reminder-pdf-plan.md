@@ -356,13 +356,17 @@ Decided:
   a showing reminder again when Android's Alarms & reminders permission for Plannr was allowed or
   taken away since it was last scheduled (the plugin cannot set an alarm again without removing
   the notification). Each time Home opens, every reminder is scheduled again, as before, which
-  clears the daily report reminders from the shade, so that each day's reminder alerts and wakes the
-  phone: the plugin builds each reminder with `setOnlyAlertOnce(true)` and posts each day's
-  reminder again under the same id, so a reminder left in the shade would make every later day's
-  reminder come with no sound, vibration or pop-up; and the alarm the plugin sets after each
-  reminder (`AlarmManager.RTC`) does not wake the phone and is not allowed while it is idle, where
-  `schedule()` sets an `RTC_WAKEUP` alarm allowed while idle. Until Home opens again, a reminder
-  kept after a change runs on that follow-up alarm. (Decided for this branch on 2026-12-05,
+  clears the daily report reminders from the shade and sets each one's alarm again, so that the
+  next reminder after a Home load alerts and wakes the phone: the plugin builds each reminder with
+  `setOnlyAlertOnce(true)` and posts each day's reminder again under the same id, so a reminder
+  still in the shade when its next day's reminder comes makes that one come with no sound,
+  vibration or pop-up; and the alarm the plugin sets after each reminder (`AlarmManager.RTC`) does
+  not wake the phone and is not allowed while it is idle, where `schedule()` sets an `RTC_WAKEUP`
+  alarm allowed while idle. Known limit: with no Home load between two reminders, the second runs
+  on that follow-up alarm, and comes silently if the first is still showing. That is so with no
+  change at all (as before this branch) and after a change that kept the first in the shade; a
+  change that schedules the first again gives it the wakeup alarm. Tapping the first or swiping it
+  away makes the second alert, still on the follow-up alarm. (Decided for this branch on 2026-12-05,
   reliability first, for the owner to confirm in the pull request; keeping shown reminders on Home
   loads too is one revert away.) The device check is `docs/PHONE-TEST-CHECKLIST.md` 10.13; it has
   not been run yet.

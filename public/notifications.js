@@ -99,7 +99,8 @@ async function cancelSlots(ids) {
 // A Home load (onAppStart) does not use it: it schedules every reminder again (onAppStart says why).
 // So a reminder kept here runs on the plugin's follow-up alarm (the one its last fire set:
 // AlarmManager.RTC, no wakeup, not while idle; TimedNotificationPublisher.kt 62-73) only until the
-// next Home load, which sets the alarm schedule() sets.
+// next Home load, which sets the alarm schedule() sets; so is every reminder that fired since it
+// was last scheduled, kept by a change or with no change at all.
 // - Showing: getDeliveredNotifications(), the ids in the shade (LocalNotificationsPlugin.kt 231-240).
 // - Still scheduled: getAll({ state: 'SCHEDULED' }) (LocalNotificationsPlugin.kt 305-335). A daily
 //   reminder that cancel() kept because it was showing is marked cancelled and is not in it
@@ -203,15 +204,18 @@ if (Capacitor.isNativePlatform()) {
 // `times`: the reminders, { time, part, theme } or plain "HH:MM" (toReminder). The Send PDF action
 // type is registered on every start, before anything is scheduled. Every slot is cancelled and every
 // reminder scheduled again, a reminder showing in the shade too, which takes it out of the shade
-// (the plugin's schedule() does, as the comment above keptShowing says). That is what keeps the daily
-// reminder reliable: the plugin builds each reminder with setOnlyAlertOnce(true)
-// (LocalNotificationManager.kt 199) and each day's alarm posts it again under the same id
-// (TimedNotificationPublisher.kt 41), so while it stays in the shade every later day's reminder
-// would come with no sound, vibration or heads-up; and the alarm the plugin sets after each fire
+// (the plugin's schedule() does, as the comment above keptShowing says). That is what makes the next
+// reminder after a Home load alert and wake the phone: the plugin builds each reminder with
+// setOnlyAlertOnce(true) (LocalNotificationManager.kt 199) and each day's alarm posts it again under
+// the same id (TimedNotificationPublisher.kt 41), so while it stays in the shade a later day's
+// reminder comes with no sound, vibration or heads-up; and the alarm the plugin sets after each fire
 // (TimedNotificationPublisher.kt 62-73, AlarmManager.RTC) does not wake the phone and is not allowed
 // while it is idle, where schedule() sets an RTC_WAKEUP alarm allowed while idle
 // (LocalNotificationManager.kt 361-372). Scheduling everything again also sets again any alarm
-// Android dropped.
+// Android dropped. A Home load gives every reminder the wakeup alarm again; a change gives it only to
+// the reminders it schedules again. So with no Home load between two fires, the second runs on the
+// follow-up alarm, and is silent if the first still shows: with no change at all (as before this
+// branch) and after a change that kept it (the CHANGELOG's known limit).
 export async function onAppStart(times) {
   return reapply(times, { keepShowing: false });
 }

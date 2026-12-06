@@ -40,20 +40,26 @@ failed on the code before it. Not released.
   when Android's Alarms & reminders permission for Plannr was allowed or taken away since they were
   last scheduled (the plugin cannot set an alarm again without removing the notification).
 - **Opening Home schedules every daily report reminder again, as before, and so clears the daily
-  report reminders from the shade each time Home opens.** This is on purpose, so that each day's
-  reminder alerts and wakes the phone. The plugin shows each reminder so that it alerts only once
-  while it is showing, and each day's reminder is posted again under the same id: a reminder left in
-  the shade would make every later day's reminder come with no sound, no vibration and no pop-up.
-  And the alarm the plugin sets for the next day after each reminder does not wake the phone and may
-  wait while the phone is idle, where the alarm set when Home schedules the reminders does both.
-  Scheduling them all again also sets again any alarm Android dropped. (Decided for this branch on
-  2026-12-05, for the owner to confirm in the pull request; keeping a shown reminder on Home loads
-  too, as an earlier commit of this branch did, is one revert away.)
-- Known limit: between a change and the next time Home opens, a reminder kept in the shade runs on
-  the plugin's follow-up alarm (no wakeup, not while the phone is idle), and if it is still showing
-  when its next day's reminder comes, that one comes silently. If Alarms & reminders is taken away
-  and allowed again in that time, a kept reminder may have no alarm until Home opens again. Opening
-  Home ends both.
+  report reminders from the shade each time Home opens.** This is on purpose. Each Home load sets
+  every reminder's alarm again with the alarm that wakes the phone and is allowed while the phone is
+  idle, and takes the reminder out of the shade, so the next reminder after a Home load alerts and
+  wakes the phone. The plugin shows each reminder so that it alerts only once while it is showing,
+  and each day's reminder is posted again under the same id, so a reminder still in the shade when
+  its next day's reminder comes makes that one come with no sound, no vibration and no pop-up. And
+  the alarm the plugin sets for the next day after each reminder does not wake the phone and may
+  wait while the phone is idle. Scheduling them all again also sets again any alarm Android
+  dropped. (Decided for this branch on 2026-12-05, for the owner to confirm in the pull request;
+  keeping a shown reminder on Home loads too, as an earlier commit of this branch did, is one
+  revert away.)
+- Known limit: opening Home helps only when it happens between two reminders. When a reminder comes
+  and Home does not open before its next day's reminder, that one comes on the plugin's follow-up
+  alarm (no wakeup, not while the phone is idle), and if the first is still showing, it comes
+  silently. That is so with no change at all, as it was before this branch, and also after a change
+  that kept the first in the shade; a change that schedules the first again (it was not showing, or
+  it changed) gives it the wakeup alarm. Tapping the reminder or swiping it away makes the next one
+  alert again, but it still comes on the follow-up alarm unless Home opens first. If Alarms & reminders is taken away and allowed again
+  between a change and the next time Home opens, a reminder the change kept may have no alarm until
+  Home opens again. Opening Home ends all of these.
 - The backup reminder (id 201) leaves the shade once a backup is made on Data Backup: the JSON
   backup, the encrypted backup, and the safety backups that record a backup (the Ledger List
   import's and the storage move's). Home also removes it whenever a backup is no longer overdue
@@ -99,8 +105,10 @@ failed on the code before it. Not released.
   passed while the emulator lost the unchanged reminders' notifications.
 - `test/notifications.test.js` also checks each field a kept reminder is compared on, one at a time
   (its hour, minute, part, theme, tap target, title and body), that each Home load schedules every
-  reminder again (its stand-in says when a post alerts and which alarm a reminder is on), and that
-  the installed plugin's Android source still does what the stand-in copies.
+  reminder again (its stand-in says when a post alerts and which alarm a reminder is on), that with
+  no Home load between two reminders the second comes on the follow-up alarm, silently while the
+  first still shows, with no change at all (the known limit above), and that the installed plugin's
+  Android source still does what the stand-in copies.
 
 ## Merged into `main` — the reminder's Send PDF (branch `ws4-d-remind-send`, pull request #22)
 

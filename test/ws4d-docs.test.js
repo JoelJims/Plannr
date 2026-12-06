@@ -258,22 +258,30 @@ test('Phone checklist: phone-test.ps1 is never called read only, and the checkli
 
 // Decision 3 as built since 2026-12-05 (public/notifications.js): a change on Home keeps the shown
 // notifications of the reminders it did not change, but each Home load schedules every daily report
-// reminder again, which clears them from the shade, so that each day's reminder alerts and wakes the
-// phone. The CHANGELOG, the plan and the phone checklist say so plainly, with the cases where a
-// change clears them all, and none of them still says that opening Home keeps them.
+// reminder again, which clears them from the shade and sets each one's wakeup alarm again, so that
+// the next reminder after a Home load alerts and wakes the phone. With no Home load between two
+// reminders, the second runs on the plugin's follow-up alarm (no wakeup) and comes silently if the
+// first is still showing, with no change at all (as before this branch) and after a change that kept
+// the first: that limit is not only a kept reminder's, and no doc may promise that every day's
+// reminder alerts. The CHANGELOG, the plan and the phone checklist say so plainly, with the cases
+// where a change clears them all, and none of them still says that opening Home keeps them.
 test('Decision 3 docs: a change keeps the other shown reminders; each Home load schedules every reminder again, and why', () => {
   const log = flat(section(read('CHANGELOG.md'), "## Not merged yet — the owner's decisions of 2026-11-29"));
   for (const re of [
     /A change on Home \(a time added or removed, a PDF or Theme changed\) keeps the notifications of the reminders it did not change/,
     /[Oo]pening Home schedules every daily report reminder again/,
     /clears the daily report reminders from the shade each time Home opens/,
-    /each day's reminder alerts and wakes the phone/,
+    /Each Home load sets every reminder's alarm again with the alarm that wakes the phone and is allowed while the phone is idle, and takes the reminder out of the shade, so the next reminder after a Home load alerts and wakes the phone/,
     /the shade or the stored reminders cannot be read/,                     // the fallback
     /Alarms & reminders permission for Plannr was allowed or taken away since they were last scheduled/,
-    /follow-up alarm/,                                                        // the known limit until Home opens again
+    // The known limit: no Home load between two reminders, with no change at all or after a change that kept the first.
+    /Known limit: opening Home helps only when it happens between two reminders\. When a reminder comes and Home does not open before its next day's reminder, that one comes on the plugin's follow-up alarm \(no wakeup, not while the phone is idle\), and if the first is still showing, it comes silently\. That is so with no change at all, as it was before this branch, and also after a change that kept the first in the shade; a change that schedules the first again \(it was not showing, or it changed\) gives it the wakeup alarm\./,
+    /Tapping the reminder or swiping it away makes the next one alert again, but it still comes on the follow-up alarm unless Home opens first/,
   ]) assert.match(log, re, `CHANGELOG ws5-a-decisions: ${re}`);
   assert.doesNotMatch(log, /Opening Home no longer clears/, 'the CHANGELOG no longer says opening Home keeps them');
   assert.doesNotMatch(log, /The one exception/, 'a change clears them all in more than one case');
+  assert.doesNotMatch(log, /each day's reminder alerts/, 'Home loads make the next reminder alert, not every day\'s');
+  assert.doesNotMatch(log, /Known limit: between a change and the next time Home opens/, 'the limit is not only a kept reminder\'s');
 
   const order = section(read('docs/share-and-reminder-pdf-plan.md'), '## 10. ');
   const d3 = flat(order.slice(order.indexOf('**A notification already in the shade that no longer fits goes by itself**'), order.indexOf('**When scheduling the reminders again fails**')));
@@ -281,11 +289,14 @@ test('Decision 3 docs: a change keeps the other shown reminders; each Home load 
     /after a change on Home, a reminder that is showing and still scheduled exactly as wanted is neither cancelled nor scheduled again/,
     /if either cannot be read, every reminder is scheduled again/,
     /[Ee]ach time Home opens, every reminder is scheduled again/,
-    /clears the daily report reminders from the shade/,
-    /alerts and wakes the phone/,
+    /clears the daily report reminders from the shade and sets each one's alarm again, so that the next reminder after a Home load alerts and wakes the phone/,
     /allowed or taken away since it was last scheduled/,
+    // The known limit: no Home load between two reminders, with no change at all or after a change that kept the first.
+    /Known limit: with no Home load between two reminders, the second runs on that follow-up alarm, and comes silently if the first is still showing\. That is so with no change at all \(as before this branch\) and after a change that kept the first in the shade; a change that schedules the first again gives it the wakeup alarm\. Tapping the first or swiping it away makes the second alert, still on the follow-up alarm\./,
     /`docs\/PHONE-TEST-CHECKLIST\.md` 10\.13/,
   ]) assert.match(d3, re, `plan, decision 3: ${re}`);
+  assert.doesNotMatch(d3, /each day's reminder alerts/, 'plan: Home loads make the next reminder alert, not every day\'s');
+  assert.doesNotMatch(d3, /Until Home opens again, a reminder kept after a change runs on that follow-up alarm/, 'plan: the limit is not only a kept reminder\'s');
 
   const doc = read('docs/PHONE-TEST-CHECKLIST.md');
   const c10 = section(doc, "## 10. Sending the PDF, and the reminder's Send PDF");

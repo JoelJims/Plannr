@@ -591,10 +591,13 @@ test('decision 3: Data Backup removes the shown backup reminder after every back
 //   onReminderPdfChanged), a reminder that is showing, and is still scheduled exactly as wanted, is
 //   neither cancelled nor scheduled again, so its notification stays (decision 3).
 // - Each time Home loads (onAppStart), every reminder is cancelled and scheduled again, a showing one
-//   too, so it leaves the shade. That keeps the daily reminder reliable: left in the shade, every
-//   later day's post of it would come without sound, vibration or heads-up (setOnlyAlertOnce), on
-//   the plugin's follow-up alarm, which does not wake the phone, instead of the wakeup alarm
-//   schedule() sets; and it sets again any alarm Android dropped.
+//   too, so it leaves the shade and gets the wakeup alarm schedule() sets: the next post of it after
+//   a Home load alerts and wakes the phone, and any alarm Android dropped is set again. Left in the
+//   shade, a later day's post of it would come without sound, vibration or heads-up
+//   (setOnlyAlertOnce), and each fire sets the plugin's follow-up alarm, which does not wake the
+//   phone. So with no Home load between two fires, the second is on the follow-up alarm, and silent
+//   if the first still shows: with no change at all (as before this branch), and after a change
+//   that kept it.
 // The fake above does what Android does with the shade, the alerts and the alarms (fakePlugin).
 
 const stored = (plugin, id) => plugin.store.get(id);
@@ -704,6 +707,28 @@ test('decision 3 on Android: a change keeps the other shown reminder until Home 
   assert.strictEqual(alarmOf(plugin, 101), 'wakeup');
   assert.strictEqual(plugin.fire(101), true, 'and its next reminder alerts');
   assert.deepStrictEqual(slots(plugin), slotsOf(after));
+});
+
+// The known limit the CHANGELOG and the plan state: a Home load makes the NEXT reminder alert and
+// wake the phone, not every day's. With no change and no Home load between two fires, the second
+// fire is on the follow-up alarm the first set, and silent while the first still shows (the same
+// before this branch: with no change, only a Home load sets the wakeup alarm again). Swiping the
+// first away (or tapping it: autoCancel) makes the second alert, still on the follow-up alarm.
+test('decision 3 on Android: with no Home load between two fires, the second is on the follow-up alarm, and silent while the first still shows (no change needed)', async () => {
+  const { plugin, m } = await homeWith([A, B]);
+  assert.deepStrictEqual([101, 102].map((id) => alarmOf(plugin, id)), ['wakeup', 'wakeup'], 'the Home load set the wakeup alarm');
+  assert.strictEqual(plugin.fire(101), true, 'day 1 alerts, on the wakeup alarm the Home load set');
+  assert.strictEqual(alarmOf(plugin, 101), 'follow-up', 'day 2 is on the follow-up alarm day 1 set');
+  assert.strictEqual(plugin.fire(101), false, 'day 2, while day 1 still shows: silent');
+  assert.strictEqual(plugin.fire(102), true, 'day 1 of 102 alerts');
+  plugin.shade.delete(102); // swiped away (a tap does the same: autoCancel)
+  assert.strictEqual(alarmOf(plugin, 102), 'follow-up');
+  assert.strictEqual(plugin.fire(102), true, 'swiped away, its day 2 alerts, still on the follow-up alarm');
+  const mark = plugin.calls.length;
+  await m.onAppStart([A, B]);
+  assert.deepStrictEqual(since(plugin, mark, 'schedule'), [101, 102], 'only a Home load schedules them again');
+  assert.deepStrictEqual([101, 102].map((id) => alarmOf(plugin, id)), ['wakeup', 'wakeup']);
+  assert.deepStrictEqual([plugin.fire(101), plugin.fire(102)], [true, true], 'so the next one after it alerts');
 });
 
 // The first Home load after an update schedules every reminder again: one scheduled by a build
