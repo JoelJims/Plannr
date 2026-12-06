@@ -18,16 +18,26 @@ next versionCode, when the owner builds the release. User notes: `docs/release-n
 ## Not merged yet — the owner's decisions of 2026-11-29 (branch `ws5-a-decisions`)
 
 The owner decided five open points on 2026-11-29; each change is its own commit, with a test that
-failed on the code before it. Not released.
+failed on the code before it. On 2026-12-06 the owner decided three more points for this pull
+request (#23): Home loads keep scheduling every reminder again; deleting a reminder clears only its
+own notification; any successful backup, JSON or encrypted, resets the backup reminder. Not
+released.
 
 ### Added
 - **A notification that no longer fits leaves the notification shade by itself** (decision 3).
   On Home, a daily report reminder whose PDF or Theme changes loses its notification if it is
-  already showing (its Send PDF would make the old PDF). Removing a time removes that reminder's
-  notification and the later reminders' (the ids are 101–105 by position, so each later reminder
-  moves up one), and adding an earlier time removes the later reminders' (each moves down one). A
+  already showing (its Send PDF would make the old PDF). Removing a time removes only that
+  reminder's notification, and adding a time removes none (the owner's decision of 2026-12-06). A
   reminder that did not change keeps its notification at that moment (the next point says until
-  when, and when it does not); a time added at the end removes nothing.
+  when, and when it does not).
+- **Each daily report reminder keeps its notification id** (the owner's decision of 2026-12-06:
+  deleting a reminder clears only that reminder's notification). The ids are 101–105. A reminder
+  keeps its id for as long as it exists, a new reminder takes the lowest free id, and a removed one
+  frees its id. Before, the ids were positions in the time-sorted list, so removing a time also
+  removed the later reminders' notifications (each moved to another id), and adding an earlier time
+  did too: on the emulator, deleting the first of two shown reminders cleared both. The ids come
+  from the plugin's own stored records (`getPending()` in `public/notifications.js`), so no database
+  or backup format change is needed, and they survive a phone restart.
 - **A change on Home (a time added or removed, a PDF or Theme changed) keeps the notifications of
   the reminders it did not change.** On Android the plugin's `schedule()` first removes the shown
   notification of every reminder it schedules (`LocalNotificationManager.kt` line 140 in
@@ -48,9 +58,9 @@ failed on the code before it. Not released.
   its next day's reminder comes makes that one come with no sound, no vibration and no pop-up. And
   the alarm the plugin sets for the next day after each reminder does not wake the phone and may
   wait while the phone is idle. Scheduling them all again also sets again any alarm Android
-  dropped. (Decided for this branch on 2026-12-05, for the owner to confirm in the pull request;
-  keeping a shown reminder on Home loads too, as an earlier commit of this branch did, is one
-  revert away.)
+  dropped. (Decided for this branch on 2026-12-05; the owner kept it on 2026-12-06: Home loads
+  keep scheduling every reminder again, so the next reminder rings, and keep clearing the shown
+  daily report reminders. It is no longer an open question.)
 - Known limit: opening Home helps only when it happens between two reminders. When a reminder comes
   and Home does not open before its next day's reminder, that one comes on the plugin's follow-up
   alarm (no wakeup, not while the phone is idle), and if the first is still showing, it comes
@@ -68,11 +78,30 @@ failed on the code before it. Not released.
   `cancel()` alone only stops what is still to come). It never asks for permission. If removing
   fails, nothing else changes: the change or the backup is still saved and the page says so. In a
   plain browser it does nothing.
-- Known limit: only an encrypted backup counts for the backup reminder, so after a JSON backup,
-  while an encrypted one is still overdue, Home shows the backup reminder again the next time it
-  opens.
 
 ### Changed
+- **Any successful backup, JSON or encrypted, resets the backup reminder** (the owner's decision of
+  2026-12-06). Before, only an encrypted backup counted, so after a JSON backup Home showed the
+  backup reminder again the next time it opened. These backups count: the JSON backup, the
+  encrypted full backup, the Ledger List import's automatic safety backup and the storage move's
+  backup (both are encrypted full backups). A CSV export never counts: it is not a backup you can
+  restore. A backup counts once the file is saved: in a browser once the download starts, on the
+  phone once the share sheet has handed the file over. A save that fails, or a share sheet closed
+  without choosing, counts for nothing.
+  - How: a new setting, `last_backup_at`, is the last backup of any kind. `POST
+    /api/backup/mark-exported` takes `{ kind: 'json' }` or `{ kind: 'encrypted' }` (no kind is
+    `'encrypted'`, as before; any other kind is refused with a 400). `GET /api/backup/reminder`
+    adds `lastBackupAt`, the later of `last_backup_at` and `last_encrypted_export_at`, and counts
+    the days and "overdue" from it (`core/routes/backup-reminder.js`, the same on the phone and
+    the dev server).
+  - `last_encrypted_export_at` and `lastExportAt` keep their meaning: the last verified encrypted
+    backup. The storage move still needs an encrypted backup before it deletes the old copy; a
+    JSON backup does not meet that rule.
+  - `last_backup_at` belongs to this install, not to the data: a JSON backup leaves it out, and a
+    JSON restore never writes it (`DEVICE_SETTINGS_KEYS` in `backup-format.js`).
+  - Home's Backup reminder box now says "Warns you when a backup is overdue." Its What's this text
+    says that a JSON backup or an encrypted full backup clears it once the file is saved, that the
+    Ledger List import's safety backup counts too, and that a CSV export does not.
 - **Full storage.** A save, import or restore that hits a full storage now says "Plannr has run
   out of storage space." on every platform: the phone and the dev server answer the same constant
   (`STORAGE_FULL` in `request-rules.js`), and it names no device (decision 5). Before, it said
@@ -109,6 +138,15 @@ failed on the code before it. Not released.
   no Home load between two reminders the second comes on the follow-up alarm, silently while the
   first still shows, with no change at all (the known limit above), and that the installed plugin's
   Android source still does what the stand-in copies.
+- The decisions of 2026-12-06: `test/notifications.test.js` and `npm run test:share-settings` check
+  that deleting the first, middle or last reminder removes only its own notification and every
+  other reminder keeps its id, that an added time (an earlier one too) removes nothing, that the
+  ids stay the same across Home loads, and that the ids are positions when the stored records
+  cannot be read. `test/backup-reminder.test.js` (both passes) checks the JSON and encrypted kinds,
+  the later of the two times, the refused kind, that `last_backup_at` is never in a JSON backup or
+  set by a restore, and the storage move's encrypted-backup rule; `npm run test:backup-shade` checks
+  a JSON backup and an encrypted backup each reset the reminder on the next Home load, and that a
+  failed save and the CSV exports record nothing.
 
 ## Merged into `main` — the reminder's Send PDF (branch `ws4-d-remind-send`, pull request #22)
 

@@ -374,3 +374,64 @@ test('Plan: the status, build steps 2 and 7 done, what is left, and the open que
   // The Files table names the address the code really opens.
   assert.match(section(plan, '## 8. '), /`\?send=1&part=<part>&theme=<theme>`/);
 });
+
+// The owner's decisions of 2026-12-06 for pull request #23 (branch ws5-a-decisions), as built by
+// a3d9a77 and 46dba1e: Home loads keep scheduling every reminder again (decided, no longer a
+// question); deleting a reminder clears only its own notification, and adding a time clears none
+// (each reminder keeps its id, read from the plugin's stored records); any successful backup, JSON
+// or encrypted, resets the backup reminder (core/routes/backup-reminder.js, last_backup_at). The
+// docs record them and no longer say the old things: ids by position, only an encrypted backup
+// counting, a JSON backup changing nothing.
+test('Decisions of 2026-12-06: recorded in the CHANGELOG and the plan; the sentences they made wrong are gone', () => {
+  const log = flat(section(read('CHANGELOG.md'), "## Not merged yet — the owner's decisions of 2026-11-29"));
+  for (const re of [
+    /On 2026-12-06 the owner decided three more points for this pull request \(#23\)/,
+    /Removing a time removes only that reminder's notification, and adding a time removes none \(the owner's decision of 2026-12-06\)/,
+    /\*\*Each daily report reminder keeps its notification id\*\*/,
+    /a new reminder takes the lowest free id, and a removed one frees its id/,
+    /`getPending\(\)`/,
+    /the owner kept it on 2026-12-06: Home loads keep scheduling every reminder again/,
+    /It is no longer an open question/,
+    /\*\*Any successful backup, JSON or encrypted, resets the backup reminder\*\* \(the owner's decision of 2026-12-06\)/,
+    /These backups count: the JSON backup, the encrypted full backup, the Ledger List import's automatic safety backup and the storage move's backup/,
+    /A CSV export never counts/,
+    /`last_backup_at`/, /`\{ kind: 'json' \}`/, /`lastBackupAt`/,
+    /`last_encrypted_export_at` and `lastExportAt` keep their meaning/,
+    /"Warns you when a backup is overdue\."/,
+  ]) assert.match(log, re, `CHANGELOG ws5-a-decisions: ${re}`);
+  for (const old of [/by position, so each later reminder/, /moves up one/, /each moves down one/,
+    /Known limit: only an encrypted backup counts/, /for the owner to confirm in the pull request; keeping a shown reminder on Home loads/])
+    assert.doesNotMatch(log, old, `CHANGELOG: no longer ${old}`);
+  // Every text the CHANGELOG quotes from Home is in Home.
+  assert.ok(read('public/home.html').includes('Warns you when a backup is overdue.'));
+
+  const order = section(read('docs/share-and-reminder-pdf-plan.md'), '## 10. ');
+  const decided = flat(order.slice(order.indexOf('Decided:'), order.indexOf('Decided in the build')));
+  for (const re of [
+    /\*\*Home loads keep scheduling every reminder again\*\* \(owner, 2026-12-06\)\..*no longer an open question/,
+    /\*\*Deleting a reminder clears only its own notification\*\* \(owner, 2026-12-06\)\..*keeps its notification id \(101–105\) for as long as it exists/,
+    /If the records cannot be read, the ids are positions, as before/,
+    /\*\*Any successful backup, JSON or encrypted, resets the backup reminder\*\* \(owner, 2026-12-06\)\..*the Ledger List import's automatic safety backup.*A CSV export does not count/,
+    /the owner kept it on 2026-12-06/,
+    /removing a time removes only that reminder's shown notification, adding a time removes none/,
+  ]) assert.match(decided, re, `plan, Decided: ${re}`);
+  for (const old of [/The ids are slots by position/, /for the owner to confirm in the pull request; keeping shown reminders on Home loads too/])
+    assert.doesNotMatch(decided, old, `plan: no longer ${old}`);
+  for (const q of quoted(order)) assert.ok(CODE.includes(q), `plan section 10: "${q}" is in the app's code`);
+
+  const doc = read('docs/PHONE-TEST-CHECKLIST.md');
+  const all = flat(doc);
+  for (const old of [/changes nothing in Plannr/, /the time of your previous encrypted backup/,
+    /only while an encrypted backup is overdue/, /no encrypted backup yet/])
+    assert.doesNotMatch(all, old, `checklist: no longer ${old}`);
+  const c10 = section(doc, "## 10. Sending the PDF, and the reminder's Send PDF");
+  const c105 = flat(c10.split(/\r?\n(?=- \[ \] )/).find((c) => c.startsWith('- [ ] **10.5.')) || '');
+  assert.match(c105, /only while a backup is overdue: no backup \(JSON or encrypted\) saved within the days set/);
+  assert.match(all, /the file still carries the time of your previous backup/);
+  assert.match(all, /A JSON backup changes none of your data\. With this build, a saved one is recorded as your last backup, so it resets the backup reminder/);
+  claimsHold(c10, 'checklist check 10');
+
+  const storage = flat(read('docs/step-1.4-storage-plan.md'));
+  assert.match(storage, /\*\*Changed on 2026-12-06\*\*.*`mark-exported` now takes `\{ kind \}`/);
+  assert.match(storage, /`lastExportAt` \(`last_encrypted_export_at`\) keeps its meaning/);
+});

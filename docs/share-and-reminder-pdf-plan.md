@@ -342,10 +342,11 @@ Decided:
 - **A notification already in the shade that no longer fits goes by itself** (owner, 2026-11-29,
   decision 3). A daily report reminder whose PDF or Theme changed on Home, or that was removed,
   loses its shown notification (`removeDeliveredNotifications`; `cancel()` alone keeps it).
-  The ids are slots by position, so removing a time, or adding an earlier one, also removes the
-  later reminders' shown notifications; an unchanged reminder keeps its. The backup reminder
-  (id 201) goes once a backup is made on Data Backup, and when Home finds a backup no longer
-  overdue. Never asks for permission; a failed removal changes nothing else. `public/notifications.js`.
+  Each reminder keeps its notification id for as long as it exists (since 2026-12-06, below), so
+  removing a time removes only that reminder's shown notification, adding a time removes none, and
+  an unchanged reminder keeps its. The backup reminder (id 201) goes once a backup is made on Data
+  Backup (a JSON or an encrypted one), and when Home finds a backup no longer overdue. Never asks
+  for permission; a failed removal changes nothing else. `public/notifications.js`.
   Keeping an unchanged one needs more than not removing it: the plugin's `schedule()` first removes
   the shown notification of every id it schedules (`LocalNotificationManager.kt` line 140), and Home
   scheduled every reminder again after each change and each time it opened, so on the emulator
@@ -367,14 +368,34 @@ Decided:
   change at all (as before this branch) and after a change that kept the first in the shade; a
   change that schedules the first again gives it the wakeup alarm. Tapping the first or swiping it
   away makes the second alert, still on the follow-up alarm. (Decided for this branch on 2026-12-05,
-  reliability first, for the owner to confirm in the pull request; keeping shown reminders on Home
-  loads too is one revert away.) The device check is `docs/PHONE-TEST-CHECKLIST.md` 10.13; it has
-  not been run yet.
+  reliability first; the owner kept it on 2026-12-06, below.) The device check is
+  `docs/PHONE-TEST-CHECKLIST.md` 10.13; it has not been run yet.
 - **When scheduling the reminders again fails** (owner, 2026-11-29, decision 4), Home says
   "Couldn't update your reminders. Please close Plannr completely and open it again."
 - **A full storage** (owner, 2026-11-29, decision 5) says Plannr has run out of storage space, the
   same on every platform (`STORAGE_FULL` in `request-rules.js`). Not part of this plan; recorded
   here with the other decisions of that day.
+- **Home loads keep scheduling every reminder again** (owner, 2026-12-06). As built on 2026-12-05
+  (decision 3 above): each Home load schedules every daily report reminder again, so the next
+  reminder after it rings, and the shown daily report reminders leave the shade. It is no longer
+  an open question.
+- **Deleting a reminder clears only its own notification** (owner, 2026-12-06). Each daily report
+  reminder keeps its notification id (101–105) for as long as it exists: a new reminder takes the
+  lowest free id, and a removed one frees its id. Before, the ids were positions in the
+  time-sorted list, so a delete, or an earlier time added, moved every later reminder to another id
+  and took its shown notification away too: on the emulator, deleting the first of two shown
+  reminders cleared both. The ids come from the plugin's own stored records (`getPending()`, which
+  also lists a cancelled reminder that is still showing), so nothing new is stored and the ids
+  survive a phone restart. If the records cannot be read, the ids are positions, as before
+  (`idsFor` in `public/notifications.js`). The plugin removes one shown notification by id
+  (`removeDeliveredNotifications`), so no plugin change was needed.
+- **Any successful backup, JSON or encrypted, resets the backup reminder** (owner, 2026-12-06).
+  These count: the JSON backup, the encrypted full backup, the Ledger List import's automatic
+  safety backup and the storage move's backup (both are encrypted full backups). A CSV export does
+  not count. A backup counts once the file is saved; a failed save or a closed share sheet counts
+  for nothing. The new setting `last_backup_at` is the last backup of any kind;
+  `last_encrypted_export_at` keeps its meaning, the last encrypted backup, which the storage move
+  needs (`core/routes/backup-reminder.js`).
 
 Decided in the build (2026-11-28), for the owner to confirm:
 - **Send PDF on every daily report reminder** (this was the open question: only when a target is

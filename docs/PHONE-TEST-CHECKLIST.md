@@ -290,7 +290,7 @@ Check them on the laptop:
   PDFs** → **Email recipient(s)**, which check 10 sets; a build without pull request #13 has no such
   setting). If you have any of them saved, the last line must name them.
   "none" means you have none, or the box in A1 step 3 was not ticked. If you are not sure it was
-  ticked, make the JSON backup again with the box ticked (a JSON backup changes nothing in Plannr),
+  ticked, make the JSON backup again with the box ticked (a JSON backup changes none of your data),
   copy the new file, and count again. Use the new file from then on.
 - Optional, a first look at the encrypted file (A3 restores it anyway). In PowerShell, in the
   Plannr folder:
@@ -357,8 +357,11 @@ says why).
 9. Compare every figure from A1 step 5 again. Every one must match exactly, with one exception:
    Home's backup banner ("Plannr — your last backup was … days ago." or "Plannr — you have never
    backed up.") may show here but not on the phone. That is expected. The encrypted file is made a
-   moment before Plannr records that an encrypted backup was saved (that happens after the share
-   sheet), so the file still carries the time of your previous encrypted backup.
+   moment before Plannr records that a backup was saved (that happens after the share sheet), so
+   the file still carries the time of your previous backup. (From a build with pull request #23 on,
+   a JSON backup counts too, and the banner counts from the later of the last backup of any kind
+   and the last encrypted backup. A file made by a build before it holds only the last encrypted
+   backup.)
 10. **Compare the files** again. Save the new export as `emulator-after-enc.json`, and run the
     comparison line marked "After the encrypted restore": its second file is
     `emulator-after-enc.json`, not the JSON round's file. It must end with `ALL THE SAME`.
@@ -484,14 +487,15 @@ the phone's JSON file, table by table and row by row.
    was exported (`exported: …`, in UTC time), and last `ALL THE SAME` or `NOT THE SAME`. Two things
    may differ without counting as a difference in your data: the export time (`exportedAt`), and
    the setting `last_encrypted_export_at` (when the last encrypted backup was saved; step 9 says why
-   it can differ). Every table line and the `sequences` line must say `same`, and the last line
+   it can differ). The setting `last_backup_at` (the last backup of any kind, in a build with pull
+   request #23) is never in a JSON backup, so it never shows here. Every table line and the `sequences` line must say `same`, and the last line
    must be `ALL THE SAME`. If not, stop (A4).
 
    It uses the export times for one check: it refuses a second file that is not a new export. That
    is: one exported at the same time as the A2 file (the same file twice), one not newer than the
    third file (the export made before it), or one exported more than 30 minutes ago. Then it prints
    "The second file is not a new export…" and `NOT THE SAME`. Make the export again (step 1; an
-   export changes nothing in Plannr), copy it (step 2), and compare within 30 minutes. If it still
+   export changes none of your data), copy it (step 2), and compare within 30 minutes. If it still
    says so about an export you have just made, the clock of the device that made it is wrong: stop
    and ask. If `node` prints an error instead (for example, a file it cannot find), check the file
    names and run it again.
@@ -585,7 +589,8 @@ Write each result in the table "The owner's phone: the APK under test" at the en
    people, the custom category names, the contract services and allowances, or the settings.
    - Data Backup → section **JSON backup** → tick **Include Daily Report contacts (Gmail addresses
      & WhatsApp numbers)** → **Download JSON backup**. Save the file in **Download**, as in A1
-     step 3. A JSON backup changes nothing in Plannr.
+     step 3. A JSON backup changes none of your data. With this build, a saved one is recorded as
+     your last backup, so it resets the backup reminder (that time is never in a backup file).
    - Copy it to the laptop by cable. The first line lists the folder with times: the new file is
      the one from a minute ago. The A1 files are still there, so its name may end in `(1).json`.
      Both lines only read the phone.
@@ -1233,10 +1238,11 @@ is the phone's date as YYYY-MM-DD.
       shows, pull the notification down to open it out. **You should see:** "Time for today's
       report." with a **Send PDF** button. The backup reminder has no button. It is the one that
       starts "Plannr — " and says when you last backed up, or "You have never backed up. Export
-      one to keep your ledger safe."; it shows when Home opens, and only while an encrypted backup
-      is overdue (Home → **Backup reminder**, 7 days by default). On a test install with no
-      encrypted backup yet, open Home once notifications are allowed to see it. On your real phone,
-      look at it only if it shows anyway; do not change the backup setting for this.
+      one to keep your ledger safe."; it shows when Home opens, and only while a backup is overdue:
+      no backup (JSON or encrypted) saved within the days set under Home → **Backup reminder** (7 by
+      default). On a test install with no backup yet, open Home once notifications are allowed to
+      see it. On your real phone, look at it only if it shows anyway; do not change the backup
+      setting for this.
 - [ ] **10.6. Send PDF with Plannr open.** Keep Plannr open (on Home, say). When the reminder
       comes, tap **Send PDF**, look at the PDF's file name, then leave WhatsApp with BACK (if you
       pick a chat to see the name, only **Message yourself**; never tap Send). **You should see:**
