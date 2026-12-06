@@ -454,6 +454,56 @@ test('self-test steps: the list, which ones go on after a failure, and no mailto
   assert.doesNotMatch(code, /mailto/i, 'no mailto: step and no mailto: address in the self-test');
 });
 
+// The desktop docs say what the link rules and the self-test do now (pull request #10): both owner
+// decisions word for word, once in each file; the question as security.js asks it; every link step
+// of the self-test by its name, and none that is gone; what is not verified; and nothing left of the
+// 1 s rule. The 2026-12-06 decision itself names the 1-second rule, so the last check leaves it out.
+const DECISION_2026_11_28 = "links with credentials stay blocked; http and https links ALWAYS open in the system browser, never in the app window; Plannr's own pages stay in the window; block everything else.";
+const DECISION_2026_12_06 = 'Replace the 1-second rule with a confirmation dialog: "Open this link in your browser?" Keep the double-click protection. Drop the mailto: self-test step. Stays a draft.';
+const GONE_STEPS = [
+  'link-mailto-blocked', 'one-click-opens-one-outside-link', 'no-click-meta-refresh-blocked', 'no-click-script-location-blocked',
+  'no-click-script-link-click-blocked', 'no-click-script-form-submit-blocked', 'no-click-script-window-open-blocked',
+];
+const OLD_RULE = [/USER_INPUT_MS/, /heuristic/i, /one second/i, /\b1 s\b/, /1-second/i, /just clicked/i, /just before/i,
+  /in that second/i, /last second/i, /more than a second/i, /a second later/i];
+test('desktop docs: both owner decisions once, the question, the steps, what is not verified, nothing left of the 1 s rule', async () => {
+  const { OPEN_QUESTION } = await importDesktop('security.js');
+  const flat = (s) => s.replace(/\s+/g, ' ');
+  const times = (text, part) => text.split(part).length - 1;
+  const readmeText = fs.readFileSync(path.join(DESKTOP, 'README.md'), 'utf8');
+  const readme = flat(readmeText);
+  const notYet = flat(readmeText.split('\n## What does not work yet')[1].split('\n## ')[0]);
+  const planText = fs.readFileSync(path.join(ROOT, 'docs', 'cross-platform-plan.md'), 'utf8');
+  const rows = planText.split(/\r?\n/).filter((l) => l.startsWith('| Navigation |'));
+  assert.equal(rows.length, 1, 'docs/cross-platform-plan.md has one Navigation row');
+  const navigation = flat(rows[0]);
+  // [file, the whole file, the part about links, the part that says what is not verified]
+  for (const [file, whole, part, unverified] of [
+    ['desktop/README.md', readme, readme, notYet],
+    ['docs/cross-platform-plan.md', flat(planText), navigation, navigation],
+  ]) {
+    assert.equal(times(whole, DECISION_2026_11_28), 1, `${file}: the 2026-11-28 decision, word for word, once`);
+    assert.equal(times(whole, DECISION_2026_12_06), 1, `${file}: the 2026-12-06 decision, word for word, once`);
+    assert.ok(part.includes(DECISION_2026_11_28) && part.includes(DECISION_2026_12_06), `${file}: both decisions where the links are`);
+    const rest = part.replace(DECISION_2026_12_06, '');
+    assert.ok(rest.includes(`"${OPEN_QUESTION}"`), `${file}: the question, as security.js asks it`);
+    for (const said of [/Open and Cancel/, /Cancel is the default/, /Escape/, /one question at a time/i, /a double-click asks once/i]) {
+      assert.match(rest, said, `${file}: how the question works`);
+    }
+    for (const said of [/real mouse/, /macOS/, /Linux/, /screen readers?/, /touch/]) {
+      assert.match(unverified, said, `${file}: says it is not verified`);
+    }
+    for (const old of OLD_RULE) assert.doesNotMatch(rest, old, `${file}: nothing left of the 1 s rule`);
+    for (const name of GONE_STEPS) assert.ok(!whole.includes(name), `${file}: no step ${name}`);
+  }
+  const steps = [...fs.readFileSync(path.join(DESKTOP, 'self-test.js'), 'utf8').matchAll(/await step\('([^']+)'/g)].map((m) => m[1]);
+  const linkSteps = [...steps.slice(steps.indexOf('link-https-goes-outside'), steps.indexOf('own-page-button-opens-in-app') + 1), 'own-page-anchor-opens-in-app'];
+  assert.equal(linkSteps.length, 21);
+  for (const name of linkSteps) assert.ok(readme.includes(`\`${name}\``), `desktop/README.md names the step ${name}`);
+  // The list (the test above) has two verify-only and four write-only steps.
+  assert.ok(readme.includes(`write ${steps.length - 2} steps, verify ${steps.length - 4} steps`), 'desktop/README.md: the step counts');
+});
+
 test('self-test redirect: one own address redirects to the .invalid address; main.js serves it only in self-test mode', async () => {
   const { selfTestRedirect, SELF_TEST_REDIRECT_PATH } = await importDesktop('self-test.js');
   assert.equal(typeof selfTestRedirect, 'function', 'self-test.js exports selfTestRedirect');
