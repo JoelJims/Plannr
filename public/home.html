@@ -399,10 +399,10 @@
       notifTimeInput.value = '';
       notifPartInput.value = 'full'; // the next reminder starts from the defaults again
       notifThemeInput.value = 'light';
-      // The owner's decision 3 (2026-11-29): an earlier time moves the later reminders to the next
-      // slot, so their notifications already in the shade no longer fit and go. Never asks for
-      // permission and never throws (notifications.js removeStaleReminders); a time added at the end
-      // removes nothing.
+      // The owner's decision 3 (2026-11-29): a notification already in the shade that no longer fits
+      // goes. An added time makes none stale: every reminder keeps its notification id (the decision
+      // of 2026-12-06, notifications.js idsFor), and the new one takes a free id. Never asks for
+      // permission and never throws (notifications.js removeStaleReminders).
       await notif.removeStaleReminders(before, notifReminders);
       const result = await notif.onTimesChanged(notifReminders); // the "user first sets a time" moment — may prompt for permission
       const { text, kind } = describeDegrade(result);
@@ -485,8 +485,9 @@
       if (!saved) { showNotifMsg('Could not save — try again.', 'error'); return; }
       notifReminders = saved;
       renderNotifList();
-      // Decision 3 (2026-11-29): the removed reminder's notification already in the shade goes, and so
-      // do the later reminders' (each moved up a slot); the earlier ones stay. Never asks, never throws.
+      // Decision 3 (2026-11-29) and the decision of 2026-12-06: only the removed reminder's notification
+      // already in the shade goes; every other reminder keeps its id and its notification. Never asks,
+      // never throws.
       await notif.removeStaleReminders(before, notifReminders);
       await notif.onTimesChanged(notifReminders); // cancel-and-reschedule from the new (shorter) list; never prompts on removal
       if (!notifReminders.length) notifExactBtn.hidden = true;

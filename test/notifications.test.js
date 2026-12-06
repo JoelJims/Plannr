@@ -46,6 +46,9 @@ const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'notifications.
 //   getAll({ state: 'SCHEDULED' }) the records still to come, so not a cancelled daily one
 //   (LocalNotificationsPlugin.kt 305-335, LocalNotificationManager.kt 451-454), in the shape
 //   LocalNotification.kt 224-255 builds (no actionTypeId).
+// - getPending() answers every stored record in that shape, a cancelled one too
+//   (LocalNotificationsPlugin.kt 210-214: getSavedNotifications(), NotificationStorage.kt 30-44,
+//   filters nothing).
 // `display` and `exact` can be changed on the fake afterwards (the user changes a setting).
 function fakePlugin({ display = 'granted', exact = 'denied', retained = null } = {}) {
   const calls = [];
@@ -102,13 +105,11 @@ function fakePlugin({ display = 'granted', exact = 'denied', retained = null } =
     getAll: async (o) => {
       calls.push(['getAll', o]);
       const list = [...store.values()].filter((s) => !(o && o.state === 'SCHEDULED' && s.cancelled));
-      return {
-        notifications: list.map(({ n }) => ({
-          id: n.id, title: n.title, body: n.body,
-          schedule: { on: n.schedule.on, repeats: false, count: 1 },
-          extra: n.extra, isExactNotification: n.isExactNotification !== false, isExactMandatory: false,
-        })),
-      };
+      return { notifications: list.map(({ n }) => pendingShape(n)) };
+    },
+    getPending: async () => {
+      calls.push(['getPending']);
+      return { notifications: [...store.values()].map(({ n }) => pendingShape(n)) };
     },
     addListener: (event, cb) => {
       listeners.push({ event, cb });
@@ -117,6 +118,14 @@ function fakePlugin({ display = 'granted', exact = 'denied', retained = null } =
     },
   };
   return plugin;
+}
+// One stored record as getAll() and getPending() answer it (LocalNotification.kt 224-255).
+function pendingShape(n) {
+  return {
+    id: n.id, title: n.title, body: n.body,
+    schedule: { on: n.schedule.on, repeats: false, count: 1 },
+    extra: n.extra, isExactNotification: n.isExactNotification !== false, isExactMandatory: false,
+  };
 }
 
 let loads = 0;
@@ -442,8 +451,9 @@ test('a reminder whose PDF changed on Home is rescheduled with the new PDF, with
 // cancel() alone keeps a shown notification (@capacitor/local-notifications 8.3.1,
 // LocalNotificationManager.kt 380-400). removeDeliveredNotifications removes it; on Android each entry
 // needs only its id (LocalNotificationsPlugin.kt 375-381: no tag -> NotificationManager.cancel(id)).
-// The daily report reminders' ids are slots by position (101-105, the list sorted by time), so a
-// stale slot is one whose reminder changed (time, part or theme) or that the list no longer reaches.
+// The owner's decision of 2026-12-06: each daily report reminder keeps its id (101-105) for as long
+// as it exists, read from the plugin's stored records (getPending), so a stale id is only that of a
+// reminder that was deleted or changed (time, part or theme). Positions are only the fallback.
 
 const removed = (plugin) => named(plugin, 'removeDeliveredNotifications').map(([, o]) => o);
 const ids = (...list) => ({ notifications: list.map((id) => ({ id })) });
@@ -452,42 +462,52 @@ const A = rem('08:00', 'pie', 'dark');
 const B = rem('12:00', 'table', 'light');
 const C = rem('18:00', 'ledger', 'dark');
 
-test('decision 3: a reminder edited on Home (PDF or Theme): only its own slot is removed from the shade', async () => {
+// Rewritten on 2026-12-06 (the owner's decision: ids are kept, not positions): it now also reads the
+// stored records once per removal, to find the reminder's id.
+test('decision 3: a reminder edited on Home (PDF or Theme): only its own id is removed from the shade', async () => {
   const plugin = fakePlugin({ display: 'denied' });
   const m = await load(plugin);
   assert.deepStrictEqual(await m.removeStaleReminders([A, B, C], [A, { ...B, theme: 'dark' }, C]), [102], 'B\'s Theme');
   assert.deepStrictEqual(await m.removeStaleReminders([A, B, C], [{ ...A, part: 'full' }, B, C]), [101], 'A\'s PDF');
   assert.deepStrictEqual(await m.removeStaleReminders([A, B, C], [A, B, { ...C, part: 'pie', theme: 'light' }]), [103], 'both of C\'s');
   assert.deepStrictEqual(removed(plugin), [ids(102), ids(101), ids(103)], 'exactly the stale id each time, as { id } (all Android reads)');
-  // Nothing else is asked or touched: no permission (checked or requested), nothing cancelled or scheduled.
-  assert.deepStrictEqual(plugin.calls.map(([c]) => c), Array(3).fill('removeDeliveredNotifications'));
+  // Nothing else is asked or touched: the stored records are read (for the ids), no permission
+  // (checked or requested), nothing cancelled or scheduled.
+  assert.deepStrictEqual(plugin.calls.map(([c]) => c), Array(3).fill(['getPending', 'removeDeliveredNotifications']).flat());
 });
 
-test('decision 3: a reminder deleted on Home: its slot and every slot after it (they moved up) are removed, earlier slots are kept', async () => {
+// Rewritten on 2026-12-06 (the owner's decision: deleting a reminder clears only THAT reminder's
+// notification). Before, every later slot was removed too, because the later reminders moved up.
+test('decision 3: a reminder deleted on Home: only its own id is removed; the others keep theirs', async () => {
   const cases = [
-    { name: 'the middle one', before: [A, B, C], after: [A, C], stale: [102, 103] },
+    { name: 'the middle one', before: [A, B, C], after: [A, C], stale: [102] },
     { name: 'the last one', before: [A, B, C], after: [A, B], stale: [103] },
-    { name: 'the first one', before: [A, B, C], after: [B, C], stale: [101, 102, 103] },
+    { name: 'the first one', before: [A, B, C], after: [B, C], stale: [101] },
     { name: 'the only one', before: [A], after: [], stale: [101] },
   ];
   for (const c of cases) {
-    const plugin = fakePlugin();
-    const m = await load(plugin);
+    const { plugin, m } = await homeWith(c.before);
+    c.before.forEach((_, i) => plugin.fire(101 + i));
+    const mark = plugin.calls.length;
     assert.deepStrictEqual(await m.removeStaleReminders(c.before, c.after), c.stale, c.name);
-    assert.deepStrictEqual(removed(plugin), [ids(...c.stale)], `${c.name}: one call with exactly the stale ids`);
-    never(plugin, 'checkPermissions', 'requestPermissions', 'cancel', 'schedule');
+    assert.deepStrictEqual(removed(plugin), [ids(...c.stale)], `${c.name}: one call with exactly the stale id`);
+    assert.deepStrictEqual(plugin.calls.slice(mark).map(([x]) => x), ['getPending', 'removeDeliveredNotifications'], `${c.name}: nothing asked, cancelled or scheduled`);
   }
 });
 
-test('decision 3: a reminder added on Home: an earlier time moves the later reminders down (their slots are stale); one at the end removes nothing', async () => {
-  const plugin = fakePlugin();
-  const m = await load(plugin);
-  // B added between A and C: slot 102 held C and now holds B; slot 103 had nothing shown from this list.
-  assert.deepStrictEqual(await m.removeStaleReminders([A, C], [A, B, C]), [102]);
-  assert.deepStrictEqual(removed(plugin), [ids(102)]);
+// Rewritten on 2026-12-06: before, an earlier time moved the later reminders down a slot, so their
+// shown notifications were removed. Now no added time removes anything.
+test('decision 3: a reminder added on Home removes nothing, an earlier time too', async () => {
+  const { plugin, m } = await homeWith([A, C]);
+  plugin.fire(101);
+  plugin.fire(102);
+  const mark = plugin.calls.length;
+  // B added between A and C: A keeps 101 and C keeps 102.
+  assert.deepStrictEqual(await m.removeStaleReminders([A, C], [A, B, C]), []);
+  assert.deepStrictEqual(plugin.calls.slice(mark).map(([x]) => x), ['getPending'], 'the ids are read; nothing is removed');
   const end = fakePlugin();
   assert.deepStrictEqual(await (await load(end)).removeStaleReminders([A, B], [A, B, C]), []);
-  assert.deepStrictEqual(end.calls, [], 'nothing to remove: no call at all');
+  assert.deepStrictEqual(end.calls, [], 'a time added at the end: no call at all');
 });
 
 test('decision 3: unchanged reminders and a plain browser remove nothing', async () => {
@@ -609,6 +629,8 @@ const hhmm = (on) => `${String(on.hour).padStart(2, '0')}:${String(on.minute).pa
 const slots = (plugin) => [...plugin.store.entries()].filter(([id, s]) => id >= 101 && id <= 105 && !s.cancelled)
   .sort(([a], [b]) => a - b).map(([id, s]) => `${id} ${hhmm(s.n.schedule.on)} ${s.n.extra.part} ${s.n.extra.theme}`);
 const slotsOf = (list) => list.map((r, i) => `${101 + i} ${r.time} ${r.part} ${r.theme}`);
+// The same for `list` on the ids `on` (one per reminder, in list order), sorted by id.
+const slotsAt = (list, on) => list.map((r, i) => [on[i], r]).sort(([a], [b]) => a - b).map(([id, r]) => `${id} ${r.time} ${r.part} ${r.theme}`);
 // Home opened with `list`: the reminders are scheduled (nothing showing yet).
 async function homeWith(list, opts) {
   const plugin = fakePlugin(opts);
@@ -760,25 +782,137 @@ test('decision 3 on Android: after a change, all five showing and unchanged: not
   assert.deepStrictEqual(slots(plugin), slotsOf(five));
 });
 
-test('decision 3 on Android: removing or adding a time keeps the shown notifications of the reminders that keep their slot', async () => {
+// Rewritten on 2026-12-06 (the owner's decision: deleting a reminder clears only THAT reminder's
+// notification). Before, the reminders after a deleted or added time moved to other slots, so their
+// shown notifications left the shade too. Now every other reminder keeps its id and its notification;
+// a new reminder takes the lowest free id. The backup reminder (201) is never touched.
+test('decision 3 on Android: deleting the first, middle or last reminder, or adding a time, keeps every other reminder\'s shown notification and id', async () => {
+  const D = rem('06:00', 'full', 'dark');
   const cases = [
-    { name: 'the last one removed', before: [A, B, C], after: [A, B], shown: [101, 102], again: [] },
-    { name: 'the middle one removed', before: [A, B, C], after: [A, C], shown: [101], again: [102] },
-    { name: 'the first one removed', before: [A, B, C], after: [B, C], shown: [], again: [101, 102] },
-    { name: 'an earlier time added', before: [A, C], after: [A, B, C], shown: [101], again: [102, 103] },
-    { name: 'a later time added', before: [A, B], after: [A, B, C], shown: [101, 102], again: [103] },
+    { name: 'the first one deleted', before: [A, B, C], after: [B, C], removed: [ids(101)], shown: [102, 103], again: [], ids: [102, 103] },
+    { name: 'the middle one deleted', before: [A, B, C], after: [A, C], removed: [ids(102)], shown: [101, 103], again: [], ids: [101, 103] },
+    { name: 'the last one deleted', before: [A, B, C], after: [A, B], removed: [ids(103)], shown: [101, 102], again: [], ids: [101, 102] },
+    { name: 'the only one deleted', before: [A], after: [], removed: [ids(101)], shown: [], again: [], ids: [] },
+    { name: 'an earlier time added', before: [A, C], after: [A, B, C], removed: [], shown: [101, 102], again: [103], ids: [101, 103, 102] },
+    { name: 'the earliest time added', before: [A, B, C], after: [D, A, B, C], removed: [], shown: [101, 102, 103], again: [104], ids: [104, 101, 102, 103] },
+    { name: 'a later time added', before: [A, B], after: [A, B, C], removed: [], shown: [101, 102], again: [103], ids: [101, 102, 103] },
   ];
   for (const c of cases) {
     const { plugin, m } = await homeWith(c.before);
     c.before.forEach((_, i) => plugin.fire(101 + i));
+    await m.checkBackupReminder(4);
     const mark = plugin.calls.length;
     // What Home does after the save (public/home.html, the add and remove handlers).
     await m.removeStaleReminders(c.before, c.after);
-    assert.deepStrictEqual(await m.onTimesChanged(c.after), { scheduled: true, exact: false }, c.name);
-    assert.deepStrictEqual(plugin.shown(), c.shown, `${c.name}: still in the shade`);
+    assert.deepStrictEqual(await m.onTimesChanged(c.after), c.after.length ? { scheduled: true, exact: false } : { scheduled: false, reason: 'no-times' }, c.name);
+    assert.deepStrictEqual(removed(plugin), c.removed, `${c.name}: removed from the shade`);
+    assert.deepStrictEqual(plugin.shown(), [...c.shown, 201], `${c.name}: still in the shade`);
     assert.deepStrictEqual(since(plugin, mark, 'schedule'), c.again, `${c.name}: scheduled again`);
-    assert.deepStrictEqual(slots(plugin), slotsOf(c.after), `${c.name}: what is still to come`);
+    assert.deepStrictEqual(slots(plugin), slotsAt(c.after, c.ids), `${c.name}: what is still to come, each on its id`);
     never(plugin, 'requestPermissions');
+  }
+});
+
+// A reminder kept on its id still carries its own PDF, so its Send PDF button (and a tap) opens the
+// right one: here B's, on 102, after A (101) was deleted.
+test('the decision of 2026-12-06: after a delete, a kept reminder\'s Send PDF still opens its own PDF', async () => {
+  await withLocation(async (loc) => {
+    const { plugin, m } = await homeWith([A, B, C]);
+    for (const id of [101, 102, 103]) plugin.fire(id);
+    await m.removeStaleReminders([A, B, C], [B, C]);
+    await m.onTimesChanged([B, C]);
+    assert.deepStrictEqual(plugin.shown(), [102, 103]);
+    const listener = listenerOf(plugin);
+    listener({ actionId: 'send-pdf', notification: { id: 102, ...stored(plugin, 102).n } });
+    assert.strictEqual(loc.href, `/overview.html?send=1&part=${B.part}&theme=${B.theme}`);
+    listener({ actionId: 'send-pdf', notification: { id: 103, ...stored(plugin, 103).n } });
+    assert.strictEqual(loc.href, `/overview.html?send=1&part=${C.part}&theme=${C.theme}`);
+  });
+});
+
+// Ids that are no longer in time order (after a delete): an edit still removes only that reminder's
+// notification, and the edited reminder keeps its id (found by its time).
+test('the decision of 2026-12-06: after a delete, editing a reminder removes only its own notification and keeps its id', async () => {
+  const { plugin, m } = await homeWith([A, B, C]);
+  for (const id of [101, 102, 103]) plugin.fire(id);
+  await m.removeStaleReminders([A, B, C], [B, C]);
+  await m.onTimesChanged([B, C]); // B on 102, C on 103
+  const C2 = { ...C, theme: 'light' };
+  let mark = plugin.calls.length;
+  await m.removeStaleReminders([B, C], [B, C2]);
+  await m.onReminderPdfChanged([B, C2]);
+  assert.deepStrictEqual(removed(plugin).slice(-1), [ids(103)], 'only C\'s notification (103) is removed');
+  assert.deepStrictEqual(plugin.shown(), [102], 'B\'s stays');
+  assert.deepStrictEqual(since(plugin, mark, 'schedule'), [103], 'C is scheduled again on its own id');
+  assert.deepStrictEqual(slots(plugin), slotsAt([B, C2], [102, 103]));
+  // The PDF of the other one, while C2 shows again.
+  plugin.fire(103);
+  const B2 = { ...B, part: 'pie' };
+  mark = plugin.calls.length;
+  await m.removeStaleReminders([B, C2], [B2, C2]);
+  await m.onReminderPdfChanged([B2, C2]);
+  assert.deepStrictEqual(removed(plugin).slice(-1), [ids(102)], 'only B\'s notification (102) is removed');
+  assert.deepStrictEqual(plugin.shown(), [103], 'C2\'s stays');
+  assert.deepStrictEqual(since(plugin, mark, 'schedule'), [102]);
+  assert.deepStrictEqual(slots(plugin), slotsAt([B2, C2], [102, 103]));
+});
+
+// The owner kept the Home load as it is (2026-12-06): every reminder is scheduled again and the
+// shown ones leave the shade. It reads the stored records for the ids (not the shade), so each
+// reminder stays on its id across Home loads and a later change still finds the right one.
+test('the decision of 2026-12-06: a Home load after a delete keeps every reminder on its id, so a later delete still removes only its own', async () => {
+  const { plugin, m } = await homeWith([A, B, C]);
+  for (const id of [101, 102, 103]) plugin.fire(id);
+  await m.removeStaleReminders([A, B, C], [B, C]);
+  await m.onTimesChanged([B, C]);
+  let mark = plugin.calls.length;
+  assert.deepStrictEqual(await m.onAppStart([B, C]), { scheduled: true, exact: false });
+  assert.deepStrictEqual(since(plugin, mark, 'cancel'), SLOTS, 'every id is cancelled');
+  assert.deepStrictEqual(since(plugin, mark, 'schedule'), [102, 103], 'and B and C are scheduled again on their own ids');
+  assert.deepStrictEqual(plugin.shown(), [], 'the shown ones left the shade, as the owner kept it');
+  assert.ok(!plugin.calls.slice(mark).some(([x]) => x === 'getDeliveredNotifications' || x === 'getAll'), 'a Home load does not read the shade');
+  assert.deepStrictEqual(slots(plugin), slotsAt([B, C], [102, 103]));
+  // A second Home load: the same ids again.
+  mark = plugin.calls.length;
+  await m.onAppStart([B, C]);
+  assert.deepStrictEqual(since(plugin, mark, 'schedule'), [102, 103]);
+  // Then B is deleted while both show: only 102 goes.
+  plugin.fire(102);
+  plugin.fire(103);
+  await m.removeStaleReminders([B, C], [C]);
+  await m.onTimesChanged([C]);
+  assert.deepStrictEqual(removed(plugin).slice(-1), [ids(102)]);
+  assert.deepStrictEqual(plugin.shown(), [103]);
+  mark = plugin.calls.length;
+  await m.onAppStart([C]);
+  assert.deepStrictEqual(since(plugin, mark, 'schedule'), [103], 'C keeps 103 at the next Home load');
+  // A new reminder takes the lowest free id.
+  await m.removeStaleReminders([C], [A, C]);
+  await m.onTimesChanged([A, C]);
+  assert.deepStrictEqual(slots(plugin), slotsAt([A, C], [101, 103]));
+});
+
+// The fallback: when the stored records cannot be read (getPending fails or is missing), the ids are
+// positions in the list, exactly as before this change, so a delete removes the reminders after it
+// too, and an earlier time added removes the ones it moves. This pins the old behaviour, so it passes
+// before the change as well.
+test('the decision of 2026-12-06: when the stored records cannot be read, the ids are positions, as before (the fallback)', async () => {
+  for (const broken of ['throws', 'missing']) {
+    const plugin = fakePlugin();
+    if (broken === 'throws') plugin.getPending = async () => { throw new Error('not readable'); };
+    else delete plugin.getPending;
+    const m = await load(plugin);
+    await m.onAppStart([A, B, C]);
+    assert.deepStrictEqual(slots(plugin), slotsOf([A, B, C]), broken);
+    for (const id of [101, 102, 103]) plugin.fire(id);
+    assert.deepStrictEqual(await m.removeStaleReminders([A, B, C], [B, C]), [101, 102, 103], `${broken}: the deleted one and every one after it`);
+    await m.onTimesChanged([B, C]);
+    assert.deepStrictEqual(slots(plugin), slotsOf([B, C]), `${broken}: B and C moved up`);
+    assert.deepStrictEqual(plugin.shown(), [], broken);
+    for (const id of [101, 102]) plugin.fire(id);
+    assert.deepStrictEqual(await m.removeStaleReminders([B, C], [A, B, C]), [101, 102], `${broken}: an earlier time added moves B and C down`);
+    await m.onTimesChanged([A, B, C]);
+    assert.deepStrictEqual(slots(plugin), slotsOf([A, B, C]), broken);
   }
 });
 
@@ -818,30 +952,44 @@ test('decision 3 on Android: after a change, a showing reminder whose record was
 // After a change on Home, the removal before scheduling can fail on a phone (removeShown catches it
 // and removes nothing). Then only scheduling the reminder again takes its outdated notification out
 // of the shade, so a showing reminder may be left alone only while EVERY field keptShowing compares
-// (sameDaily) still matches. Each case below changes one of them for slot 101 alone.
+// (sameDaily) still matches. Each case below changes one of them for id 101 alone.
+// Rewritten on 2026-12-06 for the hour and the minute: ids are kept now, so deleting the first time no
+// longer moves the second into 101. An id with an outdated time happens when a new time takes a free
+// id whose deleted reminder is still showing and still scheduled: here its removal failed and so did
+// scheduling again after the delete (the plugin rejected cancel()).
 test('decision 3 on Android: when the removal fails, a reminder that differs only in its hour, minute, PDF or Theme is still scheduled again and leaves the shade', async () => {
   const plain = (time) => rem(time, 'full', 'light');
   const cases = [
-    // The first time removed: the second one moves into slot 101. With the same PDF and Theme, the
-    // time is all that tells the two apart. 102 is cancelled, but stays in the shade (cancel()
-    // leaves a shown one, and its removal failed).
-    { name: 'only the hour differs', before: [plain('08:00'), plain('09:00')], after: [plain('09:00')], how: 'remove', cancelled: [101, 102, 103, 104, 105] },
-    { name: 'only the minute differs', before: [plain('08:00'), plain('08:30')], after: [plain('08:30')], how: 'remove', cancelled: [101, 102, 103, 104, 105] },
+    // The first time deleted, then a new time added, which takes the free id 101. With the same PDF
+    // and Theme, the time is all that tells the new reminder from the deleted one still on 101.
+    { name: 'only the hour differs', before: [plain('08:00'), plain('10:00')], deleted: plain('08:00'), after: [plain('09:00'), plain('10:00')], how: 'add' },
+    { name: 'only the minute differs', before: [plain('08:00'), plain('09:00')], deleted: plain('08:00'), after: [plain('08:30'), plain('09:00')], how: 'add' },
     // The first reminder's PDF or Theme changed; 102 is unchanged, so it is left alone.
-    { name: 'only the PDF differs', before: [A, B], after: [{ ...A, part: 'full' }, B], how: 'pdf', cancelled: [101, 103, 104, 105] },
-    { name: 'only the Theme differs', before: [A, B], after: [{ ...A, theme: 'light' }, B], how: 'pdf', cancelled: [101, 103, 104, 105] },
+    { name: 'only the PDF differs', before: [A, B], after: [{ ...A, part: 'full' }, B], how: 'pdf' },
+    { name: 'only the Theme differs', before: [A, B], after: [{ ...A, theme: 'light' }, B], how: 'pdf' },
   ];
   for (const c of cases) {
     const { plugin, m } = await homeWith(c.before);
     plugin.fire(101);
     plugin.fire(102);
     plugin.removeDeliveredNotifications = async (o) => { plugin.calls.push(['removeDeliveredNotifications', o]); throw new Error('removal failed'); };
+    let before = c.before;
+    if (c.how === 'add') {
+      const kept = c.before.filter((r) => r !== c.deleted);
+      assert.deepStrictEqual(await m.removeStaleReminders(c.before, kept), [], `${c.name}: the deleted one was not removed`);
+      const cancel = plugin.cancel;
+      plugin.cancel = async () => { throw new Error('cancel failed'); };
+      await assert.rejects(m.onTimesChanged(kept), /cancel failed/, `${c.name}: scheduling again after the delete failed`);
+      plugin.cancel = cancel;
+      assert.deepStrictEqual(slots(plugin), slotsAt(c.before, [101, 102]), `${c.name}: the deleted one is still scheduled on 101`);
+      before = kept;
+    }
     const mark = plugin.calls.length;
     // What Home does after the save (public/home.html): the removal, which fails, then scheduling.
-    assert.deepStrictEqual(await m.removeStaleReminders(c.before, c.after), [], `${c.name}: nothing was removed`);
+    assert.deepStrictEqual(await m.removeStaleReminders(before, c.after), [], `${c.name}: nothing was removed`);
     if (c.how === 'pdf') await m.onReminderPdfChanged(c.after); else await m.onTimesChanged(c.after);
     assert.deepStrictEqual(since(plugin, mark, 'schedule'), [101], `${c.name}: 101 is scheduled again`);
-    assert.deepStrictEqual(since(plugin, mark, 'cancel'), c.cancelled, `${c.name}: cancelled`);
+    assert.deepStrictEqual(since(plugin, mark, 'cancel'), [101, 103, 104, 105], `${c.name}: cancelled`);
     assert.deepStrictEqual(plugin.shown(), [102], `${c.name}: 101's outdated notification left the shade`);
     assert.deepStrictEqual(slots(plugin), slotsOf(c.after), `${c.name}: what is still to come`);
   }
@@ -982,4 +1130,12 @@ test('the installed plugin still does what the fake above assumes', () => {
   has(remove, 'if (tag == null) { notificationManager.cancel(id) }', 'removeDeliveredNotifications cancels by id');
   has(remove, 'removeFromStorageIfRemovable(id)', 'and forgets the record only if removable');
   has(fn(manager, 'fun isSafeToForget(n: LocalNotification?)'), 'return if (n.schedule?.isPerpetual() == true) n.cancelled else n.isTriggered()', 'a daily record is removable only once cancelled');
+
+  // 7. Where each daily reminder's id comes from (the owner's decision of 2026-12-06): getPending()
+  //    answers every stored record, a cancelled one (still showing) too, in the shape getAll() has.
+  const pending = fn(plugin, 'fun getPending(call: PluginCall)');
+  has(pending, 'val notifications = notificationStorage.getSavedNotifications()', 'getPending reads every stored record');
+  has(pending, 'LocalNotification.buildLocalNotificationPendingList(notifications)', 'in the shape getAll() answers');
+  const saved = fn(kt('NotificationStorage.kt'), 'fun getSavedNotifications(): List<LocalNotification>');
+  assert.ok(!/cancelled|filter/.test(saved), `${version}: getSavedNotifications() leaves no record out`);
 });

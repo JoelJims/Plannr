@@ -11,7 +11,9 @@
 // next change from being saved (public/home.html, the notifSaving queue). And the owner's decision 3
 // (2026-11-29): a change, a removal or an added time removes exactly the reminders' notifications
 // already in the shade that no longer fit (removeDeliveredNotifications), keeps the others, and a
-// failed removal changes nothing else; opening Home again schedules every reminder again.
+// failed removal changes nothing else; opening Home again schedules every reminder again. And the
+// owner's decision of 2026-12-06: each reminder keeps its notification id, so a removal takes only
+// that reminder's notification, an added time takes none, and the ids stay the same across Home loads.
 const H = require('../test/helpers');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -168,6 +170,9 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
     // (LocalNotificationManager.kt 135-143), cancel() leaves a shown one in the shade (380-398), and
     // removeDeliveredNotifications() removes it. Both outlive a page load, as on the phone
     // (sessionStorage here). fireAll() shows every daily reminder still to come (its alarm went off).
+    // getPending() answers every stored record, a cancelled one too (LocalNotificationsPlugin.kt
+    // 210-214): notifications.js reads each reminder's id there. upcoming() lists the daily reminders
+    // still to come as "id time part theme".
     {
       const RESCHEDULE_FAILED = "Couldn't update your reminders. Please close Plannr completely and open it again.";
       const ctx = await browser.newContext();
@@ -185,6 +190,11 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
           failRemoves: 0,
           fireAll() { for (const [id, s] of store) if (id >= 101 && id <= 105 && !s.cancelled) shade.add(id); persist(); },
           shown() { return [...shade].sort((a, b) => a - b); },
+          upcoming() {
+            const hhmm = (on) => `${String(on.hour).padStart(2, '0')}:${String(on.minute).padStart(2, '0')}`;
+            return [...store].filter(([id, s]) => id >= 101 && id <= 105 && !s.cancelled).sort(([a], [b]) => a - b)
+              .map(([id, s]) => `${id} ${hhmm(s.n.schedule.on)} ${s.n.extra.part} ${s.n.extra.theme}`);
+          },
           async removeDeliveredNotifications(o) {
             const ids = o.notifications.map((n) => n.id);
             if (ln.failRemoves > 0) { ln.failRemoves--; calls.push('removeDelivered:rejected'); throw new Error('stand-in removeDeliveredNotifications() failed'); }
@@ -221,6 +231,10 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
             calls.push('getAll');
             const list = [...store.values()].filter((s) => !(o && o.state === 'SCHEDULED' && s.cancelled));
             return { notifications: list.map(({ n }) => ({ id: n.id, title: n.title, body: n.body, schedule: { on: n.schedule.on }, extra: n.extra, isExactNotification: n.isExactNotification !== false })) };
+          },
+          async getPending() {
+            calls.push('getPending');
+            return { notifications: [...store.values()].map(({ n }) => ({ id: n.id, title: n.title, body: n.body, schedule: { on: n.schedule.on }, extra: n.extra, isExactNotification: n.isExactNotification !== false })) };
           },
           addListener() { return Promise.resolve({ remove: async () => {} }); },
         };
@@ -320,14 +334,20 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
         && await reminderOf('18:00') === JSON.stringify({ time: '18:00', part: 'table', theme: 'light' }), `${r.calls.join(', ')} / "${r.msg}"`);
       check('…102\'s old notification still goes (scheduling it again removes it); 101 stays', r.shown === '[101]', `shade ${r.shown}`);
 
+      // Rewritten on 2026-12-06 (the owner's decision: deleting a reminder clears only THAT reminder's
+      // notification). Before, the 6:00 PM reminder moved to 101, so 102 was removed too.
+      const upcoming = () => p.evaluate(() => JSON.stringify(window.__ln.LocalNotifications.upcoming()));
       r = await act(() => p.click('#notifList .notif-del[data-time="07:30"]'));
-      check('in the app (decision 3): the first reminder deleted: 101 (gone) and 102 (the 6:00 PM one moved to 101) are removed',
-        r.removed === '[[101,102]]' && r.shown === '[]' && r.msg === 'Removed.' && await listNow() === '["18:00"]', `${r.removed} / shade ${r.shown} / "${r.msg}" / ${await listNow()}`);
+      check('in the app (decision of 2026-12-06): the first reminder deleted: only its notification (101) is removed; the 6:00 PM one keeps 102 and stays in the shade',
+        r.removed === '[[101]]' && r.shown === '[102]' && r.msg === 'Removed.' && await listNow() === '["18:00"]'
+        && await upcoming() === '["102 18:00 table light"]', `${r.removed} / shade ${r.shown} / "${r.msg}" / ${await listNow()} / ${await upcoming()}`);
       check('…and nothing asked for permission', !r.calls.includes('requestPermissions'), r.calls.join(', '));
 
+      // Rewritten on 2026-12-06: before, the 6:00 PM reminder moved to 102, so 101 was removed.
       r = await act(async () => { await p.fill('#notifTimeInput', '07:30'); await p.click('#notifAddBtn'); });
-      check('in the app (decision 3): an earlier time added: the 6:00 PM reminder moves to 102, so 101 is removed',
-        r.removed === '[[101]]' && r.shown === '[]' && await listNow() === '["07:30","18:00"]', `${r.removed} / shade ${r.shown} / "${r.msg}" / ${await listNow()}`);
+      check('in the app (decision of 2026-12-06): an earlier time added: nothing is removed; it takes the free id 101 and the 6:00 PM one stays on 102, in the shade',
+        r.removed === '[]' && !r.calls.some((c) => c.startsWith('removeDelivered')) && r.shown === '[102]' && await listNow() === '["07:30","18:00"]'
+        && await upcoming() === '["101 07:30 full light","102 18:00 table light"]', `${r.removed} / shade ${r.shown} / "${r.msg}" / ${await listNow()} / ${await upcoming()}`);
 
       r = await act(() => p.click('#notifList .notif-del[data-time="18:00"]'));
       check('in the app (decision 3): the last reminder deleted: only 102 is removed; 101 (unchanged) stays in the shade',
@@ -338,11 +358,12 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
         r.removed === '[]' && r.shown === '[101]' && !r.calls.some((c) => c.startsWith('removeDelivered')) && await listNow() === '["07:30","18:00"]', `${r.removed} / shade ${r.shown} / ${r.calls.join(', ')} / ${await listNow()}`);
 
       // Opening Home again (a reload, or coming from another page) with both reminders showing: Home
-      // cancels every slot and schedules every reminder again (notifications.js onAppStart), without
-      // reading the shade or the stored reminders. As on Android, scheduling one again takes its
-      // notification out of the shade, so each next reminder is a new post that alerts, on the alarm
-      // schedule() sets. The stand-in starts afresh with the page (its calls), the shade and records
-      // carry over (sessionStorage).
+      // cancels every id and schedules every reminder again (notifications.js onAppStart), without
+      // reading the shade (getDeliveredNotifications) or what is still to come (getAll). It reads the
+      // stored records (getPending) first, only for each reminder's id (the decision of 2026-12-06).
+      // As on Android, scheduling one again takes its notification out of the shade, so each next
+      // reminder is a new post that alerts, on the alarm schedule() sets. The stand-in starts afresh
+      // with the page (its calls), the shade and records carry over (sessionStorage).
       await fireAll();
       const shownBefore = await dailyShown();
       await p.reload({ waitUntil: 'networkidle' });
@@ -351,13 +372,35 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
       await settle();
       const reload = await lnCalls();
       const want = 'schedule:daily ' + JSON.stringify((await reminders()).map((x) => ({ openTarget: 'overview', part: x.part, theme: x.theme })));
-      check('in the app: opening Home again cancels every slot and schedules both reminders again, without reading the shade or the stored reminders',
+      // The check's wording and its getPending part rewritten on 2026-12-06 (a Home load now reads the
+      // stored records for the ids); every earlier part of it is unchanged.
+      check('in the app: opening Home again cancels every id and schedules both reminders again on their ids, without reading the shade or what is still to come',
         ran && shownBefore === '[101,102]' && reload.includes('cancel [101,102,103,104,105]')
         && JSON.stringify(reload.filter((c) => c.startsWith('schedule:daily'))) === JSON.stringify([want])
         && reload.indexOf('cancel [101,102,103,104,105]') < reload.indexOf(want)
-        && !reload.includes('getDeliveredNotifications') && !reload.includes('getAll'),
-        `shade before ${shownBefore} / ${reload.join(', ')} / want ${want}`);
+        && !reload.includes('getDeliveredNotifications') && !reload.includes('getAll')
+        && reload.includes('getPending') && reload.indexOf('getPending') < reload.indexOf('cancel [101,102,103,104,105]')
+        && await upcoming() === '["101 07:30 full light","102 18:00 full light"]',
+        `shade before ${shownBefore} / ${reload.join(', ')} / want ${want} / ${await upcoming()}`);
       check('…so both reminders\' notifications leave the shade (each next one alerts)', await dailyShown() === '[]', `shade ${await dailyShown()}`);
+
+      // The decision of 2026-12-06: the ids stay the same across Home loads. The 7:30 one (101) is
+      // deleted: the 6:00 PM one keeps 102. Opening Home again schedules it on 102 again, so a later
+      // change still finds it. Then 7:30 is added back (it takes the free id 101), for the 320 px part.
+      r = await act(() => p.click('#notifList .notif-del[data-time="07:30"]'));
+      check('in the app (decision of 2026-12-06): the first one deleted again: only 101 is removed; 102 stays in the shade',
+        r.removed === '[[101]]' && r.shown === '[102]' && await upcoming() === '["102 18:00 full light"]', `${r.removed} / shade ${r.shown} / ${await upcoming()}`);
+      await p.reload({ waitUntil: 'networkidle' });
+      await p.waitForFunction(() => window.__ln.LocalNotifications.calls.some((c) => c.startsWith('schedule:daily')), null, { timeout: 5000 }).catch(() => {});
+      await settle();
+      check('in the app (decision of 2026-12-06): opening Home again keeps the 6:00 PM reminder on 102 (scheduled again, out of the shade)',
+        await upcoming() === '["102 18:00 full light"]' && await dailyShown() === '[]', `${await upcoming()} / shade ${await dailyShown()} / ${(await lnCalls()).join(', ')}`);
+      r = await act(() => row('18:00').locator('select.notif-theme').selectOption('dark'));
+      check('…and a later change still finds it there: its Theme changed, 102 is removed and scheduled again on 102',
+        r.removed === '[[102]]' && r.msg === 'Saved.' && await upcoming() === '["102 18:00 full dark"]', `${r.removed} / "${r.msg}" / ${await upcoming()}`);
+      r = await act(async () => { await p.fill('#notifTimeInput', '07:30'); await p.click('#notifAddBtn'); });
+      check('…and 7:30 added back takes the free id 101; nothing is removed',
+        r.removed === '[]' && await listNow() === '["07:30","18:00"]' && await upcoming() === '["101 07:30 full light","102 18:00 full dark"]', `${r.removed} / ${await listNow()} / ${await upcoming()}`);
       check('in the app: no page errors (no unhandled rejection)', errs.length === 0, errs.join(' | '));
       await ctx.close();
     }

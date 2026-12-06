@@ -12,11 +12,12 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 
-// One fixed id per slot (max 5 configured times), by position in the list sorted by time. Every
-// reschedule cancels and schedules again every slot (whether or not it is used), so reminders never
-// pile up as duplicates; except, after a change on Home, a reminder that is showing in the
-// notification shade and still scheduled exactly as wanted, which is left alone so its notification
-// stays (decision 3, keptShowing below). Each Home load schedules every slot again.
+// The daily report reminders' ids (max 5 configured times). Each reminder keeps its id for as long as
+// it exists (the owner's decision of 2026-12-06, idsFor below). Every reschedule cancels all five
+// ids (whether or not one is used) and schedules the reminders again, so reminders never pile up as
+// duplicates; except, after a change on Home, a reminder that is showing in the notification shade
+// and still scheduled exactly as wanted, which is left alone so its notification stays (decision 3,
+// keptShowing below). Each Home load schedules every reminder again.
 const SLOT_IDS = [101, 102, 103, 104, 105];
 
 // Phase 15 — the backup-overdue reminder. A single fixed id, well clear of SLOT_IDS above.
@@ -38,6 +39,57 @@ function toReminder(r) {
     part: PDF_PARTS.includes(r.part) ? r.part : 'full',
     theme: PDF_THEMES.includes(r.theme) ? r.theme : 'light',
   };
+}
+const sameReminder = (a, b) => a.time === b.time && a.part === b.part && a.theme === b.theme;
+
+// The owner's decision of 2026-12-06: deleting a reminder clears only THAT reminder's notification.
+// So each daily report reminder keeps its notification id (101-105) for as long as it exists: when
+// the list changes, a reminder that is still there keeps the id it has now, a new reminder takes the
+// lowest free id, and a deleted reminder frees its id. (Ids by position moved every later reminder
+// to another id when an earlier one was deleted or added, so their shown notifications went too.)
+// Where the ids come from: the plugin's own stored records. @capacitor/local-notifications 8.3.1
+// keeps one record per scheduled notification (its id, schedule.on and extra, where each daily
+// reminder carries its part and theme) until it is cancelled and no longer showing
+// (LocalNotificationManager.kt 380-400, NotificationDismissReceiver.kt 13-23). getPending() answers
+// every stored record, a cancelled one that is still showing too (LocalNotificationsPlugin.kt
+// 210-214, NotificationStorage.kt 30-44), so every daily notification in the shade has its record
+// there. So no database or backup format change is needed, and the ids survive a phone restart with
+// the records. Answers [{ id, time, part, theme }] for ids 101-105, or null when the records cannot
+// be read (a native side without getPending, or a rejection).
+async function storedDaily() {
+  try {
+    const list = (await LocalNotifications.getPending()).notifications || [];
+    return list.filter((n) => n && SLOT_IDS.includes(n.id)).sort((a, b) => a.id - b.id).map((n) => {
+      const on = (n.schedule && n.schedule.on) || {};
+      const extra = n.extra || {};
+      const time = `${String(on.hour).padStart(2, '0')}:${String(on.minute).padStart(2, '0')}`;
+      return { id: n.id, ...toReminder({ time, part: extra.part, theme: extra.theme }) };
+    });
+  } catch { return null; }
+}
+
+// Each reminder's id, in list order. A reminder takes the id of the stored record with the same time,
+// part and theme; else (its PDF or Theme was changed) the one with the same time (Home keeps one
+// reminder per time); else (a new reminder) the lowest id no other reminder has. With no records
+// (null: they cannot be read), the ids are positions in the list sorted by time, as before this change.
+function idsFor(list, records) {
+  const reminders = list.map(toReminder);
+  if (!records) return reminders.map((_, i) => SLOT_IDS[i]);
+  const ids = reminders.map(() => undefined);
+  const taken = new Set();
+  const take = (match) => reminders.forEach((r, i) => {
+    if (ids[i] !== undefined) return;
+    const rec = records.find((x) => !taken.has(x.id) && match(x, r));
+    if (rec) { ids[i] = rec.id; taken.add(rec.id); }
+  });
+  take(sameReminder);
+  take((x, r) => x.time === r.time);
+  reminders.forEach((r, i) => {
+    if (ids[i] !== undefined) return;
+    ids[i] = SLOT_IDS.find((id) => !taken.has(id));
+    taken.add(ids[i]);
+  });
+  return ids;
 }
 
 // The daily report reminders' one button. @capacitor/local-notifications 8.3.1, Android source
@@ -82,7 +134,7 @@ export async function openExactAlarmSetting() {
   return exactAlarmsAllowed();
 }
 
-// Cancels the given slots (none: no call, as the plugin refuses an empty list, LocalNotification.kt
+// Cancels the given ids (none: no call, as the plugin refuses an empty list, LocalNotification.kt
 // 210-213). cancel() stops what is still to come; a shown notification stays in the shade.
 async function cancelSlots(ids) {
   if (ids.length) await LocalNotifications.cancel({ notifications: ids.map((id) => ({ id })) });
@@ -141,12 +193,15 @@ async function keptShowing(wanted) {
 // `reminders`: { time, part, theme } objects or plain "HH:MM" strings (toReminder). Each daily report
 // reminder gets the Send PDF button (actionTypeId) and carries its PDF in `extra`, which comes back
 // with the tap (the plugin puts the notification's JSON into the button's intent,
-// LocalNotificationManager.kt 296-298). Every slot is cancelled and the reminders are scheduled
-// again; with `keepShowing` (after a change on Home), except the ones keptShowing leaves alone.
+// LocalNotificationManager.kt 296-298). Each reminder is scheduled on the id it already has (idsFor,
+// from the stored records read before anything is cancelled). Every id is cancelled and the reminders
+// are scheduled again; with `keepShowing` (after a change on Home), except the ones keptShowing
+// leaves alone.
 async function scheduleAll(reminders, { keepShowing = false } = {}) {
   const exact = await exactAlarmsAllowed();
+  const ids = idsFor(reminders, await storedDaily());
   const wanted = reminders.map(toReminder).map((r, i) => ({
-    id: SLOT_IDS[i],
+    id: ids[i],
     title: 'Plannr',
     body: "Time for today's report.",
     schedule: { on: toScheduleOn(r.time), allowWhileIdle: true },
@@ -202,8 +257,9 @@ if (Capacitor.isNativePlatform()) {
 // Returns the same shape as onTimesChanged() (undefined outside the app), so Home can show its
 // "Allow on-time reminders" button for times saved before exact alarms were handled this way.
 // `times`: the reminders, { time, part, theme } or plain "HH:MM" (toReminder). The Send PDF action
-// type is registered on every start, before anything is scheduled. Every slot is cancelled and every
-// reminder scheduled again, a reminder showing in the shade too, which takes it out of the shade
+// type is registered on every start, before anything is scheduled. Every id is cancelled and every
+// reminder scheduled again on the id it has (idsFor: a Home load reads the stored records for the
+// ids, never the shade), a reminder showing in the shade too, which takes it out of the shade
 // (the plugin's schedule() does, as the comment above keptShowing says). That is what makes the next
 // reminder after a Home load alert and wake the phone: the plugin builds each reminder with
 // setOnlyAlertOnce(true) (LocalNotificationManager.kt 199) and each day's alarm posts it again under
@@ -282,17 +338,24 @@ async function removeShown(ids) {
 
 // Which daily report reminders' shown notifications no longer fit after Home changed the list from
 // `before` to `after` (both as GET /api/notification-times answers them, sorted by time). A shown
-// notification has its slot's id (SLOT_IDS, by position in the list) and carries the PDF of the
-// reminder that was in that slot (extra). So a slot is stale when its reminder changed (time, part or
-// theme), or when the list no longer reaches it. Removing a time moves every later reminder up a
-// slot, and adding an earlier time moves them down, so those slots are stale too. A slot whose
-// reminder is the same is not removed here, and scheduling the reminders again afterwards leaves it
-// alone too (keptShowing, which also says when it does not), so it keeps its notification until
-// the next Home load schedules every reminder again.
-function staleReminderIds(before, after) {
-  const same = (a, b) => a.time === b.time && a.part === b.part && a.theme === b.theme;
-  return SLOT_IDS.filter((id, i) => i < before.length
-    && !(i < after.length && same(toReminder(before[i]), toReminder(after[i]))));
+// notification carries the PDF of its reminder (extra), and each reminder keeps its id (idsFor). So
+// the stale ids are those of the reminders in `before` that are not in `after` as they were: a
+// deleted reminder, or one whose time, part or theme changed. Adding a time makes none stale. Every
+// other reminder keeps its notification: it is not removed here, and scheduling the reminders again
+// afterwards leaves it alone too (keptShowing, which also says when it does not), until the next Home
+// load schedules every reminder again. The ids of `before` come from the stored records (they still
+// hold `before`: nothing is scheduled again yet). If the records cannot be read, the ids are positions,
+// as before this change (the fallback): a slot is stale when its reminder changed or the list no
+// longer reaches it, so a removed time makes every later slot stale, and an earlier time added too.
+async function staleReminderIds(before, after) {
+  const b = before.map(toReminder);
+  const a = after.map(toReminder);
+  const byPosition = SLOT_IDS.filter((id, i) => i < b.length && !(i < a.length && sameReminder(b[i], a[i])));
+  if (!byPosition.length) return []; // the same list, or only times added at the end: nothing to read
+  const records = await storedDaily();
+  if (!records) return byPosition;
+  const ids = idsFor(b, records);
+  return ids.filter((id, i) => !a.some((r) => sameReminder(r, b[i])));
 }
 
 // Home calls this after a saved change to the reminders (an added time, a PDF or Theme change, a
@@ -301,7 +364,7 @@ function staleReminderIds(before, after) {
 export async function removeStaleReminders(before, after) {
   if (!Capacitor.isNativePlatform()) return [];
   let ids;
-  try { ids = staleReminderIds(before || [], after || []); } catch { return []; }
+  try { ids = await staleReminderIds(before || [], after || []); } catch { return []; }
   return removeShown(ids);
 }
 
