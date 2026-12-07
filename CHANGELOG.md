@@ -60,16 +60,8 @@ released.
   wait while the phone is idle. Scheduling them all again also sets again any alarm Android
   dropped. (Decided for this branch on 2026-12-05; the owner kept it on 2026-12-06: Home loads
   keep scheduling every reminder again, so the next reminder rings, and keep clearing the shown
-  daily report reminders. It is no longer an open question.)
-- Known limit: opening Home helps only when it happens between two reminders. When a reminder comes
-  and Home does not open before its next day's reminder, that one comes on the plugin's follow-up
-  alarm (no wakeup, not while the phone is idle), and if the first is still showing, it comes
-  silently. That is so with no change at all, as it was before this branch, and also after a change
-  that kept the first in the shade; a change that schedules the first again (it was not showing, or
-  it changed) gives it the wakeup alarm. Tapping the reminder or swiping it away makes the next one
-  alert again, but it still comes on the follow-up alarm unless Home opens first. If Alarms & reminders is taken away and allowed again
-  between a change and the next time Home opens, a reminder the change kept may have no alarm until
-  Home opens again. Opening Home ends all of these.
+  daily report reminders. It is no longer an open question.) Its known limit is under Known
+  limitations below.
 - The backup reminder (id 201) leaves the shade once a backup is made on Data Backup: the JSON
   backup, the encrypted backup, and the safety backups that record a backup (the Ledger List
   import's and the storage move's). Home also removes it whenever a backup is no longer overdue
@@ -116,6 +108,25 @@ released.
   it away) and open it again."
 
 ### Known limitations
+- **With no Home load between two days of a reminder, the second day's one comes on a weaker
+  alarm, and silently while the first still shows.** Accepted by the owner on 2026-12-06, for now.
+  Known limit: opening Home helps only when it happens between two reminders. When a reminder comes
+  and Home does not open before its next day's reminder, that one comes on the plugin's follow-up
+  alarm (no wakeup, not while the phone is idle), and if the first is still showing, it comes
+  silently. That is so with no change at all, as it was before this branch, and also after a change
+  that kept the first in the shade; a change that schedules the first again (it was not showing, or
+  it changed) gives it the wakeup alarm. Tapping the reminder or swiping it away makes the next one
+  alert again, but it still comes on the follow-up alarm unless Home opens first. Opening Home sets
+  every reminder's wakeup alarm again. If Alarms & reminders is taken away and allowed again
+  between a change and the next time Home opens, a reminder the change kept may have no alarm until
+  Home opens again. Opening Home ends all of these.
+  - Why: the plugin (`@capacitor/local-notifications` 8.3.1) sets the next day's alarm after each
+    reminder with `AlarmManager.RTC` (`TimedNotificationPublisher.kt` lines 50-77), not the wakeup
+    alarm allowed while idle that `schedule()` sets, and it builds each reminder with
+    `setOnlyAlertOnce(true)` (`LocalNotificationManager.kt` line 199), so a reminder posted again
+    under an id that is still showing makes no sound.
+  - The fix is a planned task, **native reminder scheduling**: about 3 to 5 working days
+    (`docs/share-and-reminder-pdf-plan.md`, section 11, says what it would do and its risks).
 - **A deleted reminder's notification stays if the plugin refuses to remove it.** The plugin can
   remove one shown notification by its id (`removeDeliveredNotifications`), so deleting a reminder
   clears only that reminder's notification (the owner's decision of 2026-12-06). If that call

@@ -21,6 +21,9 @@ Left:
 - **The owner's confirmation** of the choices made in the build (section 10, under Decided in the
   build). The range (all transactions) was confirmed on 2026-11-29 and is now under Decided.
 - **Step 9, desktop**, later: only after Phase 4 step 4.2 exists (section 6).
+- **Planned: native reminder scheduling** (section 11), so that every day's reminder wakes the
+  phone and alerts with no Home load in between. Not started: on 2026-12-06 the owner accepted the
+  follow-up-alarm limit for now.
 
 Built on 2026-11-25:
 - Settings: `GET/PUT /api/share-settings`. They live in `core/routes/notification-times.js` (not a new
@@ -402,6 +405,13 @@ Decided:
   request #23: the Ledger List import's safety backup and the storage move's backup count; a JSON
   restore never writes `last_backup_at` (it belongs to this install); an encrypted restore brings
   back the file's own `last_backup_at`, so after an older one the reminder counts from that file.
+- **The follow-up-alarm limit is accepted for now** (owner, 2026-12-06). When a reminder comes and
+  Home is not opened before that same reminder's next day, the next day's one comes on the
+  plugin's follow-up alarm (`AlarmManager.RTC`: no wakeup, not while the phone is idle), and
+  silently if the first is still showing (`setOnlyAlertOnce(true)`). Tapping the first or swiping
+  it away makes the next one alert, still on the follow-up alarm. Opening Home sets every
+  reminder's wakeup alarm again. It is logged as a known limitation in the CHANGELOG, and the fix
+  is a planned task, **native reminder scheduling** (section 11).
 
 Decided in the build (2026-11-28), for the owner to confirm:
 - **Send PDF on every daily report reminder** (this was the open question: only when a target is
@@ -424,3 +434,72 @@ Decided in the build (2026-11-28), for the owner to confirm:
 Open questions for the owner:
 - Do the retired `daily_report_*` contact keys get deleted by a migration? That needs a decision and a
   pre-migration snapshot, and is not part of this plan.
+
+## 11. Planned
+
+Work that is planned but not started. Each task starts only when the owner says so.
+
+### Task: native reminder scheduling
+
+Planned on 2026-12-06, when the owner accepted the follow-up-alarm limit for now (section 10,
+Decided). Not started.
+
+**What it would do.** Schedule each daily report reminder natively, so that every day's alarm is
+a wakeup alarm allowed while the phone is idle, and every day's reminder alerts, with no Home load
+needed in between. Today only the plugin's `schedule()` sets that alarm
+(`setExactAndAllowWhileIdle` with `AlarmManager.RTC_WAKEUP`, `LocalNotificationManager.kt` lines
+350-372, in `@capacitor/local-notifications` 8.3.1). After each reminder, the plugin sets the next
+day's alarm itself with `AlarmManager.RTC`, which does not wake the phone and waits while it is
+idle (`TimedNotificationPublisher.kt` lines 50-77). It also builds each reminder with
+`setOnlyAlertOnce(true)` (`LocalNotificationManager.kt` line 199) and posts each day's one under
+the same id (`TimedNotificationPublisher.kt` line 41), so a reminder posted while the last one
+still shows is silent. Two ways to do it; the task starts by choosing one:
+- **A small receiver in Plannr's own Android code.** After each reminder, it sets that reminder's
+  next alarm again with `setExactAndAllowWhileIdle` (`AlarmManager.RTC_WAKEUP`), and it removes
+  the shown notification of that id just before the next one is posted, so the next one alerts.
+  It needs no new dependency. How the receiver learns that a reminder came, and how it sets the
+  plugin's own alarm again, is the first thing to settle.
+- **A patch to the plugin's follow-up alarm.** In `TimedNotificationPublisher.kt`: set the next
+  alarm with `setExactAndAllowWhileIdle` and `AlarmManager.RTC_WAKEUP` when the reminder allows
+  it while idle, and remove the shown notification before posting the new one. This is about ten
+  lines. But keeping a change to a package needs either a new dependency (for example
+  `patch-package`) or a copy of the plugin's Android code in this repository. Either one needs the
+  owner's approval first.
+
+**What it touches.**
+- Android code in `android/app`: a receiver class and its line in
+  `android/app/src/main/AndroidManifest.xml`, and maybe a small bridge for `public/notifications.js`
+  like `ShareToPlugin.java`. Or, for the patch, the patch and the way it is kept.
+- Tests: node tests that read the Android source, as `test/ws2c-share-to-plugin.test.js` and
+  `test/notifications.test.js` do now. Emulator runs on `emulator-5554` with test data:
+  `dumpsys alarm` shows each reminder's next alarm is a wakeup one; with the emulator made idle
+  (`dumpsys deviceidle force-idle`), a reminder still comes; and several days in a row with no
+  Home load (by moving the emulator's clock) show each day's reminder alerting while the last one
+  still shows.
+- The real-phone check: a new check in `docs/PHONE-TEST-CHECKLIST.md`, run by the owner over two
+  or three days without opening Home.
+
+**Risks.**
+- Android's exact-alarm rules. From Android 14, a new install does not get Alarms & reminders
+  (`SCHEDULE_EXACT_ALARM`) by default, and the user can take it away at any time. Without it only
+  an inexact alarm is possible, which can come minutes late, and taking it away drops the app's
+  exact alarms. Android also limits how often one app's alarms may fire while the phone is idle,
+  so two reminders a few minutes apart, or an extra alarm of Plannr's own next to the plugin's,
+  may be held back.
+- Battery optimisation. Some phone makers hold back or drop the alarms of apps they think are
+  unused, and a force-stopped app gets no alarms until it is opened again.
+- Keeping the plugin's records in step. `public/notifications.js` takes each reminder's id from the
+  plugin's stored records (`getPending()`) and keeps a shown one by comparing `getAll()`, and the
+  plugin's restore after a restart sets its own alarms again from those records. A second owner of
+  the same alarms must never leave a reminder twice, not at all, or at an old time: after a change,
+  a delete, a restart or an update.
+- An update of the plugin (`package.json` allows `^8.3.1`) can change these files. The patch way
+  breaks quietly unless a test checks the patched lines, as `test/notifications.test.js` already
+  checks the installed plugin's source.
+
+**Rough size: about 3 to 5 working days**, plus two or three days of the owner's time for the
+real-phone check, which runs on its own days. About 1 to 2 days for the Android code and its node
+tests, 1 to 2 for the emulator runs, and half a day for the docs and the phone check. Reason: the
+weaker alarm is one short method in the plugin (`TimedNotificationPublisher.kt` lines 50-77), so
+the code is small; most of the time goes on proving, on a device and over several days, that each
+day's reminder wakes the phone and alerts.

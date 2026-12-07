@@ -474,3 +474,59 @@ test('Decisions of 2026-12-06: their known limitations are logged, and the choic
   assert.ok(at > 0, 'the note on last_backup_at is there');
   for (const l of lines.slice(at - 1, at + 2)) assert.ok(l.length <= 100, `wrapped at 100: ${l}`);
 });
+
+// The owner's decision of 2026-12-06: "Silent/weaker reminders when Home isn't opened between days:
+// accept for now. Log it as a known limitation in the CHANGELOG and docs, and add a planned task
+// "native reminder scheduling" with a rough size estimate." The repository had no list of planned
+// work, so the share-PDF plan gets a section 11, Planned. The task says what it would do, what it
+// touches, its risks and a size in working days, and any new dependency needs the owner's approval.
+// The plugin lines it names are checked in the installed plugin.
+test('Decision of 2026-12-06: the follow-up-alarm limit is a known limitation, accepted, and native reminder scheduling is planned with a size', () => {
+  const log = section(read('CHANGELOG.md'), "## Not merged yet — the owner's decisions of 2026-11-29");
+  const known = flat(section(log, '### Known limitations'));
+  for (const re of [
+    /\*\*With no Home load between two days of a reminder, the second day's one comes on a weaker alarm, and silently while the first still shows\.\*\* Accepted by the owner on 2026-12-06, for now\./,
+    /Known limit: opening Home helps only when it happens between two reminders\./,
+    /Opening Home sets every reminder's wakeup alarm again\./,
+    /`AlarmManager\.RTC` \(`TimedNotificationPublisher\.kt` lines 50-77\)/,
+    /`setOnlyAlertOnce\(true\)` \(`LocalNotificationManager\.kt` line 199\)/,
+    /The fix is a planned task, \*\*native reminder scheduling\*\*: about 3 to 5 working days \(`docs\/share-and-reminder-pdf-plan\.md`, section 11/,
+  ]) assert.match(known, re, `CHANGELOG Known limitations: ${re}`);
+  assert.doesNotMatch(flat(section(log, '### Added')), /Known limit: opening Home/, 'the limit moved from Added to Known limitations');
+
+  const plan = read('docs/share-and-reminder-pdf-plan.md');
+  const top = plan.slice(0, plan.indexOf('## 1. '));
+  assert.match(flat(top), /Left: .*\*\*Planned: native reminder scheduling\*\* \(section 11\)/);
+  for (const q of quoted(top)) assert.ok(CODE.includes(q), `plan status: "${q}" is in the app's code`);
+  const order = section(plan, '## 10. ');
+  const decided = flat(order.slice(order.indexOf('Decided:'), order.indexOf('Decided in the build (2026-11-28)')));
+  assert.match(decided, /\*\*The follow-up-alarm limit is accepted for now\*\* \(owner, 2026-12-06\)\. When a reminder comes and Home is not opened before that same reminder's next day, the next day's one comes on the plugin's follow-up alarm .*silently if the first is still showing .*Tapping the first or swiping it away makes the next one alert, still on the follow-up alarm\. Opening Home sets every reminder's wakeup alarm again\..*\*\*native reminder scheduling\*\* \(section 11\)/);
+  for (const q of quoted(order)) assert.ok(CODE.includes(q), `plan section 10: "${q}" is in the app's code`);
+
+  assert.ok(plan.indexOf('## 10. ') < plan.indexOf('## 11. Planned'), 'section 11, Planned, after section 10');
+  const planned = section(plan, '## 11. Planned');
+  const task = flat(section(planned, '### Task: native reminder scheduling'));
+  for (const re of [
+    /\*\*What it would do\.\*\* Schedule each daily report reminder natively, so that every day's alarm is a wakeup alarm allowed while the phone is idle, and every day's reminder alerts, with no Home load needed in between\./,
+    /\*\*A small receiver in Plannr's own Android code\.\*\* .*`setExactAndAllowWhileIdle` \(`AlarmManager\.RTC_WAKEUP`\).*It needs no new dependency\./,
+    /\*\*A patch to the plugin's follow-up alarm\.\*\* In `TimedNotificationPublisher\.kt`/,
+    /\*\*What it touches\.\*\* .*`android\/app`.*Emulator runs on `emulator-5554` with test data.*The real-phone check/,
+    /\*\*Risks\.\*\* .*exact-alarm rules.*Battery optimisation.*Keeping the plugin's records in step/,
+    /\*\*Rough size: about 3 to 5 working days\*\*.*Reason: /,
+  ]) assert.match(task, re, `planned task: ${re}`);
+  // A new dependency is never proposed without the owner's approval.
+  assert.match(task, /either a new dependency \(for example `patch-package`\) or a copy of the plugin's Android code in this repository\. Either one needs the owner's approval first\./);
+  for (const p of paths(planned)) assert.ok(fs.existsSync(path.join(ROOT, p)), `section 11: ${p} exists`);
+
+  // The plugin lines the CHANGELOG and the plan name say what they say (the installed plugin).
+  const LN = path.join(ROOT, 'node_modules', '@capacitor', 'local-notifications');
+  const ktLines = (f) => fs.readFileSync(path.join(LN, 'android/src/main/kotlin/com/capacitorjs/plugins/localnotifications', f), 'utf8').split(/\r?\n/);
+  const publisher = ktLines('TimedNotificationPublisher.kt');
+  const manager = ktLines('LocalNotificationManager.kt');
+  assert.match(publisher[49], /private fun rescheduleNotificationIfNeeded/, 'TimedNotificationPublisher.kt line 50');
+  assert.match(publisher.slice(49, 77).join('\n'), /alarmManager\.setExact\(AlarmManager\.RTC, trigger, pendingIntent\)[\s\S]*alarmManager\.set\(AlarmManager\.RTC, trigger, pendingIntent\)/);
+  assert.match(publisher[40], /notificationManager\.notify\(id, notification\)/, 'TimedNotificationPublisher.kt line 41');
+  assert.match(manager[198], /mBuilder\.setOnlyAlertOnce\(true\)/, 'LocalNotificationManager.kt line 199');
+  assert.match(manager.slice(349, 372).join('\n'), /setExactAndAllowWhileIdle\(AlarmManager\.RTC_WAKEUP, trigger, pendingIntent\)/, 'LocalNotificationManager.kt lines 350-372');
+  assert.strictEqual(JSON.parse(read('package.json')).dependencies['@capacitor/local-notifications'], '^8.3.1');
+});
