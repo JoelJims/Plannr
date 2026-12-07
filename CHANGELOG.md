@@ -84,8 +84,9 @@ released.
   2026-12-06). Before, only an encrypted backup counted, so after a JSON backup Home showed the
   backup reminder again the next time it opened. These backups count: the JSON backup, the
   encrypted full backup, the Ledger List import's automatic safety backup and the storage move's
-  backup (both are encrypted full backups). A CSV export never counts: it is not a backup you can
-  restore. A backup counts once the file is saved: in a browser once the download starts, on the
+  backup (both are encrypted full backups; that these two count was chosen in the build, for the
+  owner to confirm in #23). A CSV export never counts: it is not a backup you can restore. A
+  backup counts once the file is saved: in a browser once the download starts, on the
   phone once the share sheet has handed the file over. A save that fails, or a share sheet closed
   without choosing, counts for nothing.
   - How: a new setting, `last_backup_at`, is the last backup of any kind. `POST
@@ -98,7 +99,9 @@ released.
     backup. The storage move still needs an encrypted backup before it deletes the old copy; a
     JSON backup does not meet that rule.
   - `last_backup_at` belongs to this install, not to the data: a JSON backup leaves it out, and a
-    JSON restore never writes it (`DEVICE_SETTINGS_KEYS` in `backup-format.js`).
+    JSON restore never writes it (`DEVICE_SETTINGS_KEYS` in `backup-format.js`), so an old or
+    edited JSON file cannot set a false time for the last backup. Chosen in the build, for the
+    owner to confirm in #23.
   - Home's Backup reminder box now says "Warns you when a backup is overdue." Its What's this text
     says that a JSON backup or an encrypted full backup clears it once the file is saved, that the
     Ledger List import's safety backup counts too, and that a CSV export does not.
@@ -111,6 +114,23 @@ released.
   close Plannr completely and open it again." (decision 4). Before, it said "Saved, but the
   reminders could not be set again, so they may not come. Change it again, or close Plannr (swipe
   it away) and open it again."
+
+### Known limitations
+- **A deleted reminder's notification stays if the plugin refuses to remove it.** The plugin can
+  remove one shown notification by its id (`removeDeliveredNotifications`), so deleting a reminder
+  clears only that reminder's notification (the owner's decision of 2026-12-06). If that call
+  fails, the reminder is still deleted, but its notification stays in the shade until you tap it
+  or swipe it away, or until a new reminder takes its id (the plugin's `schedule()` removes the
+  shown notification of each id it schedules). Why nothing else removes it: `cancel()` only stops
+  what is still to come and keeps a shown notification, and a Home load schedules only the
+  reminders that still exist.
+- **When the plugin's stored records cannot be read** (`getPending()` fails), the ids are positions
+  in the time-sorted list, as before 2026-12-06. Then removing a time also removes the later
+  reminders' notifications, and adding an earlier time does too.
+- **An encrypted restore brings back the file's own backup times.** An encrypted backup is the
+  whole database, so restoring an older one brings back its `last_backup_at` and
+  `last_encrypted_export_at`. The backup reminder then counts from that file's last backup, and
+  Home may show it at once. A JSON restore leaves `last_backup_at` as it is.
 
 ### Docs
 - **The reminder data change is one-way, and accepted** (decision 1): once a reminder is saved in

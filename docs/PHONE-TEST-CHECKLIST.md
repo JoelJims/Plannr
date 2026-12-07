@@ -488,8 +488,8 @@ the phone's JSON file, table by table and row by row.
    may differ without counting as a difference in your data: the export time (`exportedAt`), and
    the setting `last_encrypted_export_at` (when the last encrypted backup was saved; step 9 says why
    it can differ). The setting `last_backup_at` (the last backup of any kind, in a build with pull
-   request #23) is never in a JSON backup, so it never shows here. Every table line and the `sequences` line must say `same`, and the last line
-   must be `ALL THE SAME`. If not, stop (A4).
+   request #23) is never in a JSON backup, so it never shows here. Every table line and the
+   `sequences` line must say `same`, and the last line must be `ALL THE SAME`. If not, stop (A4).
 
    It uses the export times for one check: it refuses a second file that is not a new export. That
    is: one exported at the same time as the A2 file (the same file twice), one not newer than the

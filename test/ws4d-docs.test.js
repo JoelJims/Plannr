@@ -435,3 +435,42 @@ test('Decisions of 2026-12-06: recorded in the CHANGELOG and the plan; the sente
   assert.match(storage, /\*\*Changed on 2026-12-06\*\*.*`mark-exported` now takes `\{ kind \}`/);
   assert.match(storage, /`lastExportAt` \(`last_encrypted_export_at`\) keeps its meaning/);
 });
+
+// The edges of the changes of 2026-12-06 (a3d9a77, 46dba1e), logged as the owner asked ("If the
+// plugin can't, log it as a known limitation and explain why"): a removal the plugin refuses leaves
+// that one notification in the shade (cancel() keeps a shown one; a Home load schedules only the
+// reminders that exist); with no stored records the ids fall back to positions; an encrypted
+// restore brings back the file's own backup times. The choices the build made on its own are
+// marked for the owner to confirm in #23. Each statement is checked against the code it describes.
+test('Decisions of 2026-12-06: their known limitations are logged, and the choices made in the build are for the owner to confirm', () => {
+  const log = section(read('CHANGELOG.md'), "## Not merged yet — the owner's decisions of 2026-11-29");
+  const known = flat(section(log, '### Known limitations'));
+  for (const re of [
+    /\*\*A deleted reminder's notification stays if the plugin refuses to remove it\.\*\*/,
+    /until you tap it or swipe it away, or until a new reminder takes its id/,
+    /`cancel\(\)` only stops what is still to come and keeps a shown notification, and a Home load schedules only the reminders that still exist/,
+    /\*\*When the plugin's stored records cannot be read\*\* \(`getPending\(\)` fails\), the ids are positions in the time-sorted list, as before 2026-12-06/,
+    /\*\*An encrypted restore brings back the file's own backup times\.\*\*.*`last_backup_at` and `last_encrypted_export_at`/,
+    /A JSON restore leaves `last_backup_at` as it is/,
+  ]) assert.match(known, re, `CHANGELOG Known limitations: ${re}`);
+  const changed = flat(section(log, '### Changed'));
+  assert.match(changed, /that these two count was chosen in the build, for the owner to confirm in #23/);
+  assert.match(changed, /cannot set a false time for the last backup\. Chosen in the build, for the owner to confirm in #23/);
+  // What the limitations say is what the code does.
+  const n = read('public/notifications.js');
+  assert.match(n, /async function removeShown\(ids\) \{[\s\S]*?catch \{ return \[\]; \}/, 'a refused removal is caught and removes nothing');
+  assert.match(n, /if \(!records\) return reminders\.map\(\(_, i\) => SLOT_IDS\[i\]\);/, 'no records: ids by position');
+  assert.match(read('public/backup-format.js'), /export const DEVICE_SETTINGS_KEYS = \['last_backup_at'\];/);
+
+  const order = section(read('docs/share-and-reminder-pdf-plan.md'), '## 10. ');
+  const decided = flat(order.slice(order.indexOf('Decided:'), order.indexOf('Decided in the build (2026-11-28)')));
+  assert.match(decided, /Known limitation: if the plugin refuses that removal, the notification stays until it is tapped or swiped away, or until a new reminder takes its id/);
+  assert.match(decided, /Chosen in the build, for the owner to confirm in pull request #23: the Ledger List import's safety backup and the storage move's backup count; a JSON restore never writes `last_backup_at`/);
+  for (const q of quoted(order)) assert.ok(CODE.includes(q), `plan section 10: "${q}" is in the app's code`);
+
+  // The comparison note a885b5b added is wrapped like the rest of the checklist's text.
+  const lines = read('docs/PHONE-TEST-CHECKLIST.md').split(/\r?\n/);
+  const at = lines.findIndex((l) => l.includes('request #23) is never in a JSON backup'));
+  assert.ok(at > 0, 'the note on last_backup_at is there');
+  for (const l of lines.slice(at - 1, at + 2)) assert.ok(l.length <= 100, `wrapped at 100: ${l}`);
+});
