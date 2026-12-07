@@ -460,7 +460,9 @@ test('Decisions of 2026-12-06: their known limitations are logged, and the choic
   const n = read('public/notifications.js');
   assert.match(n, /async function removeShown\(ids\) \{[\s\S]*?catch \{ return \[\]; \}/, 'a refused removal is caught and removes nothing');
   assert.match(n, /if \(!records\) return reminders\.map\(\(_, i\) => SLOT_IDS\[i\]\);/, 'no records: ids by position');
-  assert.match(read('public/backup-format.js'), /export const DEVICE_SETTINGS_KEYS = \['last_backup_at'\];/);
+  // The tracked file at the root: public/backup-format.js is a git-ignored copy that exists only
+  // after `npm run sync:public-modules`.
+  assert.match(read('backup-format.js'), /export const DEVICE_SETTINGS_KEYS = \['last_backup_at'\];/);
 
   const order = section(read('docs/share-and-reminder-pdf-plan.md'), '## 10. ');
   const decided = flat(order.slice(order.indexOf('Decided:'), order.indexOf('Decided in the build (2026-11-28)')));
