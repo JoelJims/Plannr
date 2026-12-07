@@ -151,9 +151,10 @@ released.
   decided rather than for the owner to confirm, in the plan (section 10, where decisions 3 to 5
   are recorded too) and in the Send PDF section below. The release certificate's fingerprint is
   still not recorded (the owner skipped it for now).
-- **A device check for decision 3**: the phone checklist's check 10.13 shows two reminders, then
-  changes one reminder's Theme, removes a later time and loads Home again, and says which
-  notifications should still be in the shade after each step. Not run yet.
+- **A device check for decision 3 and the backup reminder**: the phone checklist's check 10.13
+  shows two reminders, then (a) changes another reminder's Theme, (b) removes the first, (c) adds
+  an earlier time, (d) loads Home again and (e) saves a JSON backup on the device, and says which
+  notifications should still be in the shade after each step. Not run yet on a real phone.
 
 ### Tests
 - `test/notifications.test.js` (which ids are removed for a change, a removal and an added time;

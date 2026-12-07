@@ -711,9 +711,10 @@ test('decision 3 on Android: all five showing: loading Home cancels every slot a
   assert.deepStrictEqual(slots(plugin), slotsOf(five));
 });
 
-// The phone checklist's 10.13, step by step: a change keeps the other shown reminder; until Home
-// loads again that one runs on its follow-up alarm and a post of it would not alert; loading Home
-// schedules it again too.
+// Close to the phone checklist's 10.13 steps (a) and (d): a change keeps the other shown reminder;
+// until Home loads again that one runs on its follow-up alarm and a post of it would not alert;
+// loading Home schedules it again too. Its steps (b) and (c) are the test below on deleting the
+// first, middle or last reminder, or adding a time.
 test('decision 3 on Android: a change keeps the other shown reminder until Home loads again, which schedules it again too', async () => {
   const { plugin, m } = await homeWith([A, B]);
   plugin.fire(101);

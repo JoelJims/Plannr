@@ -301,16 +301,19 @@ test('Decision 3 docs: a change keeps the other shown reminders; each Home load 
   const doc = read('docs/PHONE-TEST-CHECKLIST.md');
   const c10 = section(doc, "## 10. Sending the PDF, and the reminder's Send PDF");
   const check = flat(c10.split(/\r?\n(?=- \[ \] )/).find((c) => c.startsWith('- [ ] **10.13.')) || '');
+  // 10.13 was rewritten for the build after #23 (steps (a) to (e)), so its title, its permission
+  // step and its results row are pinned in their new words; the 10.13 test at the end pins the rest.
   for (const re of [
-    /\*\*10\.13\. A change keeps the other reminders in the shade; loading Home clears them\*\*/,
-    /Before you add the times, .*allow \*\*Alarms & reminders\*\* for Plannr/,  // or the reminders come late
+    /\*\*10\.13\. Reminders in the shade: a change, a delete or an added time keeps the other reminders; loading Home clears them; a backup clears the backup reminder\*\*/,
+    // Before the times are added, Alarms & reminders is allowed, or the reminders come late.
+    /Before you start: .*Android must let the reminders come on time \(without it, Android 14 and later can deliver a reminder minutes late\)\. If Home shows \*\*Allow on-time reminders\*\*, tapping it opens Android's \*\*Alarms & reminders\*\* setting for Plannr.* Then, on Home, add three times/,
     /since the times were added/,
     /each time Home loads it schedules every reminder again/,
     /You should see/,
   ]) assert.match(check, re, `checklist 10.13: ${re}`);
   assert.doesNotMatch(check, /after the reminders came/, '10.13: the exception is about a change since the times were added');
   assert.match(flat(section(doc, '### Check 10: sending the PDF')),
-    /\| 10\.13\. A change keeps the other reminders in the shade; loading Home clears them \| \(a\) Theme change: only that one goes; \(b\) the last time removed: the other stays; \(c\) Home again: it goes too; the backup reminder stays \|/);
+    /\| 10\.13\. Reminders in the shade \(a build after #23; not run yet on a real phone\) \| \(a\) another reminder's Theme changed: both shown stay; \(b\) the first of two shown deleted: only it goes; \(c\) an earlier time added: the 4-minute one stays; \(d\) Home again: it goes, the backup reminder stays; \(e\) a JSON backup saved on the device: the backup reminder goes and Home does not bring it back \(or: not run, and why\) \|/);
 });
 
 test('Plan: the status, build steps 2 and 7 done, what is left, and the open question decided', () => {
@@ -580,4 +583,64 @@ test('Phone checklist: the APK under test is a build from main right after #23, 
   assert.match(plan, /a fresh build from `main` right after pull request #23 is merged; 10\.13 needs #23/);
   for (const old of [/after PR #3 is merged/, /After PR #3 is merged/, /a fresh build from `main` after PR #3/])
     assert.doesNotMatch(flat(doc), old, `the round's APK is no longer a build after PR #3: ${old}`);
+});
+
+// Check 10.13 for the build after #23: (a) a change keeps the other shown reminders, (b) deleting
+// the first of two shown reminders clears only it, (c) adding an earlier time clears none, (d) a
+// Home load clears the shown daily reminders, (e) after a JSON backup the backup reminder leaves the
+// shade and the next Home load does not bring it back. Not run yet on a real phone.
+test('Phone checklist 10.13: steps (a) to (e) for the build after #23, not run yet on a real phone', () => {
+  const doc = read('docs/PHONE-TEST-CHECKLIST.md');
+  const c10 = section(doc, "## 10. Sending the PDF, and the reminder's Send PDF");
+  const raw = c10.split(/\r?\n(?=- \[ \] )/).find((c) => c.startsWith('- [ ] **10.13.')) || '';
+  const check = flat(raw);
+  assert.match(check, /\*\*Not run yet on a real phone\.\*\* It needs the APK under test of this round, a build from `main` after pull request #23\./);
+  assert.match(check, /Run it on the emulator with test data \(before A3 or after D\), or on a test device\./);
+  assert.match(check, /On the phone that holds your real data, run it only as \*\*Which device, with which APK\*\* above says/);
+  for (const re of [
+    /Write down your reminders under \*\*Daily report reminders\*\* \(each time, PDF and Theme\)\. You put them back at the end\./,
+    /Keep every change and every Home load at least one minute away from the minute of any reminder that has not come yet today, your own reminders too\./,
+    /a change or a Home load made in a reminder's own minute, before that reminder came, moves it to the next day/,
+    /Home keeps at most 5 reminders, and this check adds up to 3 at a time\. If yours and 3 more would be more than 5, run it on the emulator\. Never remove one of your own reminders for it\./,
+    /Never tap Send, and never pick an app that sends or uploads \(WhatsApp, Gmail, Drive, Quick Share or any other\) in a share sheet\./,
+    /add three times one right after the other: 3, 4 and 30 minutes ahead/,
+    /Pull the notification shade down: both are there\./,
+  ]) assert.match(check, re, `10.13 before the steps: ${re}`);
+  // The five steps, in order.
+  const steps = ["(a) **Change another reminder.** Change the 30-minute reminder's **Theme**",
+    '(b) **Delete the first.** **Remove** the 3-minute time.',
+    '(c) **Add an earlier time.** Add a time earlier than the 4-minute one that has already passed today',
+    '(d) **Load Home.** Open the Overview and tap **← Back** at its top, which loads Home again.',
+    '(e) **A JSON backup clears the backup reminder.**'];
+  const at = steps.map((s) => check.indexOf(s));
+  assert.ok(at.every((i) => i >= 0), `10.13 has steps (a) to (e): ${at}`);
+  assert.deepStrictEqual([...at].sort((x, y) => x - y), at, '10.13: steps (a) to (e) in order');
+  assert.match(check, /\*\*Download JSON backup\*\*, and save the file on the device itself, in \*\*Download\*\*, as A1 step 3 does\. Then tap \*\*← Back to home\*\* at the top of Data Backup, which loads Home\./);
+  for (const re of [
+    /after \(a\), both shown reminders are still there: a change keeps the reminders it did not change/,
+    /After \(b\), only the 3-minute reminder's notification has gone; the 4-minute one is still there \(before #23 both went\)/,
+    /After \(c\), it is still there: adding a time clears none/,
+    /After \(d\), it has gone: each time Home loads it schedules every reminder again/,
+    /The backup reminder, if it shows, is still there after \(a\) to \(d\)/,
+    /After \(e\), once the file is saved, the backup reminder leaves the shade, and when Home loads it does not come back, and Home shows no backup banner/,
+  ]) assert.match(check, re, `10.13 You should see: ${re}`);
+  // Where (e) cannot run, it says so, and names the suite that covers it.
+  assert.match(check, /on the emulator the share sheet offered only Quick Share, Drive and Gmail \(2026-11-22\), none of which saves on the device, so pick none of them, close the sheet with BACK and write \(e\) not run/);
+  assert.match(check, /On your real phone in this round the backup reminder does not show \(A1 made a backup\): skip \(e\) there\./);
+  assert.match(check, /`npm run test:backup-shade` covers it/);
+  assert.match(JSON.parse(read('package.json')).scripts['test:backup-shade'], /test-ui\/ws5a-backup-shade\.js/);
+  // The exceptions: a permission change since the times were added, and the known limitation that
+  // when the stored reminders cannot be read, the ids are positions.
+  assert.match(check, /if \*\*Alarms & reminders\*\* for Plannr was allowed or taken away since the times were added, a step from \(a\) to \(c\) also removes the shown reminders it did not change/);
+  assert.match(check, /when it cannot read the stored reminders, the ids are positions, as before #23, so \(b\) and \(c\) remove the 4-minute one too/);
+  assert.match(check, /Afterwards: \*\*Remove\*\* the test times still listed \(the 4-minute, the 30-minute and the earlier one\), still a minute away from any reminder's minute, and check that your own reminders are as you wrote them down\. If one is not, set it back\./);
+  // What it quotes is Home's own text, and every file it names exists.
+  assert.deepStrictEqual(quoted(raw), ["Couldn't update your reminders. Please close Plannr completely and open it again."]);
+  claimsHold(raw, 'checklist 10.13');
+  assert.doesNotMatch(check, /\(a\) change the 4-minute reminder's \*\*Theme\*\*|\(b\) \*\*Remove\*\* the 30-minute time/, '10.13: the old steps are gone');
+  // Where to run it, and the CHANGELOG's Docs entry.
+  assert.match(flat(c10), /10\.13 runs on the emulator with test data, or on a test device\. On the phone that holds your real data it runs only as 10\.13 itself says, and its step \(e\) does not run there in this round\./);
+  const docs = flat(section(section(read('CHANGELOG.md'), '## Not merged yet'), '### Docs'));
+  assert.match(docs, /\*\*A device check for decision 3 and the backup reminder\*\*: the phone checklist's check 10\.13 shows two reminders, then \(a\) changes another reminder's Theme, \(b\) removes the first, \(c\) adds an earlier time, \(d\) loads Home again and \(e\) saves a JSON backup on the device, and says which notifications should still be in the shade after each step\. Not run yet on a real phone\./);
+  assert.doesNotMatch(docs, /removes a later time and loads Home again/, 'CHANGELOG: the old 10.13 steps are gone');
 });

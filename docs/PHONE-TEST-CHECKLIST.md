@@ -1205,8 +1205,10 @@ Where to run them:
   real data only as **Which device, with which APK** above says.
 - 10.3 needs a device without WhatsApp (the emulator), or without any mail app. Do not uninstall
   or turn off an app on your own phone for it.
-- 10.5 to 10.10, 10.12 and 10.13 run on the emulator and on a phone. Where they say WhatsApp, the
+- 10.5 to 10.10 and 10.12 run on the emulator and on a phone. Where they say WhatsApp, the
   emulator opens the share sheet instead (10.3). 10.11 is not a device check (it says why).
+- 10.13 runs on the emulator with test data, or on a test device. On the phone that holds your
+  real data it runs only as 10.13 itself says, and its step (e) does not run there in this round.
 - **The offline note in 10.4 needs Android's network-state permission** (`ACCESS_NETWORK_STATE`,
   a normal permission: granted at install, no prompt). Without it the WebView never reports that
   the phone is offline, so the PDF is still handed over but no note shows (found on the emulator
@@ -1328,25 +1330,70 @@ where it is. Below, `<today>` is the phone's date as YYYY-MM-DD.
       back, Plannr shows again (with this option Android often starts its screen anew, so Home may
       show), and WhatsApp, the mail app or the share sheet does not open a second time: no new PDF
       is made without a new tap.
-- [ ] **10.13. A change keeps the other reminders in the shade; loading Home clears them**
-      (decision 3). Before you add the times, make sure Android lets the reminders come on time:
-      if Home shows **Allow on-time reminders**, tap it and allow **Alarms & reminders** for Plannr,
-      or allow it in Android's settings for Plannr (without it, Android 14 and later can deliver a
-      reminder minutes late). Then add three times, 3, 4 and 30 minutes ahead (any PDF and Theme),
-      one right after the other (a change made in a reminder's own minute, before it came, moves it
-      to the next day), stay on Home, and let the first two reminders come. Do not tap them or swipe them away, and do
-      not touch **Allow on-time reminders** again during this check. Then: (a) change the 4-minute reminder's **Theme**; (b) **Remove** the
-      30-minute time; (c) open the Overview and tap **← Back** at its top, which loads Home again.
-      After each step, pull the notification shade down and look. **You should see:** after (a),
-      only the changed reminder has gone and the 3-minute one is still there. After (b), the
-      3-minute one is still there: a change keeps the reminders it did not change. After (c), it
-      has gone too: each time Home loads it schedules every reminder again, with the alarm that
-      wakes the phone, so that the next day's reminder sounds again. The backup reminder, if it
-      shows, is still there after each step. Expected exceptions: if **Alarms & reminders** for
-      Plannr was allowed or taken away since the times were added, step (a) or (b) also removes
-      the 3-minute one (the plugin cannot set an alarm again without removing the notification);
-      and when Plannr cannot read the shade or its stored reminders, a change schedules every
-      reminder again, which removes them all (nothing on screen says so).
+- [ ] **10.13. Reminders in the shade: a change, a delete or an added time keeps the other
+      reminders; loading Home clears them; a backup clears the backup reminder** (decision 3, and
+      the owner's decisions of 2026-12-06). **Not run yet on a real phone.** It needs the APK under
+      test of this round, a build from `main` after pull request #23. Run it on the emulator with
+      test data (before A3 or after D), or on a test device. On the phone that holds your real
+      data, run it only as **Which device, with which APK** above says, and only if you are happy
+      with the permission step below; otherwise run it on the emulator.
+      Before you start:
+      - Write down your reminders under **Daily report reminders** (each time, PDF and Theme). You
+        put them back at the end.
+      - Android must let the reminders come on time (without it, Android 14 and later can deliver
+        a reminder minutes late). If Home shows **Allow on-time reminders**, tapping it opens
+        Android's **Alarms & reminders** setting for Plannr, and allowing it changes a system
+        permission. On the phone that holds your real data, do that only if you are happy to;
+        otherwise run 10.13 on the emulator. Do not touch **Allow on-time reminders** again during
+        this check.
+      - Keep every change and every Home load at least one minute away from the minute of any
+        reminder that has not come yet today, your own reminders too. The plugin keeps the current
+        second when it sets a reminder's alarm again, so a change or a Home load made in a
+        reminder's own minute, before that reminder came, moves it to the next day.
+      - Home keeps at most 5 reminders, and this check adds up to 3 at a time. If yours and 3 more
+        would be more than 5, run it on the emulator. Never remove one of your own reminders for it.
+      - Never tap Send, and never pick an app that sends or uploads (WhatsApp, Gmail, Drive, Quick
+        Share or any other) in a share sheet.
+      Then, on Home, add three times one right after the other: 3, 4 and 30 minutes ahead (any
+      **PDF** and **Theme**). Stay on Home and let the first two come. Do not tap them or swipe them
+      away, and do not open another page (coming back loads Home again, which is step (d)). Pull
+      the notification shade down: both are there. Then do each step, and pull the shade down
+      after each one:
+      (a) **Change another reminder.** Change the 30-minute reminder's **Theme** (it has not come
+      yet, and its minute is far away).
+      (b) **Delete the first.** **Remove** the 3-minute time.
+      (c) **Add an earlier time.** Add a time earlier than the 4-minute one that has already passed
+      today, for example 10 minutes ago (it comes tomorrow, not today).
+      (d) **Load Home.** Open the Overview and tap **← Back** at its top, which loads Home again.
+      (e) **A JSON backup clears the backup reminder.** Only where the backup reminder shows (a test
+      install with no backup yet shows it once Home loads with notifications allowed) and where
+      the share sheet can save the file on the device itself. Data Backup → **JSON backup** →
+      **Download JSON backup**, and save the file on the device itself, in **Download**, as A1
+      step 3 does. Then tap **← Back to home** at the top of Data Backup, which loads Home.
+      **You should see:** after (a), both shown reminders are still there: a change keeps the
+      reminders it did not change. After (b), only the 3-minute reminder's notification has gone;
+      the 4-minute one is still there (before #23 both went). After (c), it is still there: adding a
+      time clears none. After (d), it has gone: each time Home loads it schedules every reminder
+      again, with the alarm that wakes the phone, so that the next day's reminder sounds again. The
+      backup reminder, if it shows, is still there after (a) to (d): Home shows it again while a
+      backup is overdue. After (e), once the file is saved, the backup reminder leaves the shade,
+      and when Home loads it does not come back, and Home shows no backup banner. If Home says
+      "Couldn't update your reminders. Please close Plannr completely and open it again." after a
+      step, write it down: that is a fail.
+      Where (e) cannot run: on the emulator the share sheet offered only Quick Share, Drive and
+      Gmail (2026-11-22), none of which saves on the device, so pick none of them, close the sheet
+      with BACK and write (e) not run, nowhere on the device to save. On your real phone in this
+      round the backup reminder does not show (A1 made a backup): skip (e) there. Where it does not
+      run, `npm run test:backup-shade` covers it, in a browser with a stand-in for the shade.
+      Expected exceptions: if **Alarms & reminders** for Plannr was allowed or taken away since the
+      times were added, a step from (a) to (c) also removes the shown reminders it did not change
+      (the plugin cannot set an alarm again without removing the notification); when Plannr cannot
+      read the shade or its stored reminders, a change schedules every reminder again, which
+      removes them all; and when it cannot read the stored reminders, the ids are positions, as
+      before #23, so (b) and (c) remove the 4-minute one too. Nothing on screen says so.
+      Afterwards: **Remove** the test times still listed (the 4-minute, the 30-minute and the
+      earlier one), still a minute away from any reminder's minute, and check that your own
+      reminders are as you wrote them down. If one is not, set it back.
 
 Afterwards: **Remove** the test times under **Daily report reminders**, set **Sending PDFs** back as
 it was, and delete any draft the mail app kept.
@@ -1553,4 +1600,4 @@ date with each result.
 | 10.10. Send PDF follows Send PDFs to | Email: the mail app; Ask each time: the share sheet | | | |
 | 10.11. A failed PDF | Not a device check (`npm run test:remind-send`, `PDF fails: …`, and CI); only if seen: the message, and no app opens | | | |
 | 10.12. One tap, one Send PDF | With Don't keep activities on: WhatsApp opens once; coming back (BACK, then the recent apps) opens nothing again | | | |
-| 10.13. A change keeps the other reminders in the shade; loading Home clears them | (a) Theme change: only that one goes; (b) the last time removed: the other stays; (c) Home again: it goes too; the backup reminder stays | | | |
+| 10.13. Reminders in the shade (a build after #23; not run yet on a real phone) | (a) another reminder's Theme changed: both shown stay; (b) the first of two shown deleted: only it goes; (c) an earlier time added: the 4-minute one stays; (d) Home again: it goes, the backup reminder stays; (e) a JSON backup saved on the device: the backup reminder goes and Home does not bring it back (or: not run, and why) | | | |
