@@ -406,6 +406,10 @@ Decided:
   request #23: the Ledger List import's safety backup and the storage move's backup count; a JSON
   restore never writes `last_backup_at` (it belongs to this install); an encrypted restore brings
   back the file's own `last_backup_at`, so after an older one the reminder counts from that file.
+  Known limitation, as before #23: a JSON restore still writes the file's
+  `last_encrypted_export_at`, and the reminder and the storage move count from it, so an edited
+  file or one from another install can set a false time for the last backup (the CHANGELOG's Known
+  limitations). Whether to change that is for the owner to decide in #23.
 - **The follow-up-alarm limit is accepted for now** (owner, 2026-12-06). When a reminder comes and
   Home is not opened before that same reminder's next day, the next day's one comes on the
   plugin's follow-up alarm (`AlarmManager.RTC`: no wakeup, not while the phone is idle), and

@@ -91,9 +91,11 @@ released.
     backup. The storage move still needs an encrypted backup before it deletes the old copy; a
     JSON backup does not meet that rule.
   - `last_backup_at` belongs to this install, not to the data: a JSON backup leaves it out, and a
-    JSON restore never writes it (`DEVICE_SETTINGS_KEYS` in `backup-format.js`), so an old or
-    edited JSON file cannot set a false time for the last backup. Chosen in the build, for the
-    owner to confirm in #23.
+    JSON restore never writes it (`DEVICE_SETTINGS_KEYS` in `backup-format.js`). Chosen in the
+    build, for the owner to confirm in #23. This alone does not stop a JSON file from setting a
+    false time for the last backup: a JSON restore still writes the file's
+    `last_encrypted_export_at`, as before #23, and the reminder counts from it too (Known
+    limitations below).
   - Home's Backup reminder box now says "Warns you when a backup is overdue." Its What's this text
     says that a JSON backup or an encrypted full backup clears it once the file is saved, that the
     Ledger List import's safety backup counts too, and that a CSV export does not.
@@ -141,7 +143,18 @@ released.
 - **An encrypted restore brings back the file's own backup times.** An encrypted backup is the
   whole database, so restoring an older one brings back its `last_backup_at` and
   `last_encrypted_export_at`. The backup reminder then counts from that file's last backup, and
-  Home may show it at once. A JSON restore leaves `last_backup_at` as it is.
+  Home may show it at once. A JSON restore leaves `last_backup_at` as it is, but not
+  `last_encrypted_export_at` (the next point).
+- **A JSON restore brings back the file's `last_encrypted_export_at`**, as before #23. A JSON
+  backup carries that setting (only `last_backup_at` is left out), and a JSON restore writes it
+  from the file (`applyBackup` in `backup-format.js`). The backup reminder counts from the later of
+  `last_backup_at` and `last_encrypted_export_at`, and the storage move reads
+  `last_encrypted_export_at` for its encrypted-backup rule. So an edited file, or a file from
+  another install, can set a false time for the last backup. A recent time turns the reminder off.
+  A time in the future keeps it off until then: a JSON backup does not end that, and an encrypted
+  backup does, as it sets the time to now. A time later than the storage move also lets the move
+  delete the old copy with no encrypted backup of this data saved since the move. Whether to
+  change this is for the owner to decide in #23.
 
 ### Docs
 - **The reminder data change is one-way, and accepted** (decision 1): once a reminder is saved in
@@ -181,7 +194,9 @@ released.
   ids stay the same across Home loads, and that the ids are positions when the stored records
   cannot be read. `test/backup-reminder.test.js` (both passes) checks the JSON and encrypted kinds,
   the later of the two times, the refused kind, that `last_backup_at` is never in a JSON backup or
-  set by a restore, and the storage move's encrypted-backup rule; `npm run test:backup-shade` checks
+  set by a JSON restore, that a JSON restore still writes the file's `last_encrypted_export_at` and
+  the reminder counts from it (the known limitation above), and the storage move's
+  encrypted-backup rule; `npm run test:backup-shade` checks
   a JSON backup and an encrypted backup each reset the reminder on the next Home load, and that a
   failed save and the CSV exports record nothing.
 

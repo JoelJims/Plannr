@@ -13,7 +13,9 @@
 // last_encrypted_export_at (an install from before this change has only the second; a restored
 // encrypted backup brings both back as they were in that file). A CSV export is never recorded.
 // last_backup_at belongs to this install, not to the data: backup-format.js leaves it out of a JSON
-// backup, and a JSON restore never writes it (DEVICE_SETTINGS_KEYS there).
+// backup, and a JSON restore never writes it (DEVICE_SETTINGS_KEYS there). last_encrypted_export_at
+// is in a JSON backup, and a JSON restore writes it from the file, as before #23: so a restored file's
+// time counts here as a backup too (the CHANGELOG's Known limitations; the owner decides in #23).
 //
 // The time comes from ctx.host.now() (core/host.js), never from the platform or from SQLite's
 // datetime('now'), so a test can fix the clock. The settings are read and written through ctx.adapter,

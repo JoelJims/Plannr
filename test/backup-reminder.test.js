@@ -96,8 +96,8 @@ test('reminder: an unknown kind is refused and stamps nothing', async () => {
 
 // last_backup_at belongs to this install (when it last handed a backup over), not to the data: a
 // JSON backup leaves it out, and a JSON restore never writes it, even from a file that has it (a
-// file's value would describe another install or an older moment; an edited one could silence the
-// reminder). So a restore never sets a false "last backup" time.
+// file's value would describe another install or an older moment). That alone does not stop a file
+// from setting a false "last backup" time: last_encrypted_export_at is another matter (the next test).
 test('reminder: a JSON backup file leaves last_backup_at out, and a restore never sets it from a file', async () => {
   const mark = await H.post('/api/backup/mark-exported', { kind: 'json' });
   const at = mark.json.lastBackupAt;
@@ -117,6 +117,33 @@ test('reminder: a JSON backup file leaves last_backup_at out, and a restore neve
   assert.strictEqual(setting('last_backup_at'), undefined);
   const after = (await H.get('/api/backup/reminder')).json;
   assert.deepStrictEqual([after.overdue, after.lastBackupAt], [true, null]);
+});
+
+// A known limitation, as before #23 (the CHANGELOG's Known limitations): last_encrypted_export_at is
+// in a JSON backup, and a JSON restore writes it from the file (backup-format.js applyBackup). The
+// reminder counts from the later of the two times, so the file's time counts as the last backup, and
+// the storage move reads it as lastExportAt. A time in the future keeps the reminder off, and a JSON
+// backup does not end that; an encrypted backup does, as it sets the time to now. This pins what the
+// code does; the owner decides in #23 whether to change it.
+test('reminder: a JSON restore writes the file\'s last_encrypted_export_at, and the reminder counts from it (a known limitation)', async () => {
+  const file = (await H.get('/api/backup/export')).json;
+  assert.ok(!file.tables.settings.some((s) => s.key === 'last_encrypted_export_at'), 'this install has no encrypted backup yet');
+  assert.strictEqual((await H.get('/api/backup/reminder')).json.overdue, true);
+  file.tables.settings.push({ key: 'last_encrypted_export_at', value: '2099-01-01 00:00:00' });
+  assert.strictEqual((await H.post('/api/backup/import', file)).status, 200);
+  assert.strictEqual(setting('last_encrypted_export_at'), '2099-01-01 00:00:00', 'written from the file');
+  assert.strictEqual(setting('last_backup_at'), undefined, 'last_backup_at is still never written from a file');
+  const r = (await H.get('/api/backup/reminder')).json;
+  assert.deepStrictEqual(r, { lastExportAt: '2099-01-01 00:00:00', lastBackupAt: '2099-01-01 00:00:00', reminderDays: 7, daysSince: 0, overdue: false });
+  const j = (await H.post('/api/backup/mark-exported', { kind: 'json' })).json;
+  assert.deepStrictEqual([j.lastBackupAt, j.overdue], ['2099-01-01 00:00:00', false], 'a JSON backup does not end it');
+  const e = (await H.post('/api/backup/mark-exported', { kind: 'encrypted' })).json;
+  assert.match(e.lastExportAt, STAMP);
+  assert.ok(e.lastExportAt < '2099-01-01 00:00:00', `an encrypted backup sets it to now: ${e.lastExportAt}`);
+  assert.strictEqual(e.lastBackupAt, e.lastExportAt);
+  // And a JSON backup made now carries that time, for the next restore.
+  const again = (await H.get('/api/backup/export')).json;
+  assert.deepStrictEqual(again.tables.settings.filter((s) => s.key === 'last_encrypted_export_at').map((s) => s.value), [e.lastExportAt]);
 });
 
 test('reminder: PUT off (null or "off") disables it, and a whole number sets it', async () => {
