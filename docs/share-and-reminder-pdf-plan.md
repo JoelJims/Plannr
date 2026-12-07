@@ -15,9 +15,10 @@ Left:
   attached, and the reminder's Send PDF works with Plannr open, swiped away and after a restart.
   An APK built from a branch never goes on the phone that holds the real data. Both parts are in
   `main`, so there check 10 runs with the APK under test of the owner's phone round (a fresh build
-  from `main` at `0f935ad` or later), after its backups, certificate check and `adb -d install -r`:
-  after C1, inside check 4's part for the phone that holds the real data. Anywhere else it runs on
-  the emulator (before A3 or after D, never between them) or a test device, with test data.
+  from `main` right after pull request #23 is merged; 10.13 needs #23), after its backups,
+  certificate check and `adb -d install -r`: after C1, inside check 4's part for the phone that
+  holds the real data. Anywhere else it runs on the emulator (before A3 or after D, never between
+  them) or a test device, with test data.
 - **The owner's confirmation** of the choices made in the build (section 10, under Decided in the
   build). The range (all transactions) was confirmed on 2026-11-29 and is now under Decided.
 - **Step 9, desktop**, later: only after Phase 4 step 4.2 exists (section 6).

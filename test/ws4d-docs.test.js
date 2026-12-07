@@ -532,3 +532,52 @@ test('Decision of 2026-12-06: the follow-up-alarm limit is a known limitation, a
   assert.match(manager.slice(349, 372).join('\n'), /setExactAndAllowWhileIdle\(AlarmManager\.RTC_WAKEUP, trigger, pendingIntent\)/, 'LocalNotificationManager.kt lines 350-372');
   assert.strictEqual(JSON.parse(read('package.json')).dependencies['@capacitor/local-notifications'], '^8.3.1');
 });
+
+// The next APK for the owner's round is a debug build from main right after #23 is merged, so it
+// has everything on ws5-a-decisions. The checklist's APK section, its build steps, check 10's
+// intro, check 4 and the round's results say so, and what this build changes in what you see:
+// decision 3 in the shade, the backup reminder after a JSON or encrypted backup, and the wording
+// of decisions 4 and 5. The texts it quotes are the app's own.
+test('Phone checklist: the APK under test is a build from main right after #23, and the round says what that build changes', () => {
+  const doc = read('docs/PHONE-TEST-CHECKLIST.md');
+  const apk = flat(section(doc, '## The APK under test'));
+  for (const re of [
+    /a \*\*fresh debug APK built from `main` right after pull request #23 is merged\*\*/,
+    /It has everything `main` had before #23 \(`0f935ad`\)/,
+    /plus `ACCESS_NETWORK_STATE`/,
+    /From pull request #23 \(the owner's decisions of 2026-11-29 and 2026-12-06\) it also has these changes/,
+    /A change keeps the other shown reminders\. Deleting a reminder clears only that one; adding a time clears none/,
+    /Each time Home loads, it schedules every reminder again: the shown daily report reminders leave the shade, and each one's wakeup alarm is set again/,
+    /\*\*The backup reminder\*\* goes once a backup \(JSON or encrypted\) is saved, and does not come back on the next Home load/,
+    /A CSV export does not count/,
+    /\*\*New wording\*\* \(decisions 4 and 5\)/,
+  ]) assert.match(apk, re, `APK under test: ${re}`);
+  // The two texts the New wording point quotes are the app's own: Home's (decision 4) and the
+  // storage-full constant (decision 5).
+  const wording = apk.slice(apk.indexOf('**New wording**'), apk.indexOf('If anything else was merged'));
+  assert.deepStrictEqual(quoted(wording).slice(0, 2),
+    ["Couldn't update your reminders. Please close Plannr completely and open it again.", 'Plannr has run out of storage space.']);
+  assert.ok(read('public/home.html').includes("Couldn't update your reminders. Please close Plannr completely and open it again."));
+  assert.match(read('request-rules.js'), /export const STORAGE_FULL = 'Plannr has run out of storage space\.';/);
+  // The box the owner fills in is still there, with its four rows.
+  for (const row of ['| File | |', '| SHA-256 | |', '| Built from commit | |', '| Signing certificate SHA-256 | |'])
+    assert.ok(section(doc, '## The APK under test').includes(row), `the box keeps ${row}`);
+
+  const build = flat(section(doc, '### Build a fresh APK from main'));
+  assert.match(build, /After pull request #23 is merged/);
+  assert.match(build, /git log --oneline -1 --grep "Merge pull request #23 " # must print the merge of #23/);
+  assert.match(build, /If it prints nothing, #23 is not in your copy of `main` yet: stop and ask/);
+
+  const c10 = flat(section(doc, "## 10. Sending the PDF, and the reminder's Send PDF"));
+  assert.match(c10, /a build from `main` at `0f935ad` or later has everything 10\.1 to 10\.12 need\. 10\.13 checks decision 3 as pull request #23 built it/);
+  assert.match(c10, /so it needs a build from `main` after pull request #23 is merged: the APK under test of this round/);
+  assert.match(c10, /removing that time also takes its notification out of the shade if it still shows, and adding a time leaves every shown reminder where it is/);
+  assert.match(flat(section(doc, '## 4. Airplane mode')), /a saved one also resets the backup reminder: if it shows, it leaves the shade, and the next Home load does not bring it back/);
+  const round = flat(section(doc, "### The owner's phone: the APK under test"));
+  assert.match(round, /The APK under test must be a fresh build from `main` after pull request #23 is merged/);
+  assert.match(round, /and what 10\.13 checks once #23 is merged/);
+  const plan = flat(read('docs/share-and-reminder-pdf-plan.md').split('## 1. ')[0]);
+  assert.match(plan, /a fresh build from `main` right after pull request #23 is merged; 10\.13 needs #23/);
+  for (const old of [/after PR #3 is merged/, /After PR #3 is merged/, /a fresh build from `main` after PR #3/])
+    assert.doesNotMatch(flat(doc), old, `the round's APK is no longer a build after PR #3: ${old}`);
+});

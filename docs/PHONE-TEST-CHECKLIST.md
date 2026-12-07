@@ -29,15 +29,35 @@ the table at the end.
 
 ## The APK under test
 
-The phone round uses a **fresh debug APK built from `main` after PR #3 is merged** ("Build a fresh
-APK from main" below). It will have everything in `plannr-phase3`: the step 1.4 storage move
-(check 9), the fixes from the review of 2026-11-21 (`docs/security-quality-review-2026-11-21.md`),
-and pull requests #4 to #8, merged into `plannr-phase3` on 2026-11-23 (among them the new budget
-wording, F4, checked in C9; `CHANGELOG.md` lists them all). It replaces the step 1.4 RC
-(`53db636`), which was never run on the phone. Built from `main` at `0f935ad` or later, it also has
-**Send to WhatsApp** and **Send by email** (pull request #13) and the reminder's **Send PDF** (pull
-request #22), both merged into `main` on 2026-11-29: check 10 tries them on the phone, after C1,
-inside check 4's part for the phone that holds your real data.
+The phone round uses a **fresh debug APK built from `main` right after pull request #23 is
+merged** ("Build a fresh APK from main" below). It has everything `main` had before #23 (`0f935ad`):
+the step 1.4 storage move (check 9), the fixes from the review of 2026-11-21
+(`docs/security-quality-review-2026-11-21.md`), pull requests #4 to #8 (among them the new budget
+wording, F4, checked in C9), and **Send to WhatsApp** and **Send by email** (pull request #13) and
+the reminder's **Send PDF** (pull request #22), both merged into `main` on 2026-11-29: check 10
+tries them on the phone, after C1, inside check 4's part for the phone that holds your real data.
+It replaces the step 1.4 RC (`53db636`), which was never run on the phone. Its permissions are the
+old example's (below) plus `ACCESS_NETWORK_STATE` (from #13; a normal permission, granted at
+install, for 10.4's offline note).
+
+From pull request #23 (the owner's decisions of 2026-11-29 and 2026-12-06) it also has these
+changes, which change what you see in this round:
+- **Daily report reminders in the notification shade** (decision 3). A reminder whose PDF or Theme
+  changes on Home loses its shown notification. A change keeps the other shown reminders.
+  Deleting a reminder clears only that one; adding a time clears none (each reminder keeps its
+  notification id). Each time Home loads, it schedules every reminder again: the shown daily
+  report reminders leave the shade, and each one's wakeup alarm is set again. Check 10.13 shows
+  all of this.
+- **The backup reminder** goes once a backup (JSON or encrypted) is saved, and does not come back
+  on the next Home load. Before #23 only an encrypted backup counted. A CSV export does not count,
+  and a share sheet closed without saving counts for nothing (10.5, 10.13, C1).
+- **New wording** (decisions 4 and 5). When scheduling the reminders again fails, Home says
+  "Couldn't update your reminders. Please close Plannr completely and open it again." A full
+  storage says "Plannr has run out of storage space." on every platform (A3, "If a restore says
+  the storage is full").
+
+If anything else was merged into `main` after #23 and before you build, the APK has that too:
+`CHANGELOG.md` lists what each merge brought.
 
 Fill in the box for the APK you will use, and use that one file in every step: on the emulator (A3)
 and on the phone (B). Below, `<APK under test>` means that file.
@@ -72,12 +92,15 @@ stop and ask.
 
 ### Build a fresh APK from main
 
-After PR #3 is merged. In PowerShell, in the main folder (`D:\Projects\Plannr`), when `git status`
-says there is nothing to commit:
+After pull request #23 is merged (GitHub shows it as Merged). In PowerShell, in the main folder
+(`D:\Projects\Plannr`), when `git status` says there is nothing to commit. The `--grep` line must
+print the merge of #23 ("Merge pull request #23 from …"). If it prints nothing, #23 is not in
+your copy of `main` yet: stop and ask.
 
 ```powershell
 git switch main
 git pull
+git log --oneline -1 --grep "Merge pull request #23 "   # must print the merge of #23
 git log -1 --format=%h        # write this in "Built from commit"
 npm run android:sync
 cd android; .\gradlew.bat assembleDebug; cd ..
@@ -965,7 +988,10 @@ Turn on airplane mode (Wi-Fi and mobile data off), force-stop Plannr, open it.
 - [ ] Every page opens; no error box, no endless spinner.
 - [ ] Add, edit and delete an entry; restart the app; the changes are kept.
 - [ ] PDF overview export works and the share sheet opens.
-- [ ] JSON and encrypted backup export work.
+- [ ] JSON and encrypted backup export work. With a build from `main` after pull request #23, a
+      saved one also resets the backup reminder: if it shows, it leaves the shade, and the next
+      Home load does not bring it back. A share sheet closed with BACK saves nothing and resets
+      nothing.
 - [ ] A reminder notification still fires (Home → reminder times: add one a few minutes ahead,
       put the app in the background, wait).
 
@@ -1147,7 +1173,10 @@ with which APK, below).
 reminder, come from pull request #22 (`ws4-d-remind-send`), which is built on it. Both were merged
 into `main` on 2026-11-29, with the guard in `MainActivity` that keeps one tap from running twice
 (10.12) and the `ACCESS_NETWORK_STATE` permission the offline note needs (10.4), so a build from
-`main` at `0f935ad` or later has everything these checks need. The plan is
+`main` at `0f935ad` or later has everything 10.1 to 10.12 need. 10.13 checks decision 3 as pull
+request #23 built it (each reminder keeps its notification id, and a Home load clears the shown
+daily report reminders), and the backup reminder after a JSON backup, so it needs a build from
+`main` after pull request #23 is merged: the APK under test of this round. The plan is
 `docs/share-and-reminder-pdf-plan.md`. `scripts/phone-test.ps1` does not run them.
 
 **Which device, with which APK.** An APK built from a branch (`ws2-c-share`, `ws4-d-remind-send`
@@ -1204,8 +1233,10 @@ Set up first, on Home:
    reminders**, a reminder can come a few minutes late until you allow it.
 
 For each reminder check, **Remove** the time that has fired and add a new one the same way (a new
-reminder starts as Whole overview and Light, so pick Pie chart and Dark again). Below, `<today>`
-is the phone's date as YYYY-MM-DD.
+reminder starts as Whole overview and Light, so pick Pie chart and Dark again). With the APK under
+test of this round (a build from `main` after pull request #23), removing that time also takes its
+notification out of the shade if it still shows, and adding a time leaves every shown reminder
+where it is. Below, `<today>` is the phone's date as YYYY-MM-DD.
 
 - [ ] **10.1. Send to WhatsApp.** Overview, with the PDF choice on Whole overview → **Send to
       WhatsApp** → **Light**. In WhatsApp's chat picker pick only its **Message yourself** chat
@@ -1454,13 +1485,13 @@ it.
 Checks 2, 3, 6, 9, C7, C8 and C11 need test data: on a phone that holds your real data they cannot
 run without uninstalling or restoring, so run them on another device or the emulator (after D),
 never here. Check 0, C1 to C6, C9, C10, check 4 (its part for the phone that holds your real data,
-after C1) and S run on this phone. The APK under test must be a fresh build from `main` after PR #3,
-not the old example (`24d1d92`) at the top. Check 10 is part of this round: `main` has what it
-checks since pull requests #13 and #22 were merged on 2026-11-29 (`0f935ad`), so a build from
-`main` at that commit or later has it all. On this phone it runs after C1, inside check 4's part for the phone that
-holds your real data, and only with the APK under test (check 10, Which device, with which APK). Its
-emulator run goes before A3 or after D, never between them. Its results go in its own table below
-(Check 10).
+after C1) and S run on this phone. The APK under test must be a fresh build from `main` after pull
+request #23 is merged, not the old example (`24d1d92`) at the top. Check 10 is part of this round:
+`main` has what 10.1 to 10.12 check since pull requests #13 and #22 were merged on 2026-11-29
+(`0f935ad`), and what 10.13 checks once #23 is merged. On this phone it runs after C1, inside
+check 4's part for the phone that holds your real data, and only with the APK under test (check
+10, Which device, with which APK). Its emulator run goes before A3 or after D, never between them.
+Its results go in its own table below (Check 10).
 
 APK under test (copy it from the box at the top). File: . SHA-256: . Built from commit: .
 Signing certificate SHA-256: .
