@@ -27,6 +27,207 @@ cd android && ./gradlew assembleDebug     # -> android/app/build/outputs/apk/deb
 Write the result of each check (pass/fail, numbers, phone model, Android and WebView version) in
 the table at the end.
 
+## The round in about 30-minute parts
+
+The owner's whole round for the APK under test (a debug build from `main` right after pull
+request #23 is merged), from the box in The APK under test to the Results, in parts of about 30
+minutes: 17 parts, about 9 hours in all. Spread them over several days if you like, but keep the
+rules below. Each part names its steps by this checklist's own sections and numbers: do each step
+as its section says. A part takes longer if a step has to be done again. Each step says where it
+is done:
+
+- **PHONE**: your phone, which holds your real data. By hand, or with `adb -d` where the checklist
+  says so.
+- **EMULATOR, test data**: `emulator-5554`, with test data only.
+- **EMULATOR, your data**: `emulator-5554` from A3 until D, while it holds a copy of your data.
+  Only A3 and D use it then.
+- **LAPTOP**: no device. PowerShell, Android Studio or a text editor on the laptop.
+
+The rules the parts keep (each comes from the section named in brackets):
+- A3, the rehearsal of B included, runs only on the emulator.
+- Check 10's emulator run goes before A3 or after D, never between them (check 10, Which device,
+  with which APK). Here it is Parts 2 and 3, before A1.
+- B is `adb -d install -r <APK under test>` and nothing else (B).
+- From A1 until C1 passes (Parts 4 to 8), change nothing in Plannr on the phone (Rules for this
+  round). Do these parts on one day if you can. If you have to change something, start again at
+  Part 4.
+- From A3 until D (Parts 5 to 13), start the emulator only with `-no-snapshot-save`, and run no
+  test check on it (A3, Rules for this round).
+- Check 10 runs on the phone only after C1, inside check 4's part for the phone that holds your
+  real data (check 10, Which device, with which APK): Parts 10 to 12.
+- The test-data checks (2, 3, 6, 9, C7, C8 and C11) never run on the phone while it holds your
+  real data. Here they are Parts 14 to 17, on the emulator after D.
+- Each comparison line refuses an export made more than 30 minutes before it (After each restore:
+  compare the files): compare each export in the part that makes it.
+- Write each result in the Results as you go. Part 17 checks that every row has one.
+- Not in this round: check 7 (skipped: Plannr keeps the INTERNET permission, decision of
+  2026-11-15), The debug to release switch round, and moving your real data (check 9, its second
+  half: only after check 9 passes with test data and you say OK). Check 5 is C1 here (Running these
+  on an emulator), and checks 1 and 8 are not in this round's results table.
+
+**A risk in A3: an amount over Plannr's limits.** The APK under test refuses a JSON backup with an
+amount over the limits of Q10 (`docs/security-quality-review-2026-11-21.md`): one entry (cash in,
+cash out, a contractor payment) at most ₹1,00,00,000 (₹1 crore), and a total (the budget, a loan,
+the contract's amounts, an allowance's cap and rate) at most ₹10,00,00,00,000 (₹1,000 crore). The
+phone's build (`9d7fd97`, What the phone has now) is from before these limits (2026-11-26), so
+your data may hold such an amount, for example a typo. Then A3 step 4 answers "This backup was not
+imported:" and names each such amount, in place of Restored ✓. That is a stop (A4): do not correct
+the file to get past it, do not go to B, keep both backups, and ask. Only A3 step 4 can show it:
+the encrypted restore (A3 step 8) and the phone's own build (A3 step 14) do not check these limits.
+
+### Part 1. The APK, and what the phone has now (about 30 minutes)
+
+1. **LAPTOP**: Build a fresh APK from main, only after #23 is merged. If its `--grep` line prints
+   nothing, stop and ask.
+2. **LAPTOP**: Check the APK on the laptop, and fill in the box in The APK under test.
+3. **PHONE**, by hand: Connect the phone, steps 1 and 2 (USB debugging; `adb devices` on the
+   laptop lists the phone).
+4. **PHONE**, `adb -d`, read only: What the phone has now, its `dumpsys`, `pm path` and `pull`
+   lines.
+5. **LAPTOP**: What the phone has now, its hash and `apksigner` lines. Fill in the Results row for
+   what was installed before. Another build or another certificate: stop and ask.
+6. **PHONE**, `adb -d`, read only: 0. Phone details.
+
+### Part 2. Check 10 on the emulator, first half (about 30 minutes)
+
+Before A1, so that no test check runs on the emulator between A3 and D. Write each result in the
+Check 10 table, with the emulator as the device.
+
+1. **EMULATOR, test data**: install the APK under test with
+   `adb -s emulator-5554 install -r <APK under test>` (Running these on an emulator, step 4). If
+   Plannr there has no test data, add a few entries.
+2. **EMULATOR, test data**: check 10, Set up first, steps 1 and 2.
+3. **EMULATOR, test data**: 10.3, 10.5, 10.6, 10.7 and 10.8. Where they say WhatsApp, the emulator
+   opens the share sheet instead: pick nothing in it, and close it with BACK.
+
+### Part 3. Check 10 on the emulator, second half (about 35 minutes)
+
+1. **EMULATOR, test data**: 10.9, 10.10 and 10.12.
+2. **EMULATOR, test data**: 10.13, steps (a) to (d). Step (e) does not run there: 10.13 says why.
+3. **EMULATOR, test data**: check 10's Afterwards.
+
+### Part 4. A1: both backups on the phone, and the figures (about 30 minutes)
+
+From here until C1 passes (Part 8), change nothing in Plannr on the phone.
+
+1. **PHONE**, by hand: A1, steps 1 to 5. Save both files in Download through the share sheet, as
+   A1 says.
+
+### Part 5. A2, and A3 up to the JSON restore (about 35 minutes)
+
+1. **PHONE**, `adb -d`, read only: A2, its `ls` and `pull` lines (by cable).
+2. **LAPTOP**: A2, the checks of both files.
+3. **EMULATOR, your data**: A3 steps 1 to 5, after you start the emulator with `-no-snapshot-save`
+   (A3's first paragraph). Step 4 is where the risk above can show.
+
+### Part 6. A3: the files after the JSON restore, and the encrypted restore (about 30 minutes)
+
+1. **EMULATOR, your data**: A3 step 6, the export and its copy (After each restore: compare the
+   files, steps 1 and 2).
+2. **LAPTOP**: A3 step 6, the comparison line After the JSON restore.
+3. **EMULATOR, your data**: A3 steps 7 to 9, and A3 step 10's export and copy.
+4. **LAPTOP**: A3 step 10, the comparison line After the encrypted restore.
+
+### Part 7. A3: the rehearsal of B, and A4 (about 30 minutes)
+
+1. **LAPTOP**: A3 step 11, the hash of `phone-current.apk`.
+2. **PHONE**, `adb -d`, read only, only if A3 step 11 finds the file missing: the `pm path` and
+   `pull` lines of What the phone has now.
+3. **EMULATOR, your data**: A3 steps 12 to 16 (step 13 installs the phone's own APK, step 15 the
+   APK under test over it), and A3 step 17's export and copy.
+4. **LAPTOP**: A3 step 17, the comparison line After the rehearsal of B.
+5. **LAPTOP**: A4. Go to B only if A4 says go. Otherwise stop, keep everything as it is, and ask.
+
+### Part 8. B and C1 (about 30 minutes)
+
+1. **PHONE**, `adb -d`: B, `adb -d install -r <APK under test>`, and nothing else. Anything other
+   than `Success`: stop, as B says.
+2. **PHONE**, by hand and `adb -d`: C1, the figures from A1 step 5, the `dumpsys` line, the JSON
+   backup saved in Download, and the `ls` and `pull` lines.
+3. **LAPTOP**: C1, the comparison line. If C1 fails, stop: C1 says what not to do.
+
+### Part 9. C2 to C6, C9, C10 and S on the phone (about 30 minutes)
+
+C7, C8 and C11 need test backups: they are in Part 14, on the emulator.
+
+1. **PHONE**, by hand: C2, C3, C4, C5, C9 and C10. C9 and C10 only look.
+2. **PHONE**, `adb -d`, read only: C6.
+3. **PHONE**, with the script from the laptop: S, with
+   `scripts\phone-test.ps1 -AllowExisting -Serial <the phone's serial>`. It also times the PDF for
+   C3. It force-stops Plannr, so wait a minute after your last change first (C3 says what else it
+   changes).
+
+### Part 10. Check 4 on the phone, with 10.1, 10.2 and 10.4 (about 35 minutes)
+
+Only after C1 passed. This is check 4's part for the phone that holds your real data, with check 10
+inside it.
+
+1. **PHONE**, by hand: write down what Home shows under Sending PDFs and Daily report reminders
+   (check 10, Where to run them, its last point). You put it back in Part 12.
+2. **PHONE**, by hand: check 10, Set up first, step 1 (Sending PDFs).
+3. **PHONE**, by hand: 10.1 and 10.2. Never tap Send. In WhatsApp, pick only Message yourself.
+4. **PHONE**, by hand: check 4, with its points for the phone that holds your real data, and 10.4
+   while airplane mode is on. Turn airplane mode off at the end.
+
+### Part 11. Check 10 on the phone: the reminders, first half (about 30 minutes)
+
+10.3 ran on the emulator (Part 2), and 10.11 is not a device check.
+
+1. **PHONE**, by hand: check 10, Set up first, step 2 (a time 3 minutes ahead).
+2. **PHONE**, by hand: 10.5, 10.6, 10.7, 10.8 and 10.12. Turn Don't keep activities off again
+   after 10.12.
+
+### Part 12. Check 10 on the phone: the reminders, second half (about 35 minutes)
+
+1. **PHONE**, by hand: 10.9 (it restarts the phone) and 10.10.
+2. **PHONE**, by hand: 10.13, only if 10.13 itself allows it on your phone (the permission step,
+   and at most 5 reminders with its 3). Step (e) is skipped there. If it does not run, write
+   emulator only, Part 3.
+3. **PHONE**, by hand: check 10's Afterwards, and put back what you wrote down in Part 10.
+
+### Part 13. D: clear your data from the emulator (about 25 minutes)
+
+Only once C1 passed. After it, the emulator holds no data of yours.
+
+1. **EMULATOR, your data**: D step 1 (`pm clear`, the `rm` lines and `bmgr`).
+2. **LAPTOP**: D step 2.
+3. **PHONE**, by hand: D step 3, with the phone's Files app (and Google Drive and its Trash, if you
+   used it).
+4. **EMULATOR, your data**: D step 4 (Quick Boot), only if it applies to you.
+
+### Part 14. Test backups on the emulator: check 3, C7, C8 and C11 (about 35 minutes)
+
+1. **EMULATOR, test data**: if D step 4 wiped the emulator, install the APK under test again
+   (Running these on an emulator, step 4). Then add check 3's test data (its set-up).
+2. **EMULATOR, test data**: check 3, and C7 with it (a good test encrypted backup restores and
+   writes a safety snapshot).
+3. **EMULATOR, test data**: copy a test JSON backup to the laptop, as After each restore: compare
+   the files, step 2, does. Keep it in a folder of its own, not in `D:\Backups\plannr\`.
+4. **LAPTOP**: the edited copies of that file for C8 and C11, in a text editor.
+5. **EMULATOR, test data**: C8 and C11, each with its edited copy (pushed to Download as A3 step 2
+   does).
+
+### Part 15. Check 2 and check 6 on the emulator (about 30 minutes)
+
+1. **EMULATOR, test data**: check 2, the meter, and the real limit with the probe (from
+   `chrome://inspect` on the laptop).
+2. **EMULATOR, test data**: check 6, with Android's local transport. It uninstalls Plannr on the
+   emulator and installs it again.
+
+### Part 16. Check 9 on the emulator: the move (about 30 minutes)
+
+1. **EMULATOR, test data**: check 9, steps 1 and 2 (the previous version with test data, the APK
+   under test over it, then the move).
+2. **EMULATOR, test data**: check 9, its first four points: the section's text, the totals, the
+   meter and check 1's files, and `phone-test.ps1 -Serial emulator-5554 -AllowExisting` (check S).
+
+### Part 17. Check 9 on the emulator: the rest, and the Results (about 30 minutes)
+
+1. **EMULATOR, test data**: check 9, its other points: an entry after Plannr is swiped away, Move
+   data back (then move again), Delete the old copy, and Plannr closed during a move.
+2. **LAPTOP**: the Results. Every row of The owner's phone: the APK under test and of Check 10 has
+   a result, or says why it did not run.
+
 ## The APK under test
 
 The phone round uses a **fresh debug APK built from `main` right after pull request #23 is

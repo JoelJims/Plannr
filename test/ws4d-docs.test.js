@@ -644,3 +644,159 @@ test('Phone checklist 10.13: steps (a) to (e) for the build after #23, not run y
   assert.match(docs, /\*\*A device check for decision 3 and the backup reminder\*\*: the phone checklist's check 10\.13 shows two reminders, then \(a\) changes another reminder's Theme, \(b\) removes the first, \(c\) adds an earlier time, \(d\) loads Home again and \(e\) saves a JSON backup on the device, and says which notifications should still be in the shade after each step\. Not run yet on a real phone\./);
   assert.doesNotMatch(docs, /removes a later time and loads Home again/, 'CHANGELOG: the old 10.13 steps are gone');
 });
+
+// The owner's whole round for the next APK (a debug build from `main` right after #23 is merged),
+// from the APK box to the Results, in parts of about 30 minutes. Every step says where it is done:
+// on the PHONE (by hand, or `adb -d`), on the EMULATOR (test data only; or, from A3 until D, the
+// copy of the owner's data) or on the LAPTOP. The parts keep the checklist's own order: A3 and the
+// rehearsal of B only on the emulator; check 10's emulator run before A3 or after D, never between;
+// B is only `adb -d install -r`; check 10 on the phone after C1; the test-data checks only on the
+// emulator after D; check 7 skipped; the debug to release switch not in this round. And the risk
+// that A3 refuses a real JSON backup with an amount over the Q10 limits is written down.
+test('Phone checklist: the round in about 30-minute parts, each step on the phone, the emulator or the laptop, in the checklist order', () => {
+  const doc = read('docs/PHONE-TEST-CHECKLIST.md');
+  const HEAD = '## The round in about 30-minute parts';
+  const raw = section(doc, HEAD);
+  assert.ok(doc.indexOf(HEAD) < doc.indexOf('## The APK under test'), 'the parts come before The APK under test');
+  for (const l of raw.split(/\r?\n/)) assert.ok(l.length <= 100, `wrapped at 100: ${l}`);
+  const intro = flat(raw.slice(0, raw.indexOf('### Part 1.')));
+
+  // Each numbered step starts with where it is done. A step goes on over the lines indented by 3.
+  const TAG = /^\d+\. \*\*(PHONE|EMULATOR, test data|EMULATOR, your data|LAPTOP)\*\*/;
+  const itemsOf = (text) => {
+    const out = []; let cur = null;
+    for (const l of text.split(/\r?\n/)) {
+      if (/^\d+\. /.test(l)) { cur = [l]; out.push(cur); } else if (cur && /^ {3}\S/.test(l)) cur.push(l); else cur = null;
+    }
+    return out.map((c) => flat(c.join(' ')));
+  };
+  const parts = raw.split(/\r?\n(?=### Part )/).slice(1).map((p) => {
+    const first = p.split(/\r?\n/)[0];
+    const m = /^### Part (\d+)\. (.+) \(about (\d+) minutes\)$/.exec(first);
+    assert.ok(m, `a part heading with its time: ${first}`);
+    return { n: Number(m[1]), minutes: Number(m[3]), items: itemsOf(p) };
+  });
+  assert.ok(parts.length >= 10, `${parts.length} parts`);
+  assert.deepStrictEqual(parts.map((p) => p.n), parts.map((_, i) => i + 1), 'the parts are numbered 1, 2, 3, …');
+  const total = parts.reduce((s, p) => s + p.minutes, 0);
+  assert.ok(intro.includes(`${parts.length} parts, about ${Math.round(total / 60)} hours in all`), `the intro says ${parts.length} parts, about ${Math.round(total / 60)} hours`);
+  for (const p of parts) {
+    assert.ok(p.minutes >= 25 && p.minutes <= 35, `Part ${p.n} is about 30 minutes (${p.minutes})`);
+    assert.ok(p.items.length > 0, `Part ${p.n} has steps`);
+    for (const it of p.items) {
+      const tag = TAG.exec(it);
+      assert.ok(tag, `Part ${p.n}: every step says where it is done: ${it.slice(0, 70)}`);
+      const adb = [...it.matchAll(/\badb ([\w-]+)/g)].map((x) => x[1]);
+      if (tag[1] === 'PHONE') {
+        assert.ok(!it.includes('emulator-5554'), `Part ${p.n}: a phone step names no emulator: ${it.slice(0, 70)}`);
+        for (const a of adb) assert.ok(a === '-d' || a === 'devices', `Part ${p.n}: a phone step uses adb -d only: ${it.slice(0, 70)}`);
+      } else if (tag[1] === 'LAPTOP') {
+        assert.deepStrictEqual(adb, [], `Part ${p.n}: a laptop step runs no adb command: ${it.slice(0, 70)}`);
+      } else {
+        for (const a of adb) assert.strictEqual(a, '-s', `Part ${p.n}: an emulator step uses adb -s emulator-5554 only: ${it.slice(0, 70)}`);
+        if (adb.length) assert.match(it, /adb -s emulator-5554 /);
+      }
+    }
+  }
+  // The steps, by what they do first (the words right after "where:").
+  const steps = parts.flatMap((p) => p.items.map((it) => ({ n: p.n, tag: TAG.exec(it)[1], it, what: it.slice(it.indexOf(': ') + 2) })));
+  const where = (re) => steps.filter((s) => re.test(s.it));
+  const partOf = (re) => { const w = steps.filter((s) => re.test(s.what)); assert.ok(w.length, `a step does ${re}`); return w[0].n; };
+  const a1 = partOf(/^A1, steps 1 to 5\b/);
+  const a2 = partOf(/^A2,/);
+  const a3 = partOf(/^A3 steps? /);
+  const a4 = partOf(/^A4\b/);
+  const c1 = partOf(/^C1,/);
+  const d = partOf(/^D step 1\b/);
+  // B: one step, on the phone, `adb -d install -r` and nothing else.
+  const b = where(/\binstall\b/).filter((s) => s.tag === 'PHONE');
+  assert.strictEqual(b.length, 1, 'one step installs on the phone');
+  assert.match(b[0].what, /^B, `adb -d install -r <APK under test>`, and nothing else\./);
+  assert.strictEqual(b[0].it.match(/\binstall\b/g).length, 1, 'the B step has one install');
+  assert.ok(a1 < a2 && a2 <= a3 && a3 <= a4 && a4 <= b[0].n && b[0].n <= c1 && c1 < d, `A1 ${a1}, A2 ${a2}, A3 ${a3}, A4 ${a4}, B ${b[0].n}, C1 ${c1}, D ${d}`);
+  // The copy of the owner's data is on the emulator only from A3 until D, and no test check runs
+  // on the emulator then.
+  for (const s of steps) {
+    if (s.tag === 'EMULATOR, your data') assert.ok(s.n >= a3 && s.n <= d, `the copy of your data only from A3 until D: Part ${s.n}`);
+    if (s.tag === 'EMULATOR, test data') assert.ok(s.n < a3 || s.n > d, `no test check on the emulator from A3 until D: Part ${s.n}`);
+  }
+  // A3, the rehearsal of B (steps 11 to 17) included: steps 1 to 17, only on the emulator (its
+  // hash and comparison lines on the laptop).
+  const a3Steps = new Set();
+  for (const s of steps.filter((x) => /^A3 steps? /.test(x.what))) {
+    assert.ok(s.tag === 'EMULATOR, your data' || s.tag === 'LAPTOP', `A3 on the emulator: ${s.it.slice(0, 70)}`);
+    for (const m of s.what.matchAll(/A3 steps? (\d+)(?: to (\d+))?/g)) for (let i = Number(m[1]); i <= Number(m[2] || m[1]); i++) a3Steps.add(i);
+  }
+  assert.deepStrictEqual([...a3Steps].sort((x, y) => x - y), Array.from({ length: 17 }, (_, i) => i + 1), 'A3 steps 1 to 17');
+  // The intro's rules name the parts that keep them.
+  for (const re of [
+    /- \*\*PHONE\*\*: your phone, which holds your real data\. By hand, or with `adb -d` where the checklist says so\./,
+    /- \*\*EMULATOR, test data\*\*: `emulator-5554`, with test data only\./,
+    /- \*\*EMULATOR, your data\*\*: `emulator-5554` from A3 until D, while it holds a copy of your data\./,
+    /- \*\*LAPTOP\*\*: no device\./,
+    /A3, the rehearsal of B included, runs only on the emulator\./,
+    /Check 10's emulator run goes before A3 or after D, never between them/,
+    /B is `adb -d install -r <APK under test>` and nothing else/,
+    /Not in this round: check 7 \(skipped/,
+    /The debug to release switch round/,
+  ]) assert.match(intro, re, `the intro: ${re}`);
+  assert.ok(intro.includes(`From A1 until C1 passes (Parts ${a1} to ${c1}), change nothing in Plannr on the phone`), 'the A1-to-C1 rule names its parts');
+  assert.ok(intro.includes(`From A3 until D (Parts ${a3} to ${d}), start the emulator only with \`-no-snapshot-save\``), 'the A3-to-D rule names its parts');
+  for (const s of steps) assert.doesNotMatch(s.it, /\bcheck 7\b|switch round|Moving your real data/, `not in this round: Part ${s.n}`);
+  // Check 10: its emulator run before A3 or after D; on the phone after C1 (inside check 4's part)
+  // and before D. 10.1, 10.2 and 10.4 only on the phone, 10.3 only on the emulator.
+  for (const c of ['10.1', '10.2', '10.4', '10.3', '10.5', '10.6', '10.7', '10.8', '10.9', '10.10', '10.12', '10.13']) {
+    const w = where(new RegExp(`\\b${c.replace('.', '\\.')}\\b`));
+    const tags = [...new Set(w.map((s) => s.tag))].sort();
+    const want = ['10.1', '10.2', '10.4'].includes(c) ? ['PHONE'] : c === '10.3' ? ['EMULATOR, test data'] : ['EMULATOR, test data', 'PHONE'];
+    assert.deepStrictEqual(tags, want, `${c} runs on: ${want.join(' and ')}`);
+    for (const s of w) if (s.tag === 'PHONE') assert.ok(s.n > c1 && s.n < d, `${c} on the phone after C1 and before D: Part ${s.n}`);
+  }
+  assert.match(flat(raw), /10\.11 is not a device check/);
+  assert.match(where(/^\d+\. \*\*PHONE\*\*[^:]*: 10\.13,/)[0]?.it || '', /10\.13, only if 10\.13 itself allows it on your phone.*Step \(e\) is skipped there/);
+  // The phone checks after C1, before D.
+  for (const re of [/\bC2\b/, /\bC3\b/, /\bC4\b/, /\bC5\b/, /\bC6\b/, /\bC9\b/, /\bC10\b/, /^S, with /, /\bcheck 4\b/]) {
+    const w = steps.filter((s) => re.test(s.it) || re.test(s.what));
+    assert.ok(w.length, `a step runs ${re}`);
+    for (const s of w) assert.ok(s.tag === 'PHONE' && s.n > c1 && s.n < d, `${re} on the phone after C1 and before D: Part ${s.n}`);
+  }
+  // The test-data checks, only on the emulator after D.
+  for (const re of [/\bcheck 2\b/, /\bcheck 3\b/, /\bcheck 6\b/, /\bcheck 9\b/, /\bC7\b/, /\bC8\b/, /\bC11\b/]) {
+    const w = where(re);
+    assert.ok(w.length, `a step runs ${re}`);
+    for (const s of w) assert.ok(s.n > d && (s.tag === 'EMULATOR, test data' || s.tag === 'LAPTOP'), `${re} on the emulator with test data, after D: Part ${s.n}`);
+  }
+  // Everything else in the round has a step, and the sections the parts name exist.
+  for (const name of ['Build a fresh APK from main', 'Check the APK on the laptop', 'Connect the phone',
+    'What the phone has now', '0. Phone details', 'D step 2', 'D step 3', 'D step 4', 'the Results'])
+    assert.ok(steps.some((s) => s.it.includes(name)), `a step does ${name}`);
+  for (const h of ['Build a fresh APK from main', 'Check the APK on the laptop', 'Connect the phone',
+    'What the phone has now', 'Rules for this round', 'After each restore: compare the files',
+    'The debug to release switch round', 'Running these on an emulator', '0. Phone details', 'Results'])
+    assert.match(doc, new RegExp(`^#{2,5} ${h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'm'), `the checklist has a section ${h}`);
+  // Nothing is ever sent: no step asks to tap Send, and the only picks are none, or Message yourself.
+  const all = flat(raw);
+  assert.doesNotMatch(all.replace(/[Nn]ever tap Send/g, ''), /tap Send/);
+  assert.doesNotMatch(all, /\bpick (?!only Message yourself|nothing)/);
+  // The risk: A3 step 4 refuses a JSON backup with an amount over the Q10 limits.
+  for (const re of [
+    /\*\*A risk in A3: an amount over Plannr's limits\.\*\*/,
+    /one entry \(cash in, cash out, a contractor payment\) at most ₹1,00,00,000 \(₹1 crore\)/,
+    /a total \(the budget, a loan, the contract's amounts, an allowance's cap and rate\) at most ₹10,00,00,00,000 \(₹1,000 crore\)/,
+    /A3 step 4 answers "This backup was not imported:"/,
+    /That is a stop \(A4\): do not correct the file to get past it, do not go to B, keep both backups, and ask\./,
+  ]) assert.match(intro, re, `the A3 risk: ${re}`);
+  assert.deepStrictEqual(quoted(raw), ['This backup was not imported:'], 'the one quoted text');
+  assert.ok(read('backup-format.js').includes('`This backup was not imported: ${'), "the refusal text is the app's own");
+  const parsers = read('core/parsers.js');
+  assert.match(parsers, /export const MAX_AMOUNT_PAISE = 1000000000;/, '₹1,00,00,000 in paise');
+  assert.match(parsers, /export const MAX_TOTAL_PAISE = 1000000000000;/, '₹10,00,00,00,000 in paise');
+  // Only the JSON import checks them: the encrypted restore replaces the whole database.
+  const routes = read('core/routes/backup.js');
+  const jsonImport = routes.slice(routes.indexOf("app.post('/api/backup/import',"), routes.indexOf("app.get('/api/backup/size-note'"));
+  assert.match(jsonImport, /check\(req\.body\)/);
+  assert.doesNotMatch(routes.slice(routes.indexOf("app.post('/api/backup/import-encrypted'")), /\bcheck\(/);
+  // The CHANGELOG's Docs entry.
+  const log = flat(section(section(read('CHANGELOG.md'), '## Not merged yet'), '### Docs'));
+  assert.match(log, /\*\*The round in about 30-minute parts\*\*: the phone checklist splits the owner's round for the APK after #23/);
+});

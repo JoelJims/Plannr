@@ -155,6 +155,11 @@ released.
   shows two reminders, then (a) changes another reminder's Theme, (b) removes the first, (c) adds
   an earlier time, (d) loads Home again and (e) saves a JSON backup on the device, and says which
   notifications should still be in the shade after each step. Not run yet on a real phone.
+- **The round in about 30-minute parts**: the phone checklist splits the owner's round for the APK
+  after #23 into 17 parts of about 30 minutes, from the APK box to the Results. Each step says
+  where it is done: on the phone, on the emulator (test data, or the copy of your data from A3
+  until D) or on the laptop. The parts keep the checklist's order rules, and a note warns that A3
+  step 4 may refuse a real JSON backup with an amount over the Q10 limits.
 
 ### Tests
 - `test/notifications.test.js` (which ids are removed for a change, a removal and an added time;
