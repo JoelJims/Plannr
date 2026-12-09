@@ -138,8 +138,12 @@ released.
   what is still to come and keeps a shown notification, and a Home load schedules only the
   reminders that still exist.
 - **When the plugin's stored records cannot be read** (`getPending()` fails), the ids are positions
-  in the time-sorted list, as before 2026-12-06. Then removing a time also removes the later
-  reminders' notifications, and adding an earlier time does too.
+  in the time-sorted list, as before 2026-12-06. Then any change on Home but a time added at the end
+  removes every daily report reminder's notification from the shade (101–105), the unchanged ones
+  too. Why not only the ids by position: after a delete the ids are no longer in time order, so
+  positions could remove an unchanged reminder's notification and leave the changed or deleted
+  one's, whose Send PDF would make the old PDF (found in the review of #23 on 2026-12-07). Chosen
+  in the build, for the owner to confirm in #23.
 - **An encrypted restore brings back the file's own backup times.** An encrypted backup is the
   whole database, so restoring an older one brings back its `last_backup_at` and
   `last_encrypted_export_at`. The backup reminder then counts from that file's last backup, and
@@ -192,13 +196,15 @@ released.
   that deleting the first, middle or last reminder removes only its own notification and every
   other reminder keeps its id, that an added time (an earlier one too) removes nothing, that the
   ids stay the same across Home loads, and that the ids are positions when the stored records
-  cannot be read. `test/backup-reminder.test.js` (both passes) checks the JSON and encrypted kinds,
-  the later of the two times, the refused kind, that `last_backup_at` is never in a JSON backup or
-  set by a JSON restore, that a JSON restore still writes the file's `last_encrypted_export_at` and
-  the reminder counts from it (the known limitation above), and the storage move's
-  encrypted-backup rule; `npm run test:backup-shade` checks
-  a JSON backup and an encrypted backup each reset the reminder on the next Home load, and that a
-  failed save and the CSV exports record nothing.
+  cannot be read; `test/notifications.test.js` also checks that a change then removes every daily
+  report reminder's notification, so a changed or deleted reminder's never stays, also after a
+  delete moved the ids out of time order. `test/backup-reminder.test.js` (both passes) checks the
+  JSON and encrypted kinds, the later of the two times, the refused kind, that `last_backup_at` is
+  never in a JSON backup or set by a JSON restore, that a JSON restore still writes the file's
+  `last_encrypted_export_at` and the reminder counts from it (the known limitation above), and the
+  storage move's encrypted-backup rule; `npm run test:backup-shade` checks a JSON backup and an
+  encrypted backup each reset the reminder on the next Home load, and that a failed save and the
+  CSV exports record nothing.
 
 ## Merged into `main` — the reminder's Send PDF (branch `ws4-d-remind-send`, pull request #22)
 

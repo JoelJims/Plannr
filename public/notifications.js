@@ -344,16 +344,18 @@ async function removeShown(ids) {
 // other reminder keeps its notification: it is not removed here, and scheduling the reminders again
 // afterwards leaves it alone too (keptShowing, which also says when it does not), until the next Home
 // load schedules every reminder again. The ids of `before` come from the stored records (they still
-// hold `before`: nothing is scheduled again yet). If the records cannot be read, the ids are positions,
-// as before this change (the fallback): a slot is stale when its reminder changed or the list no
-// longer reaches it, so a removed time makes every later slot stale, and an earlier time added too.
+// hold `before`: nothing is scheduled again yet). If the records cannot be read (the fallback), no
+// reminder's id is known: once a delete or an added time has moved the ids out of time order,
+// positions would name an unchanged reminder's notification and miss the changed one, whose Send PDF
+// would then make the old PDF (review of #23, 2026-12-07). So every daily report reminder's
+// notification is removed (101-105): none that no longer fits can stay.
 async function staleReminderIds(before, after) {
   const b = before.map(toReminder);
   const a = after.map(toReminder);
   const byPosition = SLOT_IDS.filter((id, i) => i < b.length && !(i < a.length && sameReminder(b[i], a[i])));
   if (!byPosition.length) return []; // the same list, or only times added at the end: nothing to read
   const records = await storedDaily();
-  if (!records) return byPosition;
+  if (!records) return [...SLOT_IDS];
   const ids = idsFor(b, records);
   return ids.filter((id, i) => !a.some((r) => sameReminder(r, b[i])));
 }

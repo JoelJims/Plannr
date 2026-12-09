@@ -1591,7 +1591,8 @@ where it is. Below, `<today>` is the phone's date as YYYY-MM-DD.
       (the plugin cannot set an alarm again without removing the notification); when Plannr cannot
       read the shade or its stored reminders, a change schedules every reminder again, which
       removes them all; and when it cannot read the stored reminders, the ids are positions, as
-      before #23, so (b) and (c) remove the 4-minute one too. Nothing on screen says so.
+      before #23, and each of (a) to (c) removes every daily reminder's notification, the 4-minute
+      one too. Nothing on screen says so.
       Afterwards: **Remove** the test times still listed (the 4-minute, the 30-minute and the
       earlier one), still a minute away from any reminder's minute, and check that your own
       reminders are as you wrote them down. If one is not, set it back.

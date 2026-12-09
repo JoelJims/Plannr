@@ -453,6 +453,9 @@ test('Decisions of 2026-12-06: their known limitations are logged, and the choic
     /until you tap it or swipe it away, or until a new reminder takes its id/,
     /`cancel\(\)` only stops what is still to come and keeps a shown notification, and a Home load schedules only the reminders that still exist/,
     /\*\*When the plugin's stored records cannot be read\*\* \(`getPending\(\)` fails\), the ids are positions in the time-sorted list, as before 2026-12-06/,
+    // Added on 2026-12-07 (review of #23): with no records, a change removes every daily notification.
+    /Then any change on Home but a time added at the end removes every daily report reminder's notification from the shade \(101–105\), the unchanged ones too\./,
+    /after a delete the ids are no longer in time order, so positions could remove an unchanged reminder's notification and leave the changed or deleted one's, whose Send PDF would make the old PDF/,
     /\*\*An encrypted restore brings back the file's own backup times\.\*\*.*`last_backup_at` and `last_encrypted_export_at`/,
     /A JSON restore leaves `last_backup_at` as it is/,
   ]) assert.match(known, re, `CHANGELOG Known limitations: ${re}`);
@@ -465,6 +468,7 @@ test('Decisions of 2026-12-06: their known limitations are logged, and the choic
   const n = read('public/notifications.js');
   assert.match(n, /async function removeShown\(ids\) \{[\s\S]*?catch \{ return \[\]; \}/, 'a refused removal is caught and removes nothing');
   assert.match(n, /if \(!records\) return reminders\.map\(\(_, i\) => SLOT_IDS\[i\]\);/, 'no records: ids by position');
+  assert.match(n, /if \(!records\) return \[\.\.\.SLOT_IDS\];/, 'no records: a change removes every daily notification');
   // The tracked file at the root: public/backup-format.js is a git-ignored copy that exists only
   // after `npm run sync:public-modules`.
   assert.match(read('backup-format.js'), /export const DEVICE_SETTINGS_KEYS = \['last_backup_at'\];/);
@@ -472,6 +476,7 @@ test('Decisions of 2026-12-06: their known limitations are logged, and the choic
   const order = section(read('docs/share-and-reminder-pdf-plan.md'), '## 10. ');
   const decided = flat(order.slice(order.indexOf('Decided:'), order.indexOf('Decided in the build (2026-11-28)')));
   assert.match(decided, /Known limitation: if the plugin refuses that removal, the notification stays until it is tapped or swiped away, or until a new reminder takes its id/);
+  assert.match(decided, /If the records cannot be read, the ids are positions, as before \(`idsFor` in `public\/notifications\.js`\), and a change removes every daily report reminder's notification, as after a delete the ids may no longer be in time order/);
   assert.match(decided, /Chosen in the build, for the owner to confirm in pull request #23: the Ledger List import's safety backup and the storage move's backup count; a JSON restore never writes `last_backup_at`/);
   for (const q of quoted(order)) assert.ok(CODE.includes(q), `plan section 10: "${q}" is in the app's code`);
 
@@ -671,9 +676,11 @@ test('Phone checklist 10.13: steps (a) to (e) for the build after #23, not run y
   assert.match(check, /`npm run test:backup-shade` covers it/);
   assert.match(JSON.parse(read('package.json')).scripts['test:backup-shade'], /test-ui\/ws5a-backup-shade\.js/);
   // The exceptions: a permission change since the times were added, and the known limitation that
-  // when the stored reminders cannot be read, the ids are positions.
+  // when the stored reminders cannot be read, the ids are positions. Rewritten on 2026-12-07 (review
+  // of #23): a change then removes every daily notification, so (a) does too; it said "so (b) and
+  // (c) remove the 4-minute one too".
   assert.match(check, /if \*\*Alarms & reminders\*\* for Plannr was allowed or taken away since the times were added, a step from \(a\) to \(c\) also removes the shown reminders it did not change/);
-  assert.match(check, /when it cannot read the stored reminders, the ids are positions, as before #23, so \(b\) and \(c\) remove the 4-minute one too/);
+  assert.match(check, /when it cannot read the stored reminders, the ids are positions, as before #23, and each of \(a\) to \(c\) removes every daily reminder's notification, the 4-minute one too/);
   assert.match(check, /Afterwards: \*\*Remove\*\* the test times still listed \(the 4-minute, the 30-minute and the earlier one\), still a minute away from any reminder's minute, and check that your own reminders are as you wrote them down\. If one is not, set it back\./);
   // What it quotes is Home's own text, and every file it names exists.
   assert.deepStrictEqual(quoted(raw), ["Couldn't update your reminders. Please close Plannr completely and open it again."]);

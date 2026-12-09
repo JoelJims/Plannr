@@ -897,10 +897,11 @@ test('the decision of 2026-12-06: a Home load after a delete keeps every reminde
 });
 
 // The fallback: when the stored records cannot be read (getPending fails or is missing), the ids are
-// positions in the list, exactly as before this change, so a delete removes the reminders after it
-// too, and an earlier time added removes the ones it moves. This pins the old behaviour, so it passes
-// before the change as well.
-test('the decision of 2026-12-06: when the stored records cannot be read, the ids are positions, as before (the fallback)', async () => {
+// positions in the list, exactly as before this change, so the reminders after a delete or an earlier
+// added time move to other ids. Rewritten on 2026-12-07 (review of #23): a change then removes every
+// daily report reminder's notification (101-105), not the slots by position (the next test says why).
+// Before, the first removal answered [101, 102, 103] and the second [101, 102].
+test('the decision of 2026-12-06: when the stored records cannot be read, the ids are positions, as before, and a change removes every daily notification (the fallback)', async () => {
   for (const broken of ['throws', 'missing']) {
     const plugin = fakePlugin();
     if (broken === 'throws') plugin.getPending = async () => { throw new Error('not readable'); };
@@ -909,14 +910,53 @@ test('the decision of 2026-12-06: when the stored records cannot be read, the id
     await m.onAppStart([A, B, C]);
     assert.deepStrictEqual(slots(plugin), slotsOf([A, B, C]), broken);
     for (const id of [101, 102, 103]) plugin.fire(id);
-    assert.deepStrictEqual(await m.removeStaleReminders([A, B, C], [B, C]), [101, 102, 103], `${broken}: the deleted one and every one after it`);
+    assert.deepStrictEqual(await m.removeStaleReminders([A, B, C], [B, C]), [101, 102, 103, 104, 105], `${broken}: a delete removes every daily one`);
     await m.onTimesChanged([B, C]);
     assert.deepStrictEqual(slots(plugin), slotsOf([B, C]), `${broken}: B and C moved up`);
     assert.deepStrictEqual(plugin.shown(), [], broken);
     for (const id of [101, 102]) plugin.fire(id);
-    assert.deepStrictEqual(await m.removeStaleReminders([B, C], [A, B, C]), [101, 102], `${broken}: an earlier time added moves B and C down`);
+    assert.deepStrictEqual(await m.removeStaleReminders([B, C], [A, B, C]), [101, 102, 103, 104, 105], `${broken}: an earlier time added removes every daily one`);
     await m.onTimesChanged([A, B, C]);
     assert.deepStrictEqual(slots(plugin), slotsOf([A, B, C]), broken);
+    assert.deepStrictEqual(plugin.shown(), [], broken);
+  }
+});
+
+// Review of #23 (2026-12-07): once a delete has moved the ids out of time order, positions name the
+// wrong notifications. Before this fix, with the records unreadable, the fallback removed the slot at
+// the changed position: an unchanged reminder's notification went, and the changed or deleted one's
+// stayed in the shade, where its Send PDF made the old PDF (or a deleted reminder's PDF). Now a change
+// with no records removes every daily report reminder's notification, so none that no longer fits stays.
+test('the fallback after a delete moved the ids out of time order: a changed or deleted reminder\'s notification never stays', async () => {
+  const unreadable = async () => { throw new Error('not readable'); };
+  // A, B and C show; A is deleted (records readable), so B keeps 102 and C keeps 103.
+  {
+    const { plugin, m } = await homeWith([A, B, C]);
+    for (const id of [101, 102, 103]) plugin.fire(id);
+    assert.deepStrictEqual(await m.removeStaleReminders([A, B, C], [B, C]), [101]);
+    await m.onTimesChanged([B, C]);
+    assert.deepStrictEqual([slots(plugin), plugin.shown()], [slotsAt([B, C], [102, 103]), [102, 103]]);
+    // Then the records cannot be read, and C's Theme changes.
+    plugin.getPending = unreadable;
+    const C2 = { ...C, theme: 'light' };
+    assert.deepStrictEqual(await m.removeStaleReminders([B, C], [B, C2]), [101, 102, 103, 104, 105]);
+    await m.onReminderPdfChanged([B, C2]);
+    assert.deepStrictEqual(plugin.shown(), [], 'C\'s old notification (103, dark) is not in the shade');
+    assert.deepStrictEqual(slots(plugin), slotsOf([B, C2]), 'scheduled on positions, as the fallback does');
+  }
+  // A, B and C show; B is deleted (records readable), so A keeps 101 and C keeps 103.
+  {
+    const { plugin, m } = await homeWith([A, B, C]);
+    for (const id of [101, 102, 103]) plugin.fire(id);
+    assert.deepStrictEqual(await m.removeStaleReminders([A, B, C], [A, C]), [102]);
+    await m.onTimesChanged([A, C]);
+    assert.deepStrictEqual([slots(plugin), plugin.shown()], [slotsAt([A, C], [101, 103]), [101, 103]]);
+    // Then the records cannot be read, and C is deleted too.
+    plugin.getPending = unreadable;
+    assert.deepStrictEqual(await m.removeStaleReminders([A, C], [A]), [101, 102, 103, 104, 105]);
+    await m.onTimesChanged([A]);
+    assert.deepStrictEqual(plugin.shown(), [], 'the deleted C\'s notification (103) is not in the shade');
+    assert.deepStrictEqual(slots(plugin), slotsOf([A]));
   }
 });
 

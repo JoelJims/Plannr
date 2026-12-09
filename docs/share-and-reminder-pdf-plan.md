@@ -391,11 +391,13 @@ Decided:
   reminders cleared both. The ids come from the plugin's own stored records (`getPending()`, which
   also lists a cancelled reminder that is still showing), so nothing new is stored and the ids
   survive a phone restart. If the records cannot be read, the ids are positions, as before
-  (`idsFor` in `public/notifications.js`). The plugin removes one shown notification by id
-  (`removeDeliveredNotifications`), so no plugin change was needed. Known limitation: if the
-  plugin refuses that removal, the notification stays until it is tapped or swiped away, or until
-  a new reminder takes its id; `cancel()` keeps a shown notification, and a Home load schedules
-  only the reminders that still exist (the CHANGELOG's Known limitations).
+  (`idsFor` in `public/notifications.js`), and a change removes every daily report reminder's
+  notification, as after a delete the ids may no longer be in time order (`staleReminderIds`;
+  chosen in the build on 2026-12-07, for the owner to confirm in #23). The plugin removes one
+  shown notification by id (`removeDeliveredNotifications`), so no plugin change was needed.
+  Known limitation: if the plugin refuses that removal, the notification stays until it is tapped
+  or swiped away, or until a new reminder takes its id; `cancel()` keeps a shown notification, and
+  a Home load schedules only the reminders that still exist (the CHANGELOG's Known limitations).
 - **Any successful backup, JSON or encrypted, resets the backup reminder** (owner, 2026-12-06).
   These count: the JSON backup, the encrypted full backup, the Ledger List import's automatic
   safety backup and the storage move's backup (both are encrypted full backups). A CSV export does
