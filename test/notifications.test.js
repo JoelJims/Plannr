@@ -960,6 +960,45 @@ test('the fallback after a delete moved the ids out of time order: a changed or 
   }
 });
 
+// Review of #23 (2026-12-07): how idsFor reads the stored records when two of them are at one time.
+// Home keeps one reminder per time, so that needs the fallback: a Home load on positions (the records
+// could not be read) leaves a reminder's older notification on a higher id, still showing, with its
+// record kept and marked cancelled. A reminder then takes the record with its own time, part and
+// theme before one with only its time, also when that one has the lower id (the first pass in
+// idsFor), so schedule() replaces its notification still showing there and no copy of it stays. And
+// only ids 101-105 are the daily report reminders' (storedDaily): a stored record with any other id
+// is never taken, even one at a reminder's time with its PDF and Theme.
+test('two stored records at one time: a reminder takes the one with its own PDF and Theme; only ids 101-105 are read', async () => {
+  const record = (id, r) => ({
+    id, title: 'Plannr', body: "Time for today's report.", isExactNotification: false, actionTypeId: 'daily-report',
+    schedule: { on: { hour: Number(r.time.slice(0, 2)), minute: Number(r.time.slice(3)) }, allowWhileIdle: true },
+    extra: { openTarget: 'overview', part: r.part, theme: r.theme },
+  });
+  // 102: C's time with the other Theme, still to come. 103: C as it is, cancelled and still showing.
+  {
+    const plugin = fakePlugin();
+    const m = await load(plugin);
+    plugin.store.set(102, { n: record(102, { ...C, theme: 'light' }), cancelled: false, alarm: 'wakeup' });
+    plugin.store.set(103, { n: record(103, C), cancelled: true, alarm: null });
+    plugin.shade.add(103);
+    assert.deepStrictEqual(await m.onReminderPdfChanged([C]), { scheduled: true, exact: false });
+    assert.deepStrictEqual(scheduled(plugin).map((n) => n.id), [103], 'C takes 103, the record with its own PDF and Theme');
+    assert.deepStrictEqual(slots(plugin), slotsAt([C], [103]));
+    assert.deepStrictEqual(plugin.shown(), [], 'schedule() replaced C\'s notification on 103: no copy stays');
+    assert.ok(!plugin.store.has(102), '102 was cancelled, and it was not showing, so its record is gone');
+  }
+  // 201, a record with another id, at C's time with C's PDF and Theme: never taken.
+  {
+    const plugin = fakePlugin();
+    const m = await load(plugin);
+    plugin.store.set(201, { n: record(201, C), cancelled: false, alarm: 'wakeup' });
+    assert.deepStrictEqual(await m.onAppStart([C]), { scheduled: true, exact: false });
+    assert.deepStrictEqual(scheduled(plugin).map((n) => n.id), [101], 'C takes the lowest free daily id');
+    assert.deepStrictEqual(slots(plugin), slotsOf([C]));
+    assert.deepStrictEqual([plugin.store.get(201).n, plugin.store.get(201).cancelled], [record(201, C), false], '201 is left as it was');
+  }
+});
+
 test('decision 3 on Android: after a change, a showing reminder whose record was cancelled, or whose exactness changed, is scheduled again', async () => {
   // Notifications were off when Home loaded, which cancelled the reminders: a shown one keeps its
   // record, marked cancelled, so getPending() would still list it, but getAll({ state: 'SCHEDULED' })
