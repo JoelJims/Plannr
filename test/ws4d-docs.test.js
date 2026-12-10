@@ -272,7 +272,11 @@ test('Decision 3 docs: a change keeps the other shown reminders; each Home load 
     /[Oo]pening Home schedules every daily report reminder again/,
     /clears the daily report reminders from the shade each time Home opens/,
     /Each Home load sets every reminder's alarm again with the alarm that wakes the phone and is allowed while the phone is idle, and takes the reminder out of the shade, so the next reminder after a Home load alerts and wakes the phone/,
-    /the shade or the stored reminders cannot be read/,                     // the fallback
+    // The fallback. Rewritten on 2026-12-10 (recheck of #23): this pinned "the shade or the stored
+    // reminders cannot be read", which was not true for a time added at the end when getPending()
+    // fails: then nothing is removed, and a showing reminder whose id is still its position is kept.
+    /A change still clears them all from the shade and schedules every reminder again in two cases: when the shade, or which reminders are still scheduled, cannot be read \(`getDeliveredNotifications\(\)` or `getAll\(\)` fails\); and when the stored reminders cannot be read \(`getPending\(\)` fails\) and the change is more than a time added at the end \(it then removes them all first; Known limitations below\)\./,
+    /If the stored reminders cannot be read and only a time was added at the end, it removes none, and a showing reminder is kept as above only if its id still matches its position in the time-sorted list\./,
     /Alarms & reminders permission for Plannr was allowed or taken away since they were last scheduled/,
     // The known limit: no Home load between two reminders, with no change at all or after a change that kept the first.
     /Known limit: opening Home helps only when it happens between two reminders\. When a reminder comes and Home does not open before its next day's reminder, that one comes on the plugin's follow-up alarm \(no wakeup, not while the phone is idle\), and if the first is still showing, it comes silently\. That is so with no change at all, as it was before this branch, and also after a change that kept the first in the shade; a change that schedules the first again \(it was not showing, or it changed\) gives it the wakeup alarm\./,
@@ -282,6 +286,15 @@ test('Decision 3 docs: a change keeps the other shown reminders; each Home load 
   assert.doesNotMatch(log, /The one exception/, 'a change clears them all in more than one case');
   assert.doesNotMatch(log, /each day's reminder alerts/, 'Home loads make the next reminder alert, not every day\'s');
   assert.doesNotMatch(log, /Known limit: between a change and the next time Home opens/, 'the limit is not only a kept reminder\'s');
+  assert.doesNotMatch(log, /the shade or the stored reminders cannot be read/, 'a time added at the end does not clear them all when only getPending() fails');
+  // What the fallback sentences say is what the code does: staleReminderIds reads the stored records
+  // (getPending) only for a change that is more than a time added at the end, and then removes every
+  // daily report reminder's notification; with no records the ids are positions; keptShowing keeps
+  // none when the shade (getDeliveredNotifications) or the scheduled ones (getAll) cannot be read.
+  const n = read('public/notifications.js');
+  assert.match(n, /if \(!byPosition\.length\) return \[\];[^\n]*\r?\n {2}const records = await storedDaily\(\);\r?\n {2}if \(!records\) return \[\.\.\.SLOT_IDS\];/, 'only times added at the end: nothing is read or removed');
+  assert.match(n, /if \(!records\) return reminders\.map\(\(_, i\) => SLOT_IDS\[i\]\);/, 'no records: ids by position');
+  assert.match(n, /async function keptShowing\(wanted\) \{\r?\n {2}try \{\r?\n {4}const shown = new Set\(\(\(await LocalNotifications\.getDeliveredNotifications\(\)\)[^\n]*\r?\n[^\n]*\r?\n {4}const records = new Map\(\(\(await LocalNotifications\.getAll\(\{ state: 'SCHEDULED' \}\)\)[^\n]*\r?\n[^\n]*\r?\n {2}\} catch \{ return new Set\(\); \}\r?\n\}/, 'keptShowing keeps none when either cannot be read');
 
   const order = section(read('docs/share-and-reminder-pdf-plan.md'), '## 10. ');
   const d3 = flat(order.slice(order.indexOf('**A notification already in the shade that no longer fits goes by itself**'), order.indexOf('**When scheduling the reminders again fails**')));

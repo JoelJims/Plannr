@@ -45,10 +45,15 @@ released.
   change, so every change also cleared the notifications of reminders that had not changed (found
   on the emulator on 2026-12-04). Now, after a change, a reminder that is showing and still
   scheduled exactly as wanted is neither cancelled nor scheduled again; the others are scheduled
-  again as before. A change still schedules every reminder again, and so clears them all from the
-  shade, when the shade or the stored reminders cannot be read, and it schedules a showing one again
-  when Android's Alarms & reminders permission for Plannr was allowed or taken away since they were
-  last scheduled (the plugin cannot set an alarm again without removing the notification).
+  again as before. A change still clears them all from the shade and schedules every reminder
+  again in two cases: when the shade, or which reminders are still scheduled, cannot be read
+  (`getDeliveredNotifications()` or `getAll()` fails); and when the stored reminders cannot be read
+  (`getPending()` fails) and the change is more than a time added at the end (it then removes them
+  all first; Known limitations below). If the stored reminders cannot be read and only a time was
+  added at the end, it removes none, and a showing reminder is kept as above only if its id still
+  matches its position in the time-sorted list. A change also schedules a showing one again when
+  Android's Alarms & reminders permission for Plannr was allowed or taken away since they were last
+  scheduled (the plugin cannot set an alarm again without removing the notification).
 - **Opening Home schedules every daily report reminder again, as before, and so clears the daily
   report reminders from the shade each time Home opens.** This is on purpose. Each Home load sets
   every reminder's alarm again with the alarm that wakes the phone and is allowed while the phone is
