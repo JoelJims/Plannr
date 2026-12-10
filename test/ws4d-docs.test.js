@@ -514,7 +514,10 @@ test('Decisions of 2026-12-06: a JSON restore still writes the file\'s last_encr
     /a JSON restore writes it from the file \(`applyBackup` in `backup-format\.js`\)/,
     /The backup reminder counts from the later of `last_backup_at` and `last_encrypted_export_at`, and the storage move reads `last_encrypted_export_at` for its encrypted-backup rule\./,
     /So an edited file, or a file from another install, can set a false time for the last backup\./,
-    /A time in the future keeps it off until then: a JSON backup does not end that, and an encrypted backup does, as it sets the time to now\./,
+    // Rewritten on 2026-12-10 (recheck of #23): this pinned "A time in the future keeps it off until
+    // then", which was not true: daysSinceUtc reads a time in the future as 0 days and then counts
+    // whole days from it, and overdue needs more than the reminder's days (8 days after it by default).
+    /A time in the future keeps it off until more than the reminder's days \(7 by default\) have passed since that time, in whole days: 8 days after that time by default\. Until that time `daysSince` reads as 0 \(`daysSinceUtc` in `core\/routes\/backup-reminder\.js`\)\. A JSON backup does not end that, and an encrypted backup does, as it sets the time to now\./,
     /A time later than the storage move also lets the move delete the old copy with no encrypted backup of this data saved since the move\./,
     /Whether to change this is for the owner to decide in #23\./,
   ]) assert.match(known, re, `CHANGELOG Known limitations: ${re}`);
@@ -535,6 +538,14 @@ test('Decisions of 2026-12-06: a JSON restore still writes the file\'s last_encr
   assert.match(bf, /export const DEVICE_SETTINGS_KEYS = \['last_backup_at'\];/);
   assert.match(bf, /if \(DEVICE_SETTINGS_KEYS\.includes\(r\.key\)\) continue;[^\n]*\r?\n\s*await tx\.run\('INSERT INTO settings \(key, value\) VALUES \(\?, \?\) ON CONFLICT\(key\) DO UPDATE SET value = excluded\.value'/);
   assert.match(read('core/routes/backup-reminder.js'), /const lastExportAt = await getSetting\('last_encrypted_export_at'\);\s*const lastBackupAt = laterStamp\(await getSetting\('last_backup_at'\), lastExportAt\);/);
+  // A time in the future: 0 days until then, whole days from it after, and overdue only after more
+  // than the reminder's days (7 by default). No doc says it is off only "until then".
+  const br = read('core/routes/backup-reminder.js');
+  assert.match(br, /export const BACKUP_REMINDER_DEFAULT_DAYS = 7;/);
+  assert.match(br, /return Math\.max\(0, Math\.floor\(\(now\.getTime\(\) - then\) \/ DAY_MS\)\);/, 'a time in the future reads as 0 days; whole days, floored');
+  assert.match(br, /const overdue = reminderDays != null && \(since === null \|\| since > reminderDays\);/, 'overdue only after more than the days');
+  for (const [label, text] of [['CHANGELOG', flat(log)], ['plan section 10', flat(order)]])
+    assert.doesNotMatch(text, /keeps it off until then|keeps the reminder off until then/, `${label}: a time in the future keeps the reminder off longer than "until then"`);
   assert.match(read('public/storage-move-ui.js'), /return \(await r\.json\(\)\)\.lastExportAt \|\| null;/);
   assert.match(read('test/backup-reminder.test.js'), /test\('reminder: a JSON restore writes the file\\'s last_encrypted_export_at, and the reminder counts from it \(a known limitation\)'/);
 });

@@ -160,10 +160,12 @@ released.
   `last_backup_at` and `last_encrypted_export_at`, and the storage move reads
   `last_encrypted_export_at` for its encrypted-backup rule. So an edited file, or a file from
   another install, can set a false time for the last backup. A recent time turns the reminder off.
-  A time in the future keeps it off until then: a JSON backup does not end that, and an encrypted
-  backup does, as it sets the time to now. A time later than the storage move also lets the move
-  delete the old copy with no encrypted backup of this data saved since the move. Whether to
-  change this is for the owner to decide in #23.
+  A time in the future keeps it off until more than the reminder's days (7 by default) have passed
+  since that time, in whole days: 8 days after that time by default. Until that time `daysSince`
+  reads as 0 (`daysSinceUtc` in `core/routes/backup-reminder.js`). A JSON backup does not end that,
+  and an encrypted backup does, as it sets the time to now. A time later than the storage move
+  also lets the move delete the old copy with no encrypted backup of this data saved since the
+  move. Whether to change this is for the owner to decide in #23.
 
 ### Docs
 - **The reminder data change is one-way, and accepted** (decision 1): once a reminder is saved in
