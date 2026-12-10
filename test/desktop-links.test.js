@@ -215,6 +215,36 @@ test('the question: "Open this link in your browser?", Open or Cancel, Cancel th
   assert.doesNotMatch(cut, /secret/);
 });
 
+// The host says where the link really goes, so the question never cuts it, however long it is: only
+// the path is cut (2026-12-09: a host of 216 characters ending in evil.example lost evil.example when
+// the whole address was cut at 200 characters). URL hosts may be that long (each part up to 63
+// characters), and linkAction lets them through.
+test('the question never cuts the host: a host longer than 200 characters shows in full, ending in its real domain', async () => {
+  const { openQuestion, linkAction } = await importSecurity();
+  const longHost = `${'plannr-help.'.repeat(17)}evil.example`;
+  assert.equal(longHost.length, 216);
+  const hostOf = (detail) => detail.split('/')[2];
+  for (const [url, detail] of [
+    [`https://${longHost}/`, `https://${longHost}/`],
+    [`https://${longHost}`, `https://${longHost}/`],
+    [`https://${longHost}/account/login?next=secret`, `https://${longHost}/\u2026`],
+    [`https://${longHost}:8443/x`, `https://${longHost}:8443/\u2026`],
+  ]) {
+    assert.equal(linkAction(url), 'external', url);
+    const shown = openQuestion(url).detail;
+    assert.equal(shown, detail, url);
+    assert.ok(shown.includes(longHost), `${url}: the full host`);
+    assert.ok(hostOf(shown).replace(/:\d+$/, '').endsWith('evil.example'), `${url}: the host part ends with the real domain`);
+    assert.doesNotMatch(shown, /secret|account/, url);
+  }
+  // A host just under the limit: the host in full, and the path cut so the whole stays at 200.
+  const host = `${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(50)}.example`;
+  const near = openQuestion(`http://${host}/${'p'.repeat(100)}`).detail;
+  assert.equal(hostOf(near), host);
+  assert.equal(near.length, 200);
+  assert.equal(near, `http://${host}/${'p'.repeat(200 - `http://${host}/`.length - 1)}\u2026`);
+});
+
 // will-redirect has its own rule (below): a redirect is never opened outside.
 for (const event of ['will-navigate']) {
   test(`${event}: an own page goes ahead; http(s) is stopped, asked about and opened outside; anything else is stopped and not opened`, async () => {

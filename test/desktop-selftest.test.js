@@ -490,6 +490,9 @@ test('desktop docs: both owner decisions once, the question, the steps, what is 
     for (const said of [/Open and Cancel/, /Cancel is the default/, /Escape/, /one question at a time/i, /a double-click asks once/i]) {
       assert.match(rest, said, `${file}: how the question works`);
     }
+    // The question cuts only the path, never the host, which says where the link really goes.
+    assert.match(rest, /the host is never cut/i, `${file}: the question never cuts the host`);
+    assert.doesNotMatch(rest, /longer than 200 characters is cut|cut to 200 characters/, `${file}: not "the whole address is cut at 200 characters"`);
     for (const said of [/real mouse/, /macOS/, /Linux/, /screen readers?/, /touch/]) {
       assert.match(unverified, said, `${file}: says it is not verified`);
     }

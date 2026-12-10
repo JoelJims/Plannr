@@ -244,7 +244,9 @@ check that).
   - the message "Open this link in your browser?";
   - under it, where the link goes: the scheme, the host (with any port) and the path, such as
     `https://example.com/page`. Never the query or the fragment: they can be long, and hold a
-    password or personal data. An address longer than 200 characters is cut and ends in "…";
+    password or personal data. When the address is longer than 200 characters, only its path is
+    cut, and it ends in "…". The host is never cut, since it says where the link really goes: a
+    host longer than that shows in full, with the path cut to "/…";
   - two buttons, Open and Cancel. Cancel is the default button, and the answer to Escape and to
     closing the dialog, so Enter on the default button, Escape and closing the dialog all mean
     Cancel.
@@ -337,7 +339,8 @@ check that).
   open) and a stand-in system browser:
   - the question's options: the message "Open this link in your browser?", the buttons Open and
     Cancel, Cancel the default and the answer to Escape (`defaultId` and `cancelId` 1), and the
-    address shown as scheme, host and path only, cut to 200 characters;
+    address shown as scheme, host and path only, with only the path cut past 200 characters (a
+    host longer than that shows in full);
   - own pages go ahead and are never asked about;
   - a main-frame http(s) link and `window.open` are stopped, asked about once and opened outside
     once on Open, with exactly the URL asked about. That holds whatever came first: no input

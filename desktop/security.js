@@ -72,7 +72,11 @@ export function describeUrl(url) {
 // the default, Escape and closing the dialog all mean Cancel.
 /** The question's text, word for word. */
 export const OPEN_QUESTION = 'Open this link in your browser?';
-/** The longest address the question shows, in characters; a longer one is cut and ends in "…". */
+/**
+ * The longest address the question shows, in characters. Only the path is cut to keep it there, and
+ * then ends in "…". The scheme and host are never cut, since the host says where the link really
+ * goes: a host longer than this shows in full, with the path cut to "/…".
+ */
 export const QUESTION_ADDRESS_MAX = 200;
 /**
  * The options for dialog.showMessageBox. The detail is where the link goes, so the person can judge
@@ -84,11 +88,15 @@ export function openQuestion(url) {
   let shown;
   try {
     const u = new URL(url);
-    shown = `${u.protocol}//${u.host}${u.pathname}`;
+    const where = `${u.protocol}//${u.host}`;
+    let pathname = u.pathname;
+    if (where.length + pathname.length > QUESTION_ADDRESS_MAX && pathname.length > 1) {
+      pathname = `${pathname.slice(0, Math.max(1, QUESTION_ADDRESS_MAX - where.length - 1))}…`;
+    }
+    shown = where + pathname;
   } catch {
     shown = '(not a valid address)';
   }
-  if (shown.length > QUESTION_ADDRESS_MAX) shown = `${shown.slice(0, QUESTION_ADDRESS_MAX - 1)}…`;
   return { type: 'question', message: OPEN_QUESTION, detail: shown, buttons: ['Open', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true };
 }
 
