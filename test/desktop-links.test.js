@@ -167,7 +167,7 @@ function fakeQuestion(options = {}) {
   return q;
 }
 
-function lockedDown(lockDownContents, { openExternal, log, question = fakeQuestion() } = {}) {
+function lockedDown(lockDownContents, { openExternal, log, question = fakeQuestion(), windowGone } = {}) {
   const contents = fakeContents();
   const opened = [];
   const logged = [];
@@ -175,6 +175,7 @@ function lockedDown(lockDownContents, { openExternal, log, question = fakeQuesti
     openExternal: openExternal || ((url) => { opened.push(url); return Promise.resolve(); }),
     confirmOpen: question.confirmOpen,
     log: log || ((message) => { logged.push(String(message)); }),
+    ...(windowGone ? { windowGone } : {}),
   });
   return { contents, opened, logged, question };
 }
@@ -741,6 +742,56 @@ test('a question that fails, or a window that is gone, opens nothing (logged)', 
     assert.deepEqual(opened, []);
     assert.deepEqual(logged, [LINE.gone('a link'), LINE.gone('window.open')]);
   }
+});
+
+// The window can be gone before its contents say so. In a real Electron 45 window,
+// BrowserWindow.destroy() makes the window say it is destroyed at once (isDestroyed, and
+// BrowserWindow.fromWebContents finds no window), but its contents still say they are not destroyed
+// for a while after: 15-30 ms on 2026-12-07, 11-107 ms on 2026-12-10. An Open that came in that gap
+// opened the link (2026-12-07). So lockDownContents also asks windowGone() (main.js: is the window
+// these contents belong to gone?), before and after the question.
+test('a window destroyed while the question is open, its contents not destroyed yet: Open opens nothing (logged)', async () => {
+  const { lockDownContents } = await importSecurity();
+  const window = fakeWindow();
+  const question = fakeQuestion({ hold: true });
+  const { contents, opened, logged } = lockedDown(lockDownContents, { question, windowGone: () => window.destroyed });
+  contents.isDestroyed = () => false; // not yet: the contents lag behind their window
+  contents.click();
+  contents.pageNavigates('https://example.com/a');
+  window.destroy();
+  question.open();
+  await settle();
+  assert.deepEqual(opened, [], 'the window is gone, its contents not yet: Open opens nothing');
+  contents.windowOpen({ url: 'https://example.com/b', disposition: 'foreground-tab' });
+  await settle();
+  assert.deepEqual(question.asked, ['https://example.com/a'], 'the window is gone: not asked about');
+  assert.deepEqual(opened, []);
+  assert.deepEqual(logged, [LINE.gone('a link'), LINE.gone('window.open')]);
+  // While the window is there, windowGone changes nothing: asked about, and opened on Open.
+  {
+    const live = fakeWindow();
+    const q = fakeQuestion();
+    const r = lockedDown(lockDownContents, { question: q, windowGone: () => live.destroyed });
+    r.contents.isDestroyed = () => false;
+    r.contents.click();
+    r.contents.pageNavigates('https://example.com/c');
+    await settle();
+    assert.deepEqual(q.asked, ['https://example.com/c']);
+    assert.deepEqual(r.opened, ['https://example.com/c']);
+    assert.deepEqual(r.logged, []);
+  }
+  // A windowGone that throws counts as gone; one that is not a function is refused.
+  {
+    const q = fakeQuestion();
+    const r = lockedDown(lockDownContents, { question: q, windowGone: () => { throw new Error('no window'); } });
+    r.contents.click();
+    r.contents.pageNavigates('https://example.com/d');
+    await settle();
+    assert.deepEqual(q.asked, []);
+    assert.deepEqual(r.opened, []);
+    assert.deepEqual(r.logged, [LINE.gone('a link')]);
+  }
+  assert.throws(() => lockDownContents(fakeContents(), { openExternal() {}, confirmOpen() {}, windowGone: true }), /windowGone/);
 });
 
 // One question at a time (2026-12-06). While "Open this link in your browser?" is open, every other

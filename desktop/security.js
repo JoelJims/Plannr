@@ -167,24 +167,33 @@ function openOutside(openExternal, href) {
  * browser: shell.openExternal in the app, a recorder in the self-test, so no real browser opens there.
  * `confirmOpen(url)` asks the person "Open this link in your browser?" and answers a promise of true
  * (Open) or anything else (Cancel): a dialog on the window in the app (main.js), a recorder in the
- * self-test, so no real dialog shows there. `log` gets one line for every address the rules block or
- * do not open, with why (default: console.warn). The line names only the address's scheme and host
- * (describeUrl).
+ * self-test, so no real dialog shows there. `windowGone()` answers true when the window these contents
+ * belong to is gone (main.js asks the window; default: never). `log` gets one line for every address
+ * the rules block or do not open, with why (default: console.warn). The line names only the address's
+ * scheme and host (describeUrl).
  */
-export function lockDownContents(contents, { openExternal, confirmOpen, log = (message) => console.warn(message) } = {}) {
+export function lockDownContents(contents, { openExternal, confirmOpen, windowGone = () => false, log = (message) => console.warn(message) } = {}) {
   if (typeof openExternal !== 'function') {
     throw new TypeError('lockDownContents needs openExternal (shell.openExternal, or the self-test recorder).');
   }
   if (typeof confirmOpen !== 'function') {
     throw new TypeError('lockDownContents needs confirmOpen (the question before an http(s) link opens: a dialog, or the self-test recorder).');
   }
+  if (typeof windowGone !== 'function') throw new TypeError('lockDownContents: windowGone must be a function.');
   if (typeof log !== 'function') throw new TypeError('lockDownContents: log must be a function.');
   const say = (verb, what, url, reason) => {
     try { log(`Plannr: ${verb} ${what} to ${describeUrl(url)}, because ${reason}.`); } catch { /* a log that fails changes nothing */ }
   };
   const blocked = (what, url, reason) => say('blocked', what, url, reason);
   const notOpened = (what, url, reason) => say('did not open', what, url, reason);
-  const gone = () => typeof contents.isDestroyed === 'function' && contents.isDestroyed() === true;
+  // The window is gone when its contents are destroyed or windowGone() says so. Both are needed: in a
+  // real Electron 45 window, after BrowserWindow.destroy() the window says it is destroyed at once,
+  // but its contents still say they are not for a while (11-107 ms, 2026-12-10), and an Open in that
+  // gap opened the link (2026-12-07). A windowGone that throws counts as gone.
+  const windowIsGone = () => {
+    try { return windowGone() === true; } catch { return true; }
+  };
+  const gone = () => (typeof contents.isDestroyed === 'function' && contents.isDestroyed() === true) || windowIsGone();
 
   // The run of clicks the latest press started (see clickCounter above): whether an outside address
   // has been asked about since its first press, and whether it has had a later click (a double-click's

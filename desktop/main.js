@@ -88,9 +88,17 @@ async function start() {
     const { response } = await dialog.showMessageBox(window, openQuestion(url));
     return response === 0; // 0 is Open (openQuestion's buttons); anything else is Cancel
   };
+  // Whether the window the contents belong to is gone, asked before and after the question. After
+  // BrowserWindow.destroy() the window says so at once (fromWebContents finds none), but its contents
+  // still say they are not destroyed for a while, so the contents alone are not enough.
+  const windowGone = (contents) => () => {
+    const window = BrowserWindow.fromWebContents(contents);
+    return !window || window.isDestroyed();
+  };
   app.on('web-contents-created', (_event, contents) => lockDownContents(contents, {
     openExternal,
     confirmOpen: outsideLinks ? outsideLinks.confirm : askInWindow(contents),
+    windowGone: windowGone(contents),
     log,
   }));
 

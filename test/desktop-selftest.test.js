@@ -21,11 +21,14 @@ const importDesktop = (name) => import(pathToFileURL(path.join(DESKTOP, name)).h
 // T_LINK set, the page "clicks" a link to T_LINK once the first page has loaded: the stand-in calls
 // the will-navigate handlers and records whether the navigation was stopped, and shell.openExternal
 // records what it was asked to open. dialog.showMessageBox records which window it was given (by
-// id) and its options, and answers with the button number in T_ANSWER (default 0).
+// id) and its options, and answers with the button number in T_ANSWER (default 0). With
+// T_GONE_MID_QUESTION set, the window is destroyed while the dialog is open, before it answers. As
+// in a real Electron 45 window, the window then says it is destroyed at once and fromWebContents
+// finds none, but its contents do not say they are destroyed yet.
 const FAKE_ELECTRON = `
 import fs from 'node:fs';
 const rec = { setPath: [], windows: [], loaded: [], executed: 0, handlers: [], commandLine: [], exitCode: null,
-  navigations: [], shellOpened: [], dialogs: [] };
+  navigations: [], shellOpened: [], dialogs: [], windowsDestroyed: 0 };
 const save = () => fs.writeFileSync(process.env.T_RECORD, JSON.stringify(rec));
 let userData = process.env.T_DEFAULT_USERDATA;
 const appHandlers = {};
@@ -37,6 +40,7 @@ export const shell = {
 export const dialog = {
   async showMessageBox(window, options) {
     rec.dialogs.push({ window: window && window.id, options }); save();
+    if (process.env.T_GONE_MID_QUESTION && window) window.destroy();
     return { response: Number(process.env.T_ANSWER || 0), checkboxChecked: false };
   },
 };
@@ -70,13 +74,17 @@ export class BrowserWindow {
       getLastWebPreferences: () => options.webPreferences,
       on(event, fn) { (contentsHandlers[event] = contentsHandlers[event] || []).push(fn); },
       once() {}, setWindowOpenHandler() {},
+      isDestroyed: () => false, // the contents never say so here, also after the window is destroyed
     };
     this.contentsHandlers = contentsHandlers;
+    this.destroyed = false;
     windowOf.set(this.webContents, this);
     for (const fn of appHandlers['web-contents-created'] || []) fn({}, this.webContents);
   }
   static fromWebContents(contents) { return windowOf.get(contents) || null; }
-  once() {} show() {} isMinimized() { return false; } focus() {} restore() {} isDestroyed() { return false; }
+  once() {} show() {} isMinimized() { return false; } focus() {} restore() {}
+  isDestroyed() { return this.destroyed; }
+  destroy() { this.destroyed = true; windowOf.delete(this.webContents); rec.windowsDestroyed += 1; save(); }
   async loadURL(u) {
     rec.loaded.push(u); save();
     if (process.env.T_LINK && rec.navigations.length === 0) {
@@ -118,7 +126,8 @@ registerHooks({ resolve(specifier, context, next) {
 // One main.js run under the fake electron. `userData` = PLANNR_DESKTOP_USERDATA (undefined = unset).
 // `link`: a link the page follows once the first page has loaded (see FAKE_ELECTRON), after a click,
 // or with `noClick`, without one. `answer`: the button the dialog answers with (0 Open, 1 Cancel).
-function runMain({ args = [], userData, link, noClick = false, answer } = {}) {
+// `goneMidQuestion`: the window is destroyed while the dialog is open (see FAKE_ELECTRON).
+function runMain({ args = [], userData, link, noClick = false, answer, goneMidQuestion = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plannr-desktop-main-'));
   const register = hookFiles(dir);
   const record = path.join(dir, 'record.json');
@@ -129,10 +138,12 @@ function runMain({ args = [], userData, link, noClick = false, answer } = {}) {
   delete env.T_LINK;
   delete env.T_NO_CLICK;
   delete env.T_ANSWER;
+  delete env.T_GONE_MID_QUESTION;
   if (userData !== undefined) env.PLANNR_DESKTOP_USERDATA = userData;
   if (link !== undefined) env.T_LINK = link;
   if (noClick) env.T_NO_CLICK = '1';
   if (answer !== undefined) env.T_ANSWER = String(answer);
+  if (goneMidQuestion) env.T_GONE_MID_QUESTION = '1';
   const r = spawnSync(process.execPath, ['--import', pathToFileURL(register).href, path.join(DESKTOP, 'main.js'), ...args],
     { env, encoding: 'utf8', cwd: ROOT, timeout: 60000 });
   const rec = JSON.parse(fs.readFileSync(record, 'utf8'));
@@ -297,6 +308,25 @@ test('main.js: Cancel (also Escape or closing the dialog: cancelId) opens nothin
     }
   } finally {
     for (const r of runs) fs.rmSync(r.dir, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// The window can be gone before its contents say so: in a real Electron 45 window, after
+// BrowserWindow.destroy() the contents still say they are not destroyed for a while (11-107 ms,
+// 2026-12-10), and an Open in that gap opened the link (2026-12-07). main.js asks the window itself.
+test('main.js: a window destroyed while the question is open opens nothing on Open, though its contents do not say so yet', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plannr-desktop-ud-'));
+  const r = runMain({ userData: path.join(tmp, 'gone'), link: 'https://example.com/help?q=secret', answer: 0, goneMidQuestion: true });
+  try {
+    assert.deepEqual(r.rec.navigations, [{ url: 'https://example.com/help?q=secret', prevented: true }]);
+    assert.deepEqual(r.rec.dialogs, [{ window: 1, options: QUESTION_FOR_HELP }], 'asked about while the window was there');
+    assert.equal(r.rec.windowsDestroyed, 1, 'the window was destroyed while the question was open');
+    assert.deepEqual(r.rec.shellOpened, [], 'Open after the window is gone: shell.openExternal is never called');
+    assert.match(r.stderr, /Plannr: did not open a link to https:\/\/example\.com, because the window is gone\./, r.stderr);
+    assert.doesNotMatch(r.stderr, /help|secret/, 'the log names the scheme and host only');
+  } finally {
+    fs.rmSync(r.dir, { recursive: true, force: true });
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
