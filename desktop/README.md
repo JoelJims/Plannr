@@ -263,7 +263,8 @@ check that).
   outside navigation the app sees today comes from unexpected content.
 - One question at a time, per window. An outside address that comes while the question is open is
   stopped and logged, "blocked ... because only one question is asked at a time", with no second
-  question. So a script that calls `window.open` again and again gives one question.
+  question. So a burst of `window.open` calls gives one question; a script that keeps calling asks
+  again after each answer.
 - A double-click asks once (the double-click protection). Electron 45's navigation events and
   window-open details do not say which click, if any, started them
   (`WebContentsWillNavigateEventParams`, `HandlerDetails` in `electron.d.ts`), but the main process

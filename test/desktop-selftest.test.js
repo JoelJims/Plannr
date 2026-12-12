@@ -523,6 +523,11 @@ test('desktop docs: both owner decisions once, the question, the steps, what is 
     // The question cuts only the path, never the host, which says where the link really goes.
     assert.match(rest, /the host is never cut/i, `${file}: the question never cuts the host`);
     assert.doesNotMatch(rest, /longer than 200 characters is cut|cut to 200 characters/, `${file}: not "the whole address is cut at 200 characters"`);
+    // One question at a time holds only while the question is open: a script that keeps calling
+    // window.open gets a new question after every answer.
+    assert.match(rest, /a burst of `window\.open` calls gives one question; a script that keeps calling asks again after each answer/,
+      `${file}: a burst gives one question, a script that keeps calling asks again`);
+    assert.doesNotMatch(rest, /again and again gives one question|a `window\.open` flood gives one question/, `${file}: not "a script that keeps calling gives one question"`);
     for (const said of [/real mouse/, /macOS/, /Linux/, /screen readers?/, /touch/]) {
       assert.match(unverified, said, `${file}: says it is not verified`);
     }
