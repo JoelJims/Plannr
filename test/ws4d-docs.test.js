@@ -458,96 +458,99 @@ test('Decisions of 2026-12-06: recorded in the CHANGELOG and the plan; the sente
 // reminders that exist); with no stored records the ids fall back to positions; an encrypted
 // restore brings back the file's own backup times. The choices the build made on its own are
 // marked for the owner to confirm in #23. Each statement is checked against the code it describes.
-test('Decisions of 2026-12-06: their known limitations are logged, and the choices made in the build are for the owner to confirm', () => {
+// Rewritten on 2026-12-12: the owner confirmed every choice made in the build for #23 (rows 2 to 6
+// of the list of known limits), so none is "for the owner to confirm" any more.
+test('Decisions of 2026-12-06: their known limitations are logged, and the owner confirmed the choices made in the build on 2026-12-12', () => {
   const log = section(read('CHANGELOG.md'), "## Not merged yet — the owner's decisions of 2026-11-29");
   const known = flat(section(log, '### Known limitations'));
   for (const re of [
     /\*\*A deleted reminder's notification stays if the plugin refuses to remove it\.\*\*/,
     /until you tap it or swipe it away, or until a new reminder takes its id/,
-    /`cancel\(\)` only stops what is still to come and keeps a shown notification, and a Home load schedules only the reminders that still exist/,
+    /`cancel\(\)` only stops what is still to come and keeps a shown notification, and a Home load schedules only the reminders that still exist\. Confirmed by the owner on 2026-12-12\./,
     /\*\*When the plugin's stored records cannot be read\*\* \(`getPending\(\)` fails\), the ids are positions in the time-sorted list, as before 2026-12-06/,
-    // Added on 2026-12-07 (review of #23): with no records, a change removes every daily notification.
     /Then any change on Home but a time added at the end removes every daily report reminder's notification from the shade \(101–105\), the unchanged ones too\./,
-    /after a delete the ids are no longer in time order, so positions could remove an unchanged reminder's notification and leave the changed or deleted one's, whose Send PDF would make the old PDF/,
+    /after a delete the ids are no longer in time order, so positions could remove an unchanged reminder's notification and leave the changed or deleted one's, whose Send PDF would make the old PDF \(found in the review of #23 on 2026-12-07\)\. Chosen in the build and confirmed by the owner on 2026-12-12\./,
     /\*\*An encrypted restore brings back the file's own backup times\.\*\*.*`last_backup_at` and `last_encrypted_export_at`/,
-    /A JSON restore leaves `last_backup_at` as it is/,
+    /A JSON restore leaves both as they are\. The storage move does not count a restored time: every encrypted restore clears its own record, `install_encrypted_backup_at`\. Confirmed by the owner on 2026-12-12\./,
   ]) assert.match(known, re, `CHANGELOG Known limitations: ${re}`);
   const changed = flat(section(log, '### Changed'));
-  assert.match(changed, /that these two count was chosen in the build, for the owner to confirm in #23/);
-  // Rewritten on 2026-12-07 (review of #23): the sentence this pinned, that a JSON file "cannot set a
-  // false time for the last backup", was wrong. The next test checks the known limitation instead.
-  assert.match(changed, /JSON restore never writes it \(`DEVICE_SETTINGS_KEYS` in `backup-format\.js`\)\. Chosen in the build, for the owner to confirm in #23\. This alone does not stop a JSON file from setting a false time for the last backup/);
+  assert.match(changed, /that these two count was chosen in the build and confirmed by the owner on 2026-12-12/);
+  assert.match(changed, /For `last_backup_at` this was chosen in the build and confirmed by the owner on 2026-12-12\./);
+  assert.match(flat(section(log, '### Docs')), /\*\*The choices for the owner to confirm in #23 are confirmed\*\* \(the owner, 2026-12-12\): the Ledger List import's and the storage move's backups count; a JSON restore never writes `last_backup_at`; an encrypted restore brings back the file's own backup times; with no stored records, a change removes every daily report reminder's notification; a deleted reminder's notification may stay if the plugin refuses to remove it\. The follow-up-alarm limit stays accepted, as decided on 2026-12-06\./);
+  assert.doesNotMatch(flat(log), /for the owner to confirm in #23\.|for the owner to decide in #23/, 'nothing is left for the owner to confirm or decide in #23');
   // What the limitations say is what the code does.
   const n = read('public/notifications.js');
   assert.match(n, /async function removeShown\(ids\) \{[\s\S]*?catch \{ return \[\]; \}/, 'a refused removal is caught and removes nothing');
   assert.match(n, /if \(!records\) return reminders\.map\(\(_, i\) => SLOT_IDS\[i\]\);/, 'no records: ids by position');
   assert.match(n, /if \(!records\) return \[\.\.\.SLOT_IDS\];/, 'no records: a change removes every daily notification');
-  // The tracked file at the root: public/backup-format.js is a git-ignored copy that exists only
-  // after `npm run sync:public-modules`.
-  assert.match(read('backup-format.js'), /export const DEVICE_SETTINGS_KEYS = \['last_backup_at', 'last_encrypted_export_at', 'install_encrypted_backup_at'\];/);
 
   const order = section(read('docs/share-and-reminder-pdf-plan.md'), '## 10. ');
   const decided = flat(order.slice(order.indexOf('Decided:'), order.indexOf('Decided in the build (2026-11-28)')));
   assert.match(decided, /Known limitation: if the plugin refuses that removal, the notification stays until it is tapped or swiped away, or until a new reminder takes its id/);
-  assert.match(decided, /If the records cannot be read, the ids are positions, as before \(`idsFor` in `public\/notifications\.js`\), and a change removes every daily report reminder's notification, as after a delete the ids may no longer be in time order/);
-  assert.match(decided, /Chosen in the build, for the owner to confirm in pull request #23: the Ledger List import's safety backup and the storage move's backup count; a JSON restore never writes `last_backup_at`/);
+  assert.match(decided, /If the records cannot be read, the ids are positions, as before \(`idsFor` in `public\/notifications\.js`\), and a change removes every daily report reminder's notification, as after a delete the ids may no longer be in time order \(`staleReminderIds`; chosen in the build on 2026-12-07, confirmed by the owner on 2026-12-12\)/);
+  assert.match(decided, /Chosen in the build and confirmed by the owner on 2026-12-12: the Ledger List import's safety backup and the storage move's backup count; a JSON restore never writes `last_backup_at`/);
+  assert.doesNotMatch(decided, /for the owner to confirm in (pull request )?#23|for the owner to decide in #23/);
   for (const q of quoted(order)) assert.ok(CODE.includes(q), `plan section 10: "${q}" is in the app's code`);
 
   // The comparison note a885b5b added is wrapped like the rest of the checklist's text.
   const lines = read('docs/PHONE-TEST-CHECKLIST.md').split(/\r?\n/);
   const at = lines.findIndex((l) => l.includes('request #23) is never in a JSON backup'));
   assert.ok(at > 0, 'the note on last_backup_at is there');
-  for (const l of lines.slice(at - 1, at + 2)) assert.ok(l.length <= 100, `wrapped at 100: ${l}`);
+  for (const l of lines.slice(at - 1, at + 4)) assert.ok(l.length <= 100, `wrapped at 100: ${l}`);
 });
 
-// Review of #23 (2026-12-07): the docs and two comments said a JSON restore can never set a false
-// "last backup" time. It can: last_encrypted_export_at is in a JSON backup, a JSON restore writes it
-// from the file (as before #23), and both the reminder (the later of the two times) and the storage
-// move count from it. The docs now log it as a known limitation for the owner to decide, and the
-// false sentence is gone. Each statement is checked against the code it describes.
-test('Decisions of 2026-12-06: a JSON restore still writes the file\'s last_encrypted_export_at, logged as a known limitation; no doc says a restore cannot fake a backup', () => {
+// The owner's decision of 2026-12-12 in #23 (rows 1 and 7 of the list of known limits): a JSON file
+// can no longer set a backup time, a time in the future counts as now, and the storage move counts
+// only an encrypted backup saved on this install. Until then the docs logged it as a known
+// limitation (a JSON restore wrote the file's last_encrypted_export_at). Each statement is checked
+// against the code it describes; test/backup-reminder.test.js and
+// test/backup-encrypted-restore.test.js show it over HTTP, both hosts.
+test('Decision of 2026-12-12: no backup time from a JSON file or from the future, and the storage move counts only an encrypted backup saved on this install', () => {
   const log = section(read('CHANGELOG.md'), "## Not merged yet — the owner's decisions of 2026-11-29");
   const known = flat(section(log, '### Known limitations'));
+  for (const gone of [/A JSON restore brings back the file's `last_encrypted_export_at`/, /can set a false time for the last backup/,
+    /keeps it off until/, /Whether to change this is for the owner to decide/])
+    assert.doesNotMatch(known, gone, `no longer a known limitation: ${gone}`);
+  assert.match(known, /No longer a limit \(fixed on 2026-12-12\): a JSON file can no longer set the last backup time, and a time in the future no longer keeps the reminder off \(Changed, above\)\./);
+  const changed = flat(section(log, '### Changed'));
   for (const re of [
-    /A JSON restore leaves `last_backup_at` as it is, but not `last_encrypted_export_at` \(the next point\)\./,
-    /\*\*A JSON restore brings back the file's `last_encrypted_export_at`\*\*, as before #23\./,
-    /a JSON restore writes it from the file \(`applyBackup` in `backup-format\.js`\)/,
-    /The backup reminder counts from the later of `last_backup_at` and `last_encrypted_export_at`, and the storage move reads `last_encrypted_export_at` for its encrypted-backup rule\./,
-    /So an edited file, or a file from another install, can set a false time for the last backup\./,
-    // Rewritten on 2026-12-10 (recheck of #23): this pinned "A time in the future keeps it off until
-    // then", which was not true: daysSinceUtc reads a time in the future as 0 days and then counts
-    // whole days from it, and overdue needs more than the reminder's days (8 days after it by default).
-    /A time in the future keeps it off until more than the reminder's days \(7 by default\) have passed since that time, in whole days: 8 days after that time by default\. Until that time `daysSince` reads as 0 \(`daysSinceUtc` in `core\/routes\/backup-reminder\.js`\)\. A JSON backup does not end that, and an encrypted backup does, as it sets the time to now\./,
-    /A time later than the storage move also lets the move delete the old copy with no encrypted backup of this data saved since the move\./,
-    /Whether to change this is for the owner to decide in #23\./,
-  ]) assert.match(known, re, `CHANGELOG Known limitations: ${re}`);
-  assert.match(flat(section(log, '### Tests')), /that `last_backup_at` is never in a JSON backup or set by a JSON restore, that a JSON restore still writes the file's `last_encrypted_export_at` and the reminder counts from it/);
+    /`last_backup_at` and `last_encrypted_export_at` belong to this install, not to the data: a JSON backup leaves them out, and a JSON restore never writes them, even from a file that has them \(`DEVICE_SETTINGS_KEYS` in `backup-format\.js`\)\. Old v1 and v2 files that carry them still import; only these keys are ignored\./,
+    /\*\*A backup time in the future counts as now\*\* \(the owner's decision of 2026-12-12\)\. The first read that finds one \(`GET \/api\/backup\/reminder`, and every answer built the same way\) stores now in its place/,
+    /\*\*The storage move deletes the old copy only after an encrypted backup saved on this install\*\* \(the owner's decision of 2026-12-12\)\. An encrypted backup now also stamps `install_encrypted_backup_at`; `GET \/api\/backup\/reminder` answers it as `installEncryptedBackupAt`, and \*\*Delete the old copy\*\* reads it instead of `lastExportAt`\./,
+    /every encrypted restore clears it \(the restore route and the recovery screen's restore, `forgetInstallBackupTime`\), so a time that came back with a restore never counts\. The old copy still stays until you confirm \(Q12\)\./,
+  ]) assert.match(changed, re, `CHANGELOG Changed: ${re}`);
+  const tests = flat(section(log, '### Tests'));
+  assert.match(tests, /that `last_backup_at` and `last_encrypted_export_at` are never in a JSON backup or set by a JSON restore \(an edited file with a recent or future time does not silence the reminder, and an old v1 file that has the field still imports\), that a time in the future counts as now/);
+  assert.match(tests, /check that a restored or edited time never unlocks \*\*Delete the old copy\*\*, that an encrypted backup saved on this install does, and that it still asks you to confirm first \(Q12\)/);
   const order = section(read('docs/share-and-reminder-pdf-plan.md'), '## 10. ');
   const decided = flat(order.slice(order.indexOf('Decided:'), order.indexOf('Decided in the build (2026-11-28)')));
-  assert.match(decided, /Known limitation, as before #23: a JSON restore still writes the file's `last_encrypted_export_at`, and the reminder and the storage move count from it, so an edited file or one from another install can set a false time for the last backup/);
+  assert.match(decided, /\*\*No backup time from a JSON file or from the future\*\* \(owner, 2026-12-12\)\. A JSON backup leaves `last_encrypted_export_at` out and a JSON restore ignores it/);
+  assert.match(decided, /The storage move deletes the old copy only after an encrypted backup saved on this install \(`install_encrypted_backup_at`, which every encrypted restore clears\), never because of a restored time, and still only after you confirm \(Q12\)\./);
   for (const q of quoted(order)) assert.ok(CODE.includes(q), `plan section 10: "${q}" is in the app's code`);
-  // The wrong sentence is gone from each place that had it.
-  const wrong = /cannot set a false time for the last backup|a restore never sets a false "last backup" time|an edited one could silence/;
+  // No doc says a restore can set a false backup time any more, and none says it cannot (the old,
+  // wrong sentence).
+  const wrong = /cannot set a false time for the last backup|a restore never sets a false "last backup" time|an edited one could silence|can set a false time for the last backup/;
   for (const [label, text] of [['CHANGELOG', flat(log)], ['plan section 10', flat(order)],
-    ['backup-format.js', flat(read('backup-format.js'))], ['test/backup-reminder.test.js', flat(read('test/backup-reminder.test.js'))]])
-    assert.doesNotMatch(text, wrong, `${label}: no longer says a restore cannot set a false backup time`);
-  // What it says is what the code does: only last_backup_at is a device key, a JSON restore writes
-  // every other settings row from the file, the reminder counts from the later of the two times, and
-  // the storage move reads lastExportAt. test/backup-reminder.test.js shows it over HTTP, both hosts.
+    ['backup-format.js', flat(read('backup-format.js'))], ['core/routes/backup-reminder.js', flat(read('core/routes/backup-reminder.js'))]])
+    assert.doesNotMatch(text, wrong, `${label}: no stale sentence on a false backup time`);
+
+  // What it says is what the code does.
   const bf = read('backup-format.js');
   assert.match(bf, /export const DEVICE_SETTINGS_KEYS = \['last_backup_at', 'last_encrypted_export_at', 'install_encrypted_backup_at'\];/);
-  assert.match(bf, /if \(DEVICE_SETTINGS_KEYS\.includes\(r\.key\)\) continue;[^\n]*\r?\n\s*await tx\.run\('INSERT INTO settings \(key, value\) VALUES \(\?, \?\) ON CONFLICT\(key\) DO UPDATE SET value = excluded\.value'/);
-  assert.match(read('core/routes/backup-reminder.js'), /const lastExportAt = await getBackupTime\('last_encrypted_export_at'\);\s*const lastBackupAt = laterStamp\(await getBackupTime\('last_backup_at'\), lastExportAt\);/);
-  // A time in the future: 0 days until then, whole days from it after, and overdue only after more
-  // than the reminder's days (7 by default). No doc says it is off only "until then".
+  assert.match(bf, /tables\.settings = tables\.settings\.filter\(\(r\) => !DEVICE_SETTINGS_KEYS\.includes\(r\.key\)\);/, 'a JSON backup leaves them out');
+  assert.match(bf, /if \(DEVICE_SETTINGS_KEYS\.includes\(r\.key\)\) continue;/, 'a JSON restore skips them');
   const br = read('core/routes/backup-reminder.js');
-  assert.match(br, /export const BACKUP_REMINDER_DEFAULT_DAYS = 7;/);
-  assert.match(br, /return Math\.max\(0, Math\.floor\(\(now\.getTime\(\) - then\) \/ DAY_MS\)\);/, 'a time in the future reads as 0 days; whole days, floored');
-  assert.match(br, /const overdue = reminderDays != null && \(since === null \|\| since > reminderDays\);/, 'overdue only after more than the days');
-  for (const [label, text] of [['CHANGELOG', flat(log)], ['plan section 10', flat(order)]])
-    assert.doesNotMatch(text, /keeps it off until then|keeps the reminder off until then/, `${label}: a time in the future keeps the reminder off longer than "until then"`);
+  assert.match(br, /const lastExportAt = await getBackupTime\('last_encrypted_export_at'\);\s*const lastBackupAt = laterStamp\(await getBackupTime\('last_backup_at'\), lastExportAt\);/);
+  assert.match(br, /if \(!\(then > now\.getTime\(\)\)\) return value;\s*const stamp = toUtcStamp\(now\);\s*await setSetting\(key, stamp\);/, 'a time in the future is stored as now');
+  assert.match(br, /encrypted: \['last_encrypted_export_at', 'last_backup_at', INSTALL_ENCRYPTED_BACKUP_KEY\],/);
+  assert.match(br, /export const INSTALL_ENCRYPTED_BACKUP_KEY = 'install_encrypted_backup_at';/);
+  assert.match(read('core/routes/backup.js'), /await restore\(plain\);[\s\S]*?await forgetInstallBackupTime\(adapter\);[\s\S]*?res\.json\(\{ ok: true, snapshot \}\);/, 'the restore route clears it after a restore');
+  assert.match(read('public/storage-recovery.js'), /await a\.replaceWith\(plain\);[\s\S]{0,300}await forgetInstallBackupTime\(a\);/, 'the recovery screen\'s restore clears it too');
   assert.match(read('public/storage-move-ui.js'), /return \(await r\.json\(\)\)\.installEncryptedBackupAt \|\| null;/);
+  assert.match(read('core/storage-move.js'), /if \(confirmed !== true\) throw new MoveError\('confirm', 'Deleting the old copy cannot be undone\./, 'Q12: still only after you confirm');
   assert.match(read('test/backup-reminder.test.js'), /test\('reminder: an edited JSON file with a recent or future last_encrypted_export_at does not silence the reminder'/);
+  assert.match(read('test/backup-reminder.test.js'), /test\('fixed clock: a backup time in the future counts as now, and the reminder counts from then'/);
+  assert.match(read('test/backup-encrypted-restore.test.js'), /test\('the storage move counts only an encrypted backup saved on this install: a restored or edited time never unlocks it'/);
 });
 
 // The owner's decision of 2026-12-06: "Silent/weaker reminders when Home isn't opened between days:

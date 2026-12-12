@@ -393,25 +393,30 @@ Decided:
   survive a phone restart. If the records cannot be read, the ids are positions, as before
   (`idsFor` in `public/notifications.js`), and a change removes every daily report reminder's
   notification, as after a delete the ids may no longer be in time order (`staleReminderIds`;
-  chosen in the build on 2026-12-07, for the owner to confirm in #23). The plugin removes one
+  chosen in the build on 2026-12-07, confirmed by the owner on 2026-12-12). The plugin removes one
   shown notification by id (`removeDeliveredNotifications`), so no plugin change was needed.
   Known limitation: if the plugin refuses that removal, the notification stays until it is tapped
   or swiped away, or until a new reminder takes its id; `cancel()` keeps a shown notification, and
   a Home load schedules only the reminders that still exist (the CHANGELOG's Known limitations).
+  Confirmed by the owner on 2026-12-12.
 - **Any successful backup, JSON or encrypted, resets the backup reminder** (owner, 2026-12-06).
   These count: the JSON backup, the encrypted full backup, the Ledger List import's automatic
   safety backup and the storage move's backup (both are encrypted full backups). A CSV export does
   not count. A backup counts once the file is saved; a failed save or a closed share sheet counts
   for nothing. The new setting `last_backup_at` is the last backup of any kind;
   `last_encrypted_export_at` keeps its meaning, the last encrypted backup, which the storage move
-  needs (`core/routes/backup-reminder.js`). Chosen in the build, for the owner to confirm in pull
-  request #23: the Ledger List import's safety backup and the storage move's backup count; a JSON
+  needs (`core/routes/backup-reminder.js`). Chosen in the build and confirmed by the owner on
+  2026-12-12: the Ledger List import's safety backup and the storage move's backup count; a JSON
   restore never writes `last_backup_at` (it belongs to this install); an encrypted restore brings
   back the file's own `last_backup_at`, so after an older one the reminder counts from that file.
-  Known limitation, as before #23: a JSON restore still writes the file's
-  `last_encrypted_export_at`, and the reminder and the storage move count from it, so an edited
-  file or one from another install can set a false time for the last backup (the CHANGELOG's Known
-  limitations). Whether to change that is for the owner to decide in #23.
+- **No backup time from a JSON file or from the future** (owner, 2026-12-12). A JSON backup leaves
+  `last_encrypted_export_at` out and a JSON restore ignores it, like `last_backup_at`
+  (`DEVICE_SETTINGS_KEYS` in `backup-format.js`); old v1 and v2 files that carry it still import.
+  A backup time in the future counts as now: the first read stores now in its place. The storage
+  move deletes the old copy only after an encrypted backup saved on this install
+  (`install_encrypted_backup_at`, which every encrypted restore clears), never because of a
+  restored time, and still only after you confirm (Q12). Before, an edited JSON file, or one from
+  another install, could turn the reminder off and let the move delete the old copy.
 - **The follow-up-alarm limit is accepted for now** (owner, 2026-12-06). When a reminder comes and
   Home is not opened before that same reminder's next day, the next day's one comes on the
   plugin's follow-up alarm (`AlarmManager.RTC`: no wakeup, not while the phone is idle), and

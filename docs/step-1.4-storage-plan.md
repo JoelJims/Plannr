@@ -596,6 +596,11 @@ The owner approved this plan and decisions D1–D7 on 2026-11-16.
     it. `lastExportAt` (`last_encrypted_export_at`) keeps its meaning, the last encrypted backup,
     which **Delete the old copy** needs (section 2.4). `last_backup_at` is never in a JSON backup
     and never set by a JSON restore.
+  - **Changed on 2026-12-12** (the owner's decision in #23): `last_encrypted_export_at` is not in a
+    JSON backup and never set by a JSON restore either; a backup time in the future counts as now;
+    and **Delete the old copy** reads `installEncryptedBackupAt` (`install_encrypted_backup_at`,
+    an encrypted backup saved on this install, cleared by every encrypted restore) instead of
+    `lastExportAt`.
 - **A7 (2026-11-16):** the JSON export and import are in the core (`core/routes/backup.js`).
   - The import keeps its order: check the file, save the safety copy through
     `host.snapshot.writeJson`, then replace in one transaction (`backup-format.js`). The answers are
@@ -1340,7 +1345,9 @@ choices made on the way are in the session report's DECISIONS list.
     and only after a confirmation that names the old copy's date ("Anything entered after that is
     not in it"). The damaged file is set aside, never deleted. Refused once the old copy is gone.
   - `deleteOldCopy()`: only on `native-v1`, only with an encrypted backup saved after the move
-    (`last_encrypted_export_at`, a UTC settings stamp, later than `movedAt`), then a confirmation.
+    (`last_encrypted_export_at`, a UTC settings stamp, later than `movedAt`; since 2026-12-12
+    `install_encrypted_backup_at`, saved on this install, never a restored time), then a
+    confirmation.
     The marker records it first, so a stop half-way finishes when done again; never the copy in use.
   - `test/_storage-move-host.js` gains the localStorage side (`local`: limit, export, replace, clear)
     and named snapshots.

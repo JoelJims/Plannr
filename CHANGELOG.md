@@ -20,8 +20,9 @@ next versionCode, when the owner builds the release. User notes: `docs/release-n
 The owner decided five open points on 2026-11-29; each change is its own commit, with a test that
 failed on the code before it. On 2026-12-06 the owner decided three more points for this pull
 request (#23): Home loads keep scheduling every reminder again; deleting a reminder clears only its
-own notification; any successful backup, JSON or encrypted, resets the backup reminder. Not
-released.
+own notification; any successful backup, JSON or encrypted, resets the backup reminder. On
+2026-12-12 the owner confirmed the choices made in the build for those decisions, and decided that a
+backup time can no longer come from a JSON file or from the future (below). Not released.
 
 ### Added
 - **A notification that no longer fits leaves the notification shade by itself** (decision 3).
@@ -81,9 +82,9 @@ released.
   2026-12-06). Before, only an encrypted backup counted, so after a JSON backup Home showed the
   backup reminder again the next time it opened. These backups count: the JSON backup, the
   encrypted full backup, the Ledger List import's automatic safety backup and the storage move's
-  backup (both are encrypted full backups; that these two count was chosen in the build, for the
-  owner to confirm in #23). A CSV export never counts: it is not a backup you can restore. A
-  backup counts once the file is saved: in a browser once the download starts, on the
+  backup (both are encrypted full backups; that these two count was chosen in the build and
+  confirmed by the owner on 2026-12-12). A CSV export never counts: it is not a backup you can
+  restore. A backup counts once the file is saved: in a browser once the download starts, on the
   phone once the share sheet has handed the file over. A save that fails, or a share sheet closed
   without choosing, counts for nothing.
   - How: a new setting, `last_backup_at`, is the last backup of any kind. `POST
@@ -95,15 +96,30 @@ released.
   - `last_encrypted_export_at` and `lastExportAt` keep their meaning: the last verified encrypted
     backup. The storage move still needs an encrypted backup before it deletes the old copy; a
     JSON backup does not meet that rule.
-  - `last_backup_at` belongs to this install, not to the data: a JSON backup leaves it out, and a
-    JSON restore never writes it (`DEVICE_SETTINGS_KEYS` in `backup-format.js`). Chosen in the
-    build, for the owner to confirm in #23. This alone does not stop a JSON file from setting a
-    false time for the last backup: a JSON restore still writes the file's
-    `last_encrypted_export_at`, as before #23, and the reminder counts from it too (Known
-    limitations below).
+  - `last_backup_at` and `last_encrypted_export_at` belong to this install, not to the data: a JSON
+    backup leaves them out, and a JSON restore never writes them, even from a file that has them
+    (`DEVICE_SETTINGS_KEYS` in `backup-format.js`). Old v1 and v2 files that carry them still
+    import; only these keys are ignored. For `last_backup_at` this was chosen in the build and
+    confirmed by the owner on 2026-12-12. For `last_encrypted_export_at` it is the owner's decision
+    of 2026-12-12: before, a JSON backup carried it and a JSON restore wrote it, so an edited file,
+    or one from another install, could turn the backup reminder off.
   - Home's Backup reminder box now says "Warns you when a backup is overdue." Its What's this text
     says that a JSON backup or an encrypted full backup clears it once the file is saved, that the
     Ledger List import's safety backup counts too, and that a CSV export does not.
+- **A backup time in the future counts as now** (the owner's decision of 2026-12-12). The first
+  read that finds one (`GET /api/backup/reminder`, and every answer built the same way) stores now
+  in its place, so the reminder counts from that moment, as after a backup made then. Before, a
+  time in the future read as 0 days until it came, and the reminder stayed off until 8 days after
+  it (with the default 7 days).
+- **The storage move deletes the old copy only after an encrypted backup saved on this install**
+  (the owner's decision of 2026-12-12). An encrypted backup now also stamps
+  `install_encrypted_backup_at`; `GET /api/backup/reminder` answers it as
+  `installEncryptedBackupAt`, and **Delete the old copy** reads it instead of `lastExportAt`. A
+  JSON backup leaves it out and a JSON restore ignores it, and every encrypted restore clears it
+  (the restore route and the recovery screen's restore, `forgetInstallBackupTime`), so a time that
+  came back with a restore never counts. The old copy still stays until you confirm (Q12). An
+  install that moved and saved its encrypted backup before this build saves one more encrypted
+  backup before the old copy can be deleted.
 - **Full storage.** A save, import or restore that hits a full storage now says "Plannr has run
   out of storage space." on every platform: the phone and the dev server answer the same constant
   (`STORAGE_FULL` in `request-rules.js`), and it names no device (decision 5). Before, it said
@@ -141,31 +157,22 @@ released.
   or swipe it away, or until a new reminder takes its id (the plugin's `schedule()` removes the
   shown notification of each id it schedules). Why nothing else removes it: `cancel()` only stops
   what is still to come and keeps a shown notification, and a Home load schedules only the
-  reminders that still exist.
+  reminders that still exist. Confirmed by the owner on 2026-12-12.
 - **When the plugin's stored records cannot be read** (`getPending()` fails), the ids are positions
   in the time-sorted list, as before 2026-12-06. Then any change on Home but a time added at the end
   removes every daily report reminder's notification from the shade (101–105), the unchanged ones
   too. Why not only the ids by position: after a delete the ids are no longer in time order, so
   positions could remove an unchanged reminder's notification and leave the changed or deleted
   one's, whose Send PDF would make the old PDF (found in the review of #23 on 2026-12-07). Chosen
-  in the build, for the owner to confirm in #23.
+  in the build and confirmed by the owner on 2026-12-12.
 - **An encrypted restore brings back the file's own backup times.** An encrypted backup is the
   whole database, so restoring an older one brings back its `last_backup_at` and
   `last_encrypted_export_at`. The backup reminder then counts from that file's last backup, and
-  Home may show it at once. A JSON restore leaves `last_backup_at` as it is, but not
-  `last_encrypted_export_at` (the next point).
-- **A JSON restore brings back the file's `last_encrypted_export_at`**, as before #23. A JSON
-  backup carries that setting (only `last_backup_at` is left out), and a JSON restore writes it
-  from the file (`applyBackup` in `backup-format.js`). The backup reminder counts from the later of
-  `last_backup_at` and `last_encrypted_export_at`, and the storage move reads
-  `last_encrypted_export_at` for its encrypted-backup rule. So an edited file, or a file from
-  another install, can set a false time for the last backup. A recent time turns the reminder off.
-  A time in the future keeps it off until more than the reminder's days (7 by default) have passed
-  since that time, in whole days: 8 days after that time by default. Until that time `daysSince`
-  reads as 0 (`daysSinceUtc` in `core/routes/backup-reminder.js`). A JSON backup does not end that,
-  and an encrypted backup does, as it sets the time to now. A time later than the storage move
-  also lets the move delete the old copy with no encrypted backup of this data saved since the
-  move. Whether to change this is for the owner to decide in #23.
+  Home may show it at once (a time in the future counts as now). A JSON restore leaves both as they
+  are. The storage move does not count a restored time: every encrypted restore clears its own
+  record, `install_encrypted_backup_at`. Confirmed by the owner on 2026-12-12.
+- No longer a limit (fixed on 2026-12-12): a JSON file can no longer set the last backup time, and
+  a time in the future no longer keeps the reminder off (Changed, above).
 
 ### Docs
 - **The reminder data change is one-way, and accepted** (decision 1): once a reminder is saved in
@@ -174,7 +181,13 @@ released.
 - **The reminder's Send PDF covers all transactions, as built** (decision 2): confirmed, so it is
   decided rather than for the owner to confirm, in the plan (section 10, where decisions 3 to 5
   are recorded too) and in the Send PDF section below. The release certificate's fingerprint is
-  still not recorded (the owner skipped it for now).
+  recorded in pull request #24 (not merged yet).
+- **The choices for the owner to confirm in #23 are confirmed** (the owner, 2026-12-12): the
+  Ledger List import's and the storage move's backups count; a JSON restore never writes
+  `last_backup_at`; an encrypted restore brings back the file's own backup times; with no stored
+  records, a change removes every daily report reminder's notification; a deleted reminder's
+  notification may stay if the plugin refuses to remove it. The follow-up-alarm limit stays
+  accepted, as decided on 2026-12-06.
 - **A device check for decision 3 and the backup reminder**: the phone checklist's check 10.13
   shows two reminders, then (a) changes another reminder's Theme, (b) removes the first, (c) adds
   an earlier time, (d) loads Home again and (e) saves a JSON backup on the device, and says which
@@ -206,12 +219,15 @@ released.
   cannot be read; `test/notifications.test.js` also checks that a change then removes every daily
   report reminder's notification, so a changed or deleted reminder's never stays, also after a
   delete moved the ids out of time order. `test/backup-reminder.test.js` (both passes) checks the
-  JSON and encrypted kinds, the later of the two times, the refused kind, that `last_backup_at` is
-  never in a JSON backup or set by a JSON restore, that a JSON restore still writes the file's
-  `last_encrypted_export_at` and the reminder counts from it (the known limitation above), and the
-  storage move's encrypted-backup rule; `npm run test:backup-shade` checks a JSON backup and an
-  encrypted backup each reset the reminder on the next Home load, and that a failed save and the
-  CSV exports record nothing.
+  JSON and encrypted kinds, the later of the two times, the refused kind, that `last_backup_at` and
+  `last_encrypted_export_at` are never in a JSON backup or set by a JSON restore (an edited file
+  with a recent or future time does not silence the reminder, and an old v1 file that has the field
+  still imports), that a time in the future counts as now, and the storage move's encrypted-backup
+  rule; `test/backup-encrypted-restore.test.js` (both passes) and `npm run test:storage-startup`
+  check that a restored or edited time never unlocks **Delete the old copy**, that an encrypted
+  backup saved on this install does, and that it still asks you to confirm first (Q12);
+  `npm run test:backup-shade` checks a JSON backup and an encrypted backup each reset the reminder
+  on the next Home load, and that a failed save and the CSV exports record nothing.
 
 ## Merged into `main` — the reminder's Send PDF (branch `ws4-d-remind-send`, pull request #22)
 

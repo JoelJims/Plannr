@@ -712,7 +712,9 @@ the phone's JSON file, table by table and row by row.
    may differ without counting as a difference in your data: the export time (`exportedAt`), and
    the setting `last_encrypted_export_at` (when the last encrypted backup was saved; step 9 says why
    it can differ). The setting `last_backup_at` (the last backup of any kind, in a build with pull
-   request #23) is never in a JSON backup, so it never shows here. Every table line and the
+   request #23) is never in a JSON backup, so it never shows here. From the build with #23 on,
+   `last_encrypted_export_at` is not in a JSON backup either; a file from an older build may still
+   have it, and the comparison leaves it out. Every table line and the
    `sequences` line must say `same`, and the last line must be `ALL THE SAME`. If not, stop (A4).
 
    It uses the export times for one check: it refuses a second file that is not a new export. That
@@ -1315,7 +1317,8 @@ all of it matches. The old copy stays until you delete it, and **Move data back*
 - [ ] **Move data back**: Plannr reopens on the old storage, everything there; the section says
       "Your data was moved back to the old storage on <date>. The database file is kept." Then move
       again.
-- [ ] **Delete the old copy** asks for an encrypted backup saved after the move first; after one, it
+- [ ] **Delete the old copy** asks for an encrypted backup saved on this phone after the move
+      first (from the build with #23 on, a restored backup's time does not count); after one, it
       asks to confirm, deletes it, and the meter no longer counts an old copy.
 - [ ] If Plannr is closed during the move (swipe it away while "Moving your data…" shows), it
       reopens on the old storage with everything, and offers **Continue** or **Not now**.
