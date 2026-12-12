@@ -104,8 +104,16 @@ update those installs.
   (its alias).
 - **Both passwords and the alias in a password manager.** A key without its passwords is as lost as
   no key.
-- Write down the certificate's SHA-256 fingerprint (printed by `apksigner verify --print-certs` on
-  a signed APK). It is public, and it lets anyone check that a later APK came from the same key.
+- [x] Done (2026-12-12): write down the certificate's SHA-256 fingerprint (printed by
+  `apksigner verify --print-certs` on a signed APK). It is public, and it lets anyone check that a
+  later APK came from the same key. It is recorded here:
+
+  **Release key (alias plannr) — signing certificate SHA-256**
+
+  - SHA256: `86:19:91:87:D4:DE:05:06:35:4D:E1:00:08:3B:4E:85:49:0D:60:9C:12:57:3A:45:5B:B0:30:18:02:76:27:99`
+  - apksigner format: `86199187d4de0506354de100083b4e85490d609c12573a455bb0301802762799`
+
+  After building the release APK, check it with apksigner verify --print-certs and confirm this fingerprint matches.
 - Never e-mail the key, never put it in a chat, never in git, never in a cloud folder.
 
 ### 1.4 If the key is lost
