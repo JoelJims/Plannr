@@ -11,6 +11,7 @@
 import { useOldCopy, MoveError } from './core/storage-move.js';
 import { openCapacitorAdapter } from './db-adapter-capacitor.js';
 import { MAIN_NAME, phonePlugins } from './storage-native.js';
+import { forgetInstallBackupTime } from './core/routes/backup-reminder.js';
 
 const dayText = (iso) => {
   const d = new Date(iso);
@@ -38,7 +39,12 @@ export async function restoreIntoFile({ host, plugins, encBytes, passphrase }) {
   let setAside = null;
   if (await host.main.exists()) setAside = await host.main.setAside(new Date().toISOString());
   const a = await openCapacitorAdapter({ ...plugins, name: MAIN_NAME }); // a new, empty file
-  try { await a.replaceWith(plain); } finally { await a.close(); }
+  try {
+    await a.replaceWith(plain);
+    // The restored file's record of an encrypted backup saved on this install is not this install's:
+    // the storage move must not count it (the owner's decision of 2026-12-12 in #23).
+    await forgetInstallBackupTime(a);
+  } finally { await a.close(); }
   return { setAside };
 }
 

@@ -86,8 +86,8 @@ export async function phoneStorageInfo() {
   return { kind: 'file', databaseBytes: file.sizeBytes, freeBytes: file.freeBytes, oldCopyBytes: measureStorage().databaseBytes };
 }
 
-// A full storage answers request-rules.js STORAGE_FULL (Q11, the owner's text, 2026-11-28), the same
-// before and after the move. Before the move "full" is Plannr's own space inside the app (the
+// A full storage answers request-rules.js STORAGE_FULL (Q11, the owner's text: 2026-11-28, reworded
+// for every platform by decision 5 on 2026-11-29), the same before and after the move. Before the move "full" is Plannr's own space inside the app (the
 // localStorage limit above), not the phone's; the text that said so was replaced by the owner's.
 
 export function installFetchShim(repo) {
