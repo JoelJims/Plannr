@@ -129,7 +129,9 @@ async function hostFor(storage, backup) {
     lastEncryptedBackupAt: async () => {
       const r = await fetch('/api/backup/reminder');
       if (!r.ok) return null;
-      return (await r.json()).lastExportAt || null;
+      // An encrypted backup saved on this install, never a time that came back with a restore (the
+      // owner's decision of 2026-12-12 in #23; core/routes/backup-reminder.js).
+      return (await r.json()).installEncryptedBackupAt || null;
     },
     kvvfs: openKvvfsAdapter,
   });

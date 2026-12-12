@@ -21,6 +21,23 @@
 // datetime('now'), so a test can fix the clock. The settings are read and written through ctx.adapter,
 // the async database interface (step 1.4 B14).
 
+// The storage move's own record (the owner's decision of 2026-12-12 in #23): when an encrypted backup
+// was last saved on THIS install. Stamped only by mark-exported (kind 'encrypted'). A JSON backup
+// leaves it out and a JSON restore ignores it (backup-format.js DEVICE_SETTINGS_KEYS), and every
+// encrypted restore clears it (forgetInstallBackupTime: core/routes/backup.js, and the recovery
+// screen's restore in public/storage-recovery.js), so a time that came back with a restore never lets
+// the storage move delete the old copy (core/storage-move.js deleteOldCopy, through GET's
+// installEncryptedBackupAt in public/storage-move-ui.js). last_encrypted_export_at stays the
+// reminder's: an encrypted restore brings it back as it was in the file (confirmed by the owner on
+// 2026-12-12).
+export const INSTALL_ENCRYPTED_BACKUP_KEY = 'install_encrypted_backup_at';
+
+/** After an encrypted restore: the restored database's record of an encrypted backup saved on this
+ *  install is not this install's, so it is removed. */
+export async function forgetInstallBackupTime(adapter) {
+  await adapter.run('DELETE FROM settings WHERE key = ?', [INSTALL_ENCRYPTED_BACKUP_KEY]);
+}
+
 export const BACKUP_REMINDER_DEFAULT_DAYS = 7;
 export const BACKUP_REMINDER_MIN_DAYS = 1;
 export const BACKUP_REMINDER_MAX_DAYS = 365;
@@ -54,7 +71,7 @@ export function laterStamp(a, b) {
 // What POST /api/backup/mark-exported stamps, by `kind`. No kind is 'encrypted', as before the
 // decision of 2026-12-06 (the only kind there was).
 const MARK_KINDS = {
-  encrypted: ['last_encrypted_export_at', 'last_backup_at'],
+  encrypted: ['last_encrypted_export_at', 'last_backup_at', INSTALL_ENCRYPTED_BACKUP_KEY],
   json: ['last_backup_at'],
 };
 
@@ -92,16 +109,19 @@ export function register(app, ctx) {
     return Number.isInteger(n) && n >= BACKUP_REMINDER_MIN_DAYS && n <= BACKUP_REMINDER_MAX_DAYS ? n : BACKUP_REMINDER_DEFAULT_DAYS;
   }
 
-  // lastExportAt: the last encrypted backup (its meaning is unchanged; the storage move reads it).
+  // lastExportAt: the last encrypted backup (its meaning is unchanged).
   // lastBackupAt: the last backup of either kind, the later of the two; daysSince and overdue count
   // from it.
+  // installEncryptedBackupAt: the last encrypted backup saved on this install, never a restored time;
+  // the storage move reads it.
   async function getBackupReminderStatus() {
     const lastExportAt = await getBackupTime('last_encrypted_export_at');
     const lastBackupAt = laterStamp(await getBackupTime('last_backup_at'), lastExportAt);
     const reminderDays = await getBackupReminderDays();
     const since = lastBackupAt ? daysSinceUtc(lastBackupAt, host.now()) : null;
     const overdue = reminderDays != null && (since === null || since > reminderDays);
-    return { lastExportAt, lastBackupAt, reminderDays, daysSince: since, overdue };
+    const installEncryptedBackupAt = await getBackupTime(INSTALL_ENCRYPTED_BACKUP_KEY);
+    return { lastExportAt, lastBackupAt, reminderDays, daysSince: since, overdue, installEncryptedBackupAt };
   }
 
   app.get('/api/backup/reminder', auth, async (req, res) => { res.json(await getBackupReminderStatus()); });

@@ -17,7 +17,7 @@ after(async () => { await H.stopApp(); });
 
 const STAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 const clearReminderSettings = () => H.db.prepare(
-  "DELETE FROM settings WHERE key IN ('last_encrypted_export_at', 'last_backup_at', 'backup_reminder_days')",
+  "DELETE FROM settings WHERE key IN ('last_encrypted_export_at', 'last_backup_at', 'install_encrypted_backup_at', 'backup_reminder_days')",
 ).run();
 const setting = (key) => (H.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) || {}).value;
 
@@ -29,7 +29,7 @@ beforeEach(() => clearReminderSettings());
 test('reminder: a never-exported install is overdue, with the default 7 days and no false day count', async () => {
   const r = await H.get('/api/backup/reminder');
   assert.strictEqual(r.status, 200);
-  assert.deepStrictEqual(r.json, { lastExportAt: null, lastBackupAt: null, reminderDays: 7, daysSince: null, overdue: true });
+  assert.deepStrictEqual(r.json, { lastExportAt: null, lastBackupAt: null, reminderDays: 7, daysSince: null, overdue: true, installEncryptedBackupAt: null });
 });
 
 test('reminder: mark-exported stamps now (UTC, the *_at shape) and clears overdue', async () => {
@@ -143,7 +143,7 @@ test('reminder: an edited JSON file with a recent or future last_encrypted_expor
     assert.strictEqual(imp.status, 200, `${value}: ${JSON.stringify(imp.json)}`);
     assert.strictEqual(setting('last_encrypted_export_at'), undefined, `${value}: never written from a file`);
     const r = (await H.get('/api/backup/reminder')).json;
-    assert.deepStrictEqual(r, { lastExportAt: null, lastBackupAt: null, reminderDays: 7, daysSince: null, overdue: true }, value);
+    assert.deepStrictEqual(r, { lastExportAt: null, lastBackupAt: null, reminderDays: 7, daysSince: null, overdue: true, installEncryptedBackupAt: null }, value);
     // An install that has its own encrypted backup keeps that time.
     const own = (await H.post('/api/backup/mark-exported', { kind: 'encrypted' })).json.lastExportAt;
     assert.strictEqual((await H.post('/api/backup/import', file)).status, 200);
@@ -236,7 +236,7 @@ test('fixed clock: mark-exported stamps host.now() exactly, not the database clo
   const r = await call('POST /api/backup/mark-exported');
   assert.strictEqual(r.body.lastExportAt, '2026-03-10 12:00:00');
   assert.strictEqual((await adapter.get("SELECT value FROM settings WHERE key = 'last_encrypted_export_at'")).value, '2026-03-10 12:00:00');
-  assert.deepStrictEqual(r.body, { lastExportAt: '2026-03-10 12:00:00', lastBackupAt: '2026-03-10 12:00:00', reminderDays: 7, daysSince: 0, overdue: false });
+  assert.deepStrictEqual(r.body, { lastExportAt: '2026-03-10 12:00:00', lastBackupAt: '2026-03-10 12:00:00', reminderDays: 7, daysSince: 0, overdue: false, installEncryptedBackupAt: '2026-03-10 12:00:00' });
   assert.strictEqual((await adapter.get("SELECT value FROM settings WHERE key = 'last_backup_at'")).value, '2026-03-10 12:00:00');
 });
 
@@ -248,27 +248,27 @@ test('fixed clock: the reminder counts from the later of the last JSON or encryp
   await call('POST /api/backup/mark-exported', { kind: 'encrypted' }); // 2026-03-10 12:00:00
   clock.now = new Date('2026-03-15T12:00:00Z');
   const j = await call('POST /api/backup/mark-exported', { kind: 'json' });
-  assert.deepStrictEqual(j.body, { lastExportAt: '2026-03-10 12:00:00', lastBackupAt: '2026-03-15 12:00:00', reminderDays: 7, daysSince: 0, overdue: false });
+  assert.deepStrictEqual(j.body, { lastExportAt: '2026-03-10 12:00:00', lastBackupAt: '2026-03-15 12:00:00', reminderDays: 7, daysSince: 0, overdue: false, installEncryptedBackupAt: '2026-03-10 12:00:00' });
   clock.now = new Date('2026-03-20T12:00:00Z');
-  assert.deepStrictEqual(await status(), { lastExportAt: '2026-03-10 12:00:00', lastBackupAt: '2026-03-15 12:00:00', reminderDays: 7, daysSince: 5, overdue: false }, 'counted from the JSON backup');
+  assert.deepStrictEqual(await status(), { lastExportAt: '2026-03-10 12:00:00', lastBackupAt: '2026-03-15 12:00:00', reminderDays: 7, daysSince: 5, overdue: false, installEncryptedBackupAt: '2026-03-10 12:00:00' }, 'counted from the JSON backup');
   clock.now = new Date('2026-03-23T12:00:00Z');
   const late = await status();
   assert.deepStrictEqual([late.daysSince, late.overdue], [8, true], '8 days after the JSON backup');
   // An encrypted time later than last_backup_at (an install from before this change, say) wins.
   await adapter.run("UPDATE settings SET value = '2026-03-22 12:00:00' WHERE key = 'last_encrypted_export_at'");
-  assert.deepStrictEqual(await status(), { lastExportAt: '2026-03-22 12:00:00', lastBackupAt: '2026-03-22 12:00:00', reminderDays: 7, daysSince: 1, overdue: false });
+  assert.deepStrictEqual(await status(), { lastExportAt: '2026-03-22 12:00:00', lastBackupAt: '2026-03-22 12:00:00', reminderDays: 7, daysSince: 1, overdue: false, installEncryptedBackupAt: '2026-03-10 12:00:00' });
   // Only the encrypted time, as on an install from before this change.
   await adapter.run("DELETE FROM settings WHERE key = 'last_backup_at'");
-  assert.deepStrictEqual(await status(), { lastExportAt: '2026-03-22 12:00:00', lastBackupAt: '2026-03-22 12:00:00', reminderDays: 7, daysSince: 1, overdue: false });
+  assert.deepStrictEqual(await status(), { lastExportAt: '2026-03-22 12:00:00', lastBackupAt: '2026-03-22 12:00:00', reminderDays: 7, daysSince: 1, overdue: false, installEncryptedBackupAt: '2026-03-10 12:00:00' });
   // Only a JSON backup, ever.
   await adapter.run("DELETE FROM settings WHERE key = 'last_encrypted_export_at'");
   await call('POST /api/backup/mark-exported', { kind: 'json' });
-  assert.deepStrictEqual(await status(), { lastExportAt: null, lastBackupAt: '2026-03-23 12:00:00', reminderDays: 7, daysSince: 0, overdue: false });
+  assert.deepStrictEqual(await status(), { lastExportAt: null, lastBackupAt: '2026-03-23 12:00:00', reminderDays: 7, daysSince: 0, overdue: false, installEncryptedBackupAt: '2026-03-10 12:00:00' });
 });
 
-// The storage move's own rule is unchanged: deleting the old copy needs an ENCRYPTED backup saved
-// after the move. public/storage-move-ui.js gives the move GET's lastExportAt as that time, so a JSON
-// backup must not count there.
+// The storage move's own rule: deleting the old copy needs an ENCRYPTED backup saved on this install
+// after the move. public/storage-move-ui.js gives the move GET's installEncryptedBackupAt as that time
+// (since 2026-12-12; before, lastExportAt), so a JSON backup must not count there.
 test('fixed clock: a JSON backup does not meet the storage move\'s encrypted-backup rule; an encrypted one does', async () => {
   const { call, clock, status } = await fixedClockApp();
   const move = await import(pathToFileURL(path.join(__dirname, '..', 'core', 'storage-move.js')).href);
@@ -276,7 +276,7 @@ test('fixed clock: a JSON backup does not meet the storage move\'s encrypted-bac
     marker: { read: async () => ({ storage: move.MARKER_NATIVE, movedAt: '2026-03-10T00:00:00.000Z' }), write: async () => {} },
     local: { exists: async () => true },
     now: () => new Date(clock.now.getTime()),
-    lastEncryptedBackupAt: async () => (await status()).lastExportAt || null, // as public/storage-move-ui.js does
+    lastEncryptedBackupAt: async () => (await status()).installEncryptedBackupAt || null, // as public/storage-move-ui.js does
   };
   const stepOf = async () => { try { await move.deleteOldCopy(host); return 'deleted'; } catch (e) { return e.step; } };
   assert.strictEqual(await stepOf(), 'backup', 'no backup yet');
@@ -287,7 +287,7 @@ test('fixed clock: a JSON backup does not meet the storage move\'s encrypted-bac
   await call('POST /api/backup/mark-exported', { kind: 'encrypted' });
   assert.strictEqual(await stepOf(), 'confirm', 'an encrypted backup meets it (the next step asks to confirm)');
   const fs = require('node:fs');
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'storage-move-ui.js'), 'utf8'), /return \(await r\.json\(\)\)\.lastExportAt \|\| null;/, 'storage-move-ui.js still reads lastExportAt');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'storage-move-ui.js'), 'utf8'), /return \(await r\.json\(\)\)\.installEncryptedBackupAt \|\| null;/, 'storage-move-ui.js reads installEncryptedBackupAt');
 });
 
 test('fixed clock: days since is floored, and overdue starts only AFTER the threshold', async () => {

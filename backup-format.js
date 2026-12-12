@@ -92,7 +92,9 @@ export const CONTACT_SETTINGS_KEYS = ['daily_report_recipients', 'daily_report_w
 // are ignored): a file's value would describe another install or an older moment. (An encrypted
 // restore replaces the whole database file, so it brings back the values that file had, which are
 // older than the file itself; the storage move does not count them: core/storage-move.js.)
-export const DEVICE_SETTINGS_KEYS = ['last_backup_at', 'last_encrypted_export_at'];
+//   install_encrypted_backup_at  the storage move's record of an encrypted backup saved on this
+//                             install (core/routes/backup-reminder.js; an encrypted restore clears it).
+export const DEVICE_SETTINGS_KEYS = ['last_backup_at', 'last_encrypted_export_at', 'install_encrypted_backup_at'];
 // What a restored user's password_hash is set to: there is no login, so no real hash is ever needed.
 export const NO_PASSWORD = 'local-single-user-no-auth';
 

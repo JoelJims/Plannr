@@ -484,7 +484,7 @@ test('Decisions of 2026-12-06: their known limitations are logged, and the choic
   assert.match(n, /if \(!records\) return \[\.\.\.SLOT_IDS\];/, 'no records: a change removes every daily notification');
   // The tracked file at the root: public/backup-format.js is a git-ignored copy that exists only
   // after `npm run sync:public-modules`.
-  assert.match(read('backup-format.js'), /export const DEVICE_SETTINGS_KEYS = \['last_backup_at', 'last_encrypted_export_at'\];/);
+  assert.match(read('backup-format.js'), /export const DEVICE_SETTINGS_KEYS = \['last_backup_at', 'last_encrypted_export_at', 'install_encrypted_backup_at'\];/);
 
   const order = section(read('docs/share-and-reminder-pdf-plan.md'), '## 10. ');
   const decided = flat(order.slice(order.indexOf('Decided:'), order.indexOf('Decided in the build (2026-11-28)')));
@@ -535,7 +535,7 @@ test('Decisions of 2026-12-06: a JSON restore still writes the file\'s last_encr
   // every other settings row from the file, the reminder counts from the later of the two times, and
   // the storage move reads lastExportAt. test/backup-reminder.test.js shows it over HTTP, both hosts.
   const bf = read('backup-format.js');
-  assert.match(bf, /export const DEVICE_SETTINGS_KEYS = \['last_backup_at', 'last_encrypted_export_at'\];/);
+  assert.match(bf, /export const DEVICE_SETTINGS_KEYS = \['last_backup_at', 'last_encrypted_export_at', 'install_encrypted_backup_at'\];/);
   assert.match(bf, /if \(DEVICE_SETTINGS_KEYS\.includes\(r\.key\)\) continue;[^\n]*\r?\n\s*await tx\.run\('INSERT INTO settings \(key, value\) VALUES \(\?, \?\) ON CONFLICT\(key\) DO UPDATE SET value = excluded\.value'/);
   assert.match(read('core/routes/backup-reminder.js'), /const lastExportAt = await getBackupTime\('last_encrypted_export_at'\);\s*const lastBackupAt = laterStamp\(await getBackupTime\('last_backup_at'\), lastExportAt\);/);
   // A time in the future: 0 days until then, whole days from it after, and overdue only after more
@@ -546,7 +546,7 @@ test('Decisions of 2026-12-06: a JSON restore still writes the file\'s last_encr
   assert.match(br, /const overdue = reminderDays != null && \(since === null \|\| since > reminderDays\);/, 'overdue only after more than the days');
   for (const [label, text] of [['CHANGELOG', flat(log)], ['plan section 10', flat(order)]])
     assert.doesNotMatch(text, /keeps it off until then|keeps the reminder off until then/, `${label}: a time in the future keeps the reminder off longer than "until then"`);
-  assert.match(read('public/storage-move-ui.js'), /return \(await r\.json\(\)\)\.lastExportAt \|\| null;/);
+  assert.match(read('public/storage-move-ui.js'), /return \(await r\.json\(\)\)\.installEncryptedBackupAt \|\| null;/);
   assert.match(read('test/backup-reminder.test.js'), /test\('reminder: an edited JSON file with a recent or future last_encrypted_export_at does not silence the reminder'/);
 });
 

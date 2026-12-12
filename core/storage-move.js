@@ -250,7 +250,9 @@ export async function decideAtStartup({ marker, candidate, main, mainOk, moveInP
 //   local.open()             an adapter on it (for the check)
 //   local.clear()            delete it (the kvvfs-local-* keys)
 //   main.exists(), main.quickCheckOk(), main.setAside(stamp)
-//   lastEncryptedBackupAt()  settings.last_encrypted_export_at of the data in use ('YYYY-MM-DD HH:MM:SS', UTC) or null
+//   lastEncryptedBackupAt()  when an encrypted backup was last saved on THIS install ('YYYY-MM-DD HH:MM:SS', UTC) or
+//                            null: settings.install_encrypted_backup_at, never a time that came back with a restore
+//                            (core/routes/backup-reminder.js; a time in the future reads as now there)
 
 /** kvvfs keeps a database byte as up to 2 characters of localStorage (hex; runs of zeros are shorter). */
 export const KVVFS_CHARS_PER_BYTE = 2;
