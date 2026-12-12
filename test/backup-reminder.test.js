@@ -315,6 +315,29 @@ test('fixed clock: a clock set back before the last backup reads as 0 days, not 
   assert.deepStrictEqual([s.daysSince, s.overdue], [0, false]);
 });
 
+// The owner's decision of 2026-12-12 in #23: a backup time in the future counts as "now". The first
+// read that finds one stores now in its place, so the reminder counts from that moment, exactly as
+// after a backup made then. Before, a time in the future read as 0 days until it came, so the
+// reminder stayed off until 8 days after it (with the default 7 days).
+test('fixed clock: a backup time in the future counts as now, and the reminder counts from then', async () => {
+  for (const keys of [['last_encrypted_export_at'], ['last_backup_at'], ['last_encrypted_export_at', 'last_backup_at']]) {
+    const { clock, status, adapter } = await fixedClockApp(); // now: 2026-03-10 12:00:00
+    for (const k of keys) await adapter.run('INSERT INTO settings (key, value) VALUES (?, ?)', [k, '2099-01-01 00:00:00']);
+    const first = await status();
+    assert.deepStrictEqual([first.lastBackupAt, first.daysSince, first.overdue], ['2026-03-10 12:00:00', 0, false], `${keys}: counts as now`);
+    if (keys.includes('last_encrypted_export_at')) assert.strictEqual(first.lastExportAt, '2026-03-10 12:00:00', `${keys}: lastExportAt too`);
+    for (const k of keys) assert.strictEqual((await adapter.get('SELECT value FROM settings WHERE key = ?', [k])).value, '2026-03-10 12:00:00', `${k} now stores now`);
+    clock.now = new Date('2026-03-17T12:00:00Z');
+    assert.deepStrictEqual([(await status()).daysSince, (await status()).overdue], [7, false], `${keys}: 7 days later, not overdue yet`);
+    clock.now = new Date('2026-03-18T12:00:00Z');
+    assert.deepStrictEqual([(await status()).daysSince, (await status()).overdue], [8, true], `${keys}: 8 days later, overdue, as after a backup made then`);
+  }
+  // A time in the past is left as it is.
+  const { status, adapter } = await fixedClockApp();
+  await adapter.run("INSERT INTO settings (key, value) VALUES ('last_backup_at', '2026-03-09 12:00:00')");
+  assert.deepStrictEqual([(await status()).lastBackupAt, (await status()).daysSince], ['2026-03-09 12:00:00', 1]);
+});
+
 test('fixed clock: daysSinceUtc and toUtcStamp on their own', async () => {
   const { daysSinceUtc, toUtcStamp } = await loadCore();
   assert.strictEqual(toUtcStamp(new Date('2026-12-31T23:59:59.999Z')), '2026-12-31 23:59:59');

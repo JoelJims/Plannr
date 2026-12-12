@@ -70,6 +70,20 @@ export function register(app, ctx) {
     return (r && r.value) ? r.value : null;
   }
 
+  // A backup time, with a time in the future counted as now (the owner's decision of 2026-12-12 in
+  // #23): the first read that finds one stores now in its place, so the reminder counts from that
+  // moment, as after a backup made then. A time that does not read as a time is left as it is.
+  async function getBackupTime(key) {
+    const value = await getSetting(key);
+    if (!value) return null;
+    const then = new Date(String(value).replace(' ', 'T') + 'Z').getTime();
+    const now = host.now();
+    if (!(then > now.getTime())) return value;
+    const stamp = toUtcStamp(now);
+    await setSetting(key, stamp);
+    return stamp;
+  }
+
   async function getBackupReminderDays() {
     const r = await adapter.get("SELECT value FROM settings WHERE key = 'backup_reminder_days'");
     if (!r || r.value == null) return BACKUP_REMINDER_DEFAULT_DAYS;
@@ -82,8 +96,8 @@ export function register(app, ctx) {
   // lastBackupAt: the last backup of either kind, the later of the two; daysSince and overdue count
   // from it.
   async function getBackupReminderStatus() {
-    const lastExportAt = await getSetting('last_encrypted_export_at');
-    const lastBackupAt = laterStamp(await getSetting('last_backup_at'), lastExportAt);
+    const lastExportAt = await getBackupTime('last_encrypted_export_at');
+    const lastBackupAt = laterStamp(await getBackupTime('last_backup_at'), lastExportAt);
     const reminderDays = await getBackupReminderDays();
     const since = lastBackupAt ? daysSinceUtc(lastBackupAt, host.now()) : null;
     const overdue = reminderDays != null && (since === null || since > reminderDays);

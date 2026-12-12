@@ -537,7 +537,7 @@ test('Decisions of 2026-12-06: a JSON restore still writes the file\'s last_encr
   const bf = read('backup-format.js');
   assert.match(bf, /export const DEVICE_SETTINGS_KEYS = \['last_backup_at', 'last_encrypted_export_at'\];/);
   assert.match(bf, /if \(DEVICE_SETTINGS_KEYS\.includes\(r\.key\)\) continue;[^\n]*\r?\n\s*await tx\.run\('INSERT INTO settings \(key, value\) VALUES \(\?, \?\) ON CONFLICT\(key\) DO UPDATE SET value = excluded\.value'/);
-  assert.match(read('core/routes/backup-reminder.js'), /const lastExportAt = await getSetting\('last_encrypted_export_at'\);\s*const lastBackupAt = laterStamp\(await getSetting\('last_backup_at'\), lastExportAt\);/);
+  assert.match(read('core/routes/backup-reminder.js'), /const lastExportAt = await getBackupTime\('last_encrypted_export_at'\);\s*const lastBackupAt = laterStamp\(await getBackupTime\('last_backup_at'\), lastExportAt\);/);
   // A time in the future: 0 days until then, whole days from it after, and overdue only after more
   // than the reminder's days (7 by default). No doc says it is off only "until then".
   const br = read('core/routes/backup-reminder.js');
