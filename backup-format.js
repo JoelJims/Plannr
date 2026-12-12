@@ -80,17 +80,19 @@ const PRIMARY_KEY = { ledger_mains: 'code', ledger_subs: 'code', settings: 'key'
 // of a user-facing export unless explicitly asked for, so a backup you share carries no personal data.
 // share_email_to (the share-PDF email recipients, core/routes/notification-times.js) is contact data too.
 export const CONTACT_SETTINGS_KEYS = ['daily_report_recipients', 'daily_report_whatsapp', 'share_email_to'];
-// Settings keys that belong to this install, not to the data (the owner's decision of 2026-12-06):
-// last_backup_at, when this install last handed over a backup of any kind (core/routes/backup-reminder.js).
+// Settings keys that belong to this install, not to the data:
+//   last_backup_at            when this install last handed over a backup of any kind (the owner's
+//                             decision of 2026-12-06; core/routes/backup-reminder.js).
+//   last_encrypted_export_at  when this install last saved an encrypted backup (the owner's decision
+//                             of 2026-12-12, pull request #23: before, a JSON backup carried it and a
+//                             JSON restore wrote it, so an edited file, or one from another install,
+//                             could turn the backup reminder off).
 // A JSON backup always leaves them out (the pre-import safety snapshot too), and a JSON restore never
-// writes them, even from a file that has them: a file's value would describe another install or an
-// older moment. That alone does not stop a file from setting a false "last backup" time: a JSON
-// backup still carries last_encrypted_export_at, and a JSON restore still writes it from the file, as
-// before #23. The backup reminder counts from the later of the two, and the storage move reads
-// last_encrypted_export_at (the CHANGELOG's Known limitations; the owner decides in #23). (An
-// encrypted restore replaces the whole database file, so it brings back the values that file had,
-// which are older than the file itself.)
-export const DEVICE_SETTINGS_KEYS = ['last_backup_at'];
+// writes them, even from a file that has them (an old v1 or v2 file still imports; only these keys
+// are ignored): a file's value would describe another install or an older moment. (An encrypted
+// restore replaces the whole database file, so it brings back the values that file had, which are
+// older than the file itself; the storage move does not count them: core/storage-move.js.)
+export const DEVICE_SETTINGS_KEYS = ['last_backup_at', 'last_encrypted_export_at'];
 // What a restored user's password_hash is set to: there is no login, so no real hash is ever needed.
 export const NO_PASSWORD = 'local-single-user-no-auth';
 
