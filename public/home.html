@@ -230,12 +230,13 @@
 
         <div class="notif-settings" id="backupReminderSettings">
           <p class="lead">Backup reminder</p>
-          <p class="notif-hint">Warns you when the encrypted full backup is overdue.</p>
+          <p class="notif-hint">Warns you when a backup is overdue.</p>
           <details class="wt">
             <summary>What's this</summary>
             <div class="wt-body">
-              <p>In-app, and as a notification on Android. Only a full encrypted backup clears it — a JSON
-                export or a Ledger List CSV doesn't count, because neither is a complete restore point.</p>
+              <p>In-app, and as a notification on Android. A JSON backup or an encrypted full backup clears
+                it, once the file is saved. The Ledger List import's safety backup counts too: it is an
+                encrypted full backup. A CSV export doesn't count: it is not a backup you can restore.</p>
             </div>
           </details>
           <label for="backupReminderSelect">Remind me if overdue by</label>
@@ -390,6 +391,7 @@
       if (!val) { showNotifMsg('Pick a time first.', 'error'); return; }
       if (reminderTimes().includes(val)) { showNotifMsg('That time is already set.', 'error'); return; }
       if (notifReminders.length >= 5) { showNotifMsg('Up to 5 reminders — remove one first.', 'error'); return; }
+      const before = notifReminders; // the list the shown notifications came from (decision 3, below)
       const next = [...notifReminders, { time: val, part: notifPartInput.value, theme: notifThemeInput.value }].sort(byTime);
       const saved = await persistReminders(next);
       if (!saved) { showNotifMsg('Could not save — try again.', 'error'); return; }
@@ -398,6 +400,11 @@
       notifTimeInput.value = '';
       notifPartInput.value = 'full'; // the next reminder starts from the defaults again
       notifThemeInput.value = 'light';
+      // The owner's decision 3 (2026-11-29): a notification already in the shade that no longer fits
+      // goes. An added time makes none stale: every reminder keeps its notification id (the decision
+      // of 2026-12-06, notifications.js idsFor), and the new one takes a free id. Never asks for
+      // permission and never throws (notifications.js removeStaleReminders).
+      await notif.removeStaleReminders(before, notifReminders);
       const result = await notif.onTimesChanged(notifReminders); // the "user first sets a time" moment — may prompt for permission
       const { text, kind } = describeDegrade(result);
       showNotifMsg(text, kind);
@@ -407,18 +414,23 @@
     // A listed reminder's PDF or Theme changed: save it with that reminder. One save at a time, each
     // built from the list as the last one left it, so two quick changes cannot undo each other. A
     // failed save puts the choice back to what is saved. Scheduling the reminders again can fail on
-    // the phone (the plugin rejects): the choice is saved by then, but the old reminders were already
-    // cancelled, so the page says they may not come, and what schedules them again from what is saved:
-    // the next PDF or Theme change (below, every change reschedules all of them), or a fresh load of
-    // Home, which runs onAppStart (the fetch at the end of this section): a cold start, such as
-    // closing Plannr from the recent apps and opening it again, or opening Home from another page.
+    // the phone (the plugin rejects): the choice is saved by then, but the reminders it was scheduling
+    // again were already cancelled, so the page says the reminders could not be updated and to close
+    // Plannr completely and open it again (RESCHEDULE_FAILED, the owner's wording, decision 4 of
+    // 2026-11-29). What schedules them again from what is saved: a fresh load of Home, which runs
+    // onAppStart (the fetch at the end of this section): a cold start, such as closing Plannr from the
+    // recent apps and opening it again, or opening Home from another page; and also the next PDF or
+    // Theme change (below). A fresh load of Home schedules every reminder again. The next change
+    // schedules again every reminder except one that is showing in the notification shade and still
+    // scheduled exactly as wanted (notifications.js keptShowing), so the ones that failed here are
+    // always among them.
     // Coming back to Plannr from the recent apps or its icon usually keeps the same page and then does
     // not: MainActivity is singleTask, and nothing here listens for a resume. But if Android had closed
     // Plannr in the meantime (killed in the background, "Don't keep activities", a system font size
     // change), reopening runs MainActivity.onCreate, the Bridge loads the start page (appUrl) again,
     // and Home runs onAppStart, which schedules them. The queue itself never stays
     // rejected: a rejected link would skip every later change until a reload, saving and saying nothing.
-    const RESCHEDULE_FAILED = 'Saved, but the reminders could not be set again, so they may not come. Change it again, or close Plannr (swipe it away) and open it again.';
+    const RESCHEDULE_FAILED = "Couldn't update your reminders. Please close Plannr completely and open it again.";
     let notifSaving = Promise.resolve();
     notifList.addEventListener('change', (e) => {
       const sel = e.target.closest('select[data-time]');
@@ -426,6 +438,7 @@
       const key = sel.classList.contains('notif-part') ? 'part' : 'theme';
       const value = sel.value;
       notifSaving = notifSaving.then(async () => {
+        const before = notifReminders;
         const next = notifReminders.map((r) => (r.time === sel.dataset.time ? { ...r, [key]: value } : r));
         const saved = await persistReminders(next);
         if (!saved) {
@@ -436,6 +449,10 @@
         }
         notifReminders = saved;
         showNotifMsg('Saved.', 'info');
+        // Decision 3 (2026-11-29): this reminder's notification already in the shade carries the old
+        // PDF, so it goes; the other reminders' stay. Never asks, never throws, even when scheduling
+        // again fails below.
+        await notif.removeStaleReminders(before, notifReminders);
         // The scheduled notification carries its PDF, so reschedule it (never prompts for permission).
         try {
           await notif.onReminderPdfChanged(notifReminders);
@@ -463,11 +480,16 @@
     notifList.addEventListener('click', async (e) => {
       const del = e.target.closest('.notif-del');
       if (!del) return;
+      const before = notifReminders;
       const next = notifReminders.filter((r) => r.time !== del.dataset.time);
       const saved = await persistReminders(next);
       if (!saved) { showNotifMsg('Could not save — try again.', 'error'); return; }
       notifReminders = saved;
       renderNotifList();
+      // Decision 3 (2026-11-29) and the decision of 2026-12-06: only the removed reminder's notification
+      // already in the shade goes; every other reminder keeps its id and its notification. Never asks,
+      // never throws.
+      await notif.removeStaleReminders(before, notifReminders);
       await notif.onTimesChanged(notifReminders); // cancel-and-reschedule from the new (shorter) list; never prompts on removal
       if (!notifReminders.length) notifExactBtn.hidden = true;
       showNotifMsg('Removed.', 'info');
@@ -483,7 +505,8 @@
     // Phase 15 — backup-overdue reminder. The banner can't be dismissed or muted the way a
     // notification can, so it's the reliable surface; the notification (native only, via the same
     // plugin as the daily reports above) is a bonus nudge. Both come from /api/backup/reminder, which
-    // computes "overdue" from the last VERIFIED encrypted full backup and the configured threshold.
+    // computes "overdue" from the last backup Data Backup recorded, JSON or encrypted (the owner's
+    // decision of 2026-12-06), and the configured threshold.
     // ---------------------------------------------------------------------------
     const backupBanner = document.getElementById('backupBanner');
     const backupBannerText = document.getElementById('backupBannerText');
