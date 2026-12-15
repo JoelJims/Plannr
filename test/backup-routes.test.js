@@ -99,7 +99,7 @@ test('core: a safety copy that fails because the storage is full answers the sto
   const { call } = await coreApp({ writeJson: async () => { throw full; } });
   const good = (await call('GET /api/backup/export', { query: { includeContacts: '1' } })).body;
   const r = await call('POST /api/backup/import', { body: good });
-  assert.deepStrictEqual([r.code, r.body], [500, { error: "Your phone's storage is full. Free up some space and try again. Nothing was changed." }]);
+  assert.deepStrictEqual([r.code, r.body], [500, { error: 'Plannr has run out of storage space.' }]);
 });
 
 test('core: the safety copy holds the data as it was (contacts included), then the import replaces it', async () => {

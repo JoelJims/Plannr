@@ -1,24 +1,30 @@
 # Plan: send the PDF to WhatsApp or email, from Overview and from a reminder
 
-Status: **built, not merged. Nothing is ever sent without your tap.** Part 1, the Overview's Send
-buttons, was built on 2026-11-25 (branch `ws2-c-share`, pull request #13). Part 2, the reminder
-data, the PDF per reminder and the reminder's **Send PDF**, was built on 2026-11-28 (branch
-`ws4-d-remind-send`, built on part 1; no pull request yet). Written 2026-11-15; plugin versions and
-the notification action support re-checked on 2026-11-22 against the installed packages
-(section 7).
+Status: **built, and merged into `main` on 2026-11-29. Nothing is ever sent without your tap.**
+Part 1, the Overview's Send buttons, was built on 2026-11-25 (branch `ws2-c-share`, pull request
+#13, merged into `main` on 2026-11-29 as `842381d`). Part 2, the reminder data, the PDF per
+reminder and the reminder's **Send PDF**, was built on 2026-11-28 (branch `ws4-d-remind-send`,
+built on part 1; pull request #22, merged into `main` on 2026-11-29 as `0f935ad`). Not released.
+Written 2026-11-15; plugin versions and the notification action support re-checked on 2026-11-22
+against the installed packages (section 7).
 
 Left:
 - **Step 8, the emulator run** of the new checks (check 10 in `docs/PHONE-TEST-CHECKLIST.md`,
   written on 2026-11-28): run by the orchestrator after this build; not done yet.
 - **The real phone**, by the owner (section 9 and check 10): WhatsApp and Gmail open with the PDF
   attached, and the reminder's Send PDF works with Plannr open, swiped away and after a restart.
-  An APK built from this branch never goes on the phone that holds the real data: there check 10
-  waits until both parts are merged into `main`, and runs with the APK under test of a normal phone
-  round, after its backups, certificate check, `adb -d install -r` and C1. Until then it runs on
-  the emulator or a test device with test data.
+  An APK built from a branch never goes on the phone that holds the real data. Both parts are in
+  `main`, so there check 10 runs with the APK under test of the owner's phone round (a fresh build
+  from `main` right after pull request #23 is merged; 10.13 needs #23), after its backups,
+  certificate check and `adb -d install -r`: after C1, inside check 4's part for the phone that
+  holds the real data. Anywhere else it runs on the emulator (before A3 or after D, never between
+  them) or a test device, with test data.
 - **The owner's confirmation** of the choices made in the build (section 10, under Decided in the
-  build).
+  build). The range (all transactions) was confirmed on 2026-11-29 and is now under Decided.
 - **Step 9, desktop**, later: only after Phase 4 step 4.2 exists (section 6).
+- **Planned: native reminder scheduling** (section 11), so that every day's reminder wakes the
+  phone and alerts with no Home load in between. Not started: on 2026-12-06 the owner accepted the
+  follow-up-alarm limit for now.
 
 Built on 2026-11-25:
 - Settings: `GET/PUT /api/share-settings`. They live in `core/routes/notification-times.js` (not a new
@@ -67,7 +73,9 @@ Built on 2026-11-28 (build steps 2 and 7, and the per-reminder row of section 3)
   `GET /api/notification-times` answers `{ times, reminders }` (`times` as before); `PUT` takes
   `{ reminders }` or the older `{ times }` and refuses an unknown part or theme with a 400 and a
   plain message. One copy for both hosts, in `core/routes/notification-times.js`. Test:
-  `test/ws4d-reminder-pdf.test.js` (both passes).
+  `test/ws4d-reminder-pdf.test.js` (both passes). A build without this change reads the new list
+  as no reminders, so once a reminder is saved in it there is no going back to older builds: the
+  owner accepted this one-way change on 2026-11-29 (decision 1).
 - **Home: a PDF per reminder.** Next to a new reminder's time, **PDF** (Whole overview, Pie chart,
   Transaction table, Spending by Ledger) and **Theme** (Light, Dark), Whole overview and Light by
   default. Each listed reminder has its own copy of both, saved as soon as it changes ("Saved."),
@@ -319,14 +327,103 @@ real-phone part is check 10 in `docs/PHONE-TEST-CHECKLIST.md`.
    101–105), and the `?send=` handling on Overview. **Done 2026-11-28.**
 8. Emulator run of the new checks; add them to `docs/PHONE-TEST-CHECKLIST.md`. The checks are
    written (check 10, 2026-11-28). **The emulator run is not done yet**: the orchestrator runs it
-   after this build. An APK from this branch has `ACCESS_NETWORK_STATE` (`f417ab6`, through the
-   merge of `ws2-c-share`), so 10.4's offline note can show (section 5, and the Offline item under
+   after this build. An APK from this branch, or from `main` since 2026-11-29, has
+   `ACCESS_NETWORK_STATE` (`f417ab6`, through the merge of `ws2-c-share`), so 10.4's offline note
+   can show (section 5, and the Offline item under
    Built on 2026-11-25).
 9. Desktop equivalent: only after Phase 4 step 4.2 exists. Later.
 
 Decided:
 - **Which reminders get Send PDF** (owner, 2026-11-22): the daily report reminders, ids 101–105.
   A payment-due reminder is a separate, later feature, not part of this plan (section 2).
+- **The reminder data change is one-way** (owner, 2026-11-29, decision 1): the reminders are saved
+  as `{ time, part, theme }`, which a build without this change reads as no reminders, so there is
+  no going back to older builds. Accepted as built; no migration back.
+- **The range is all transactions** (owner, 2026-11-29, decision 2): confirmed as built. It is the
+  range Overview opens with (Download PDF does the same when no range is chosen). A today-only
+  range would be a new choice per reminder. (Until then it was one of the choices for the owner to
+  confirm, below.)
+- **A notification already in the shade that no longer fits goes by itself** (owner, 2026-11-29,
+  decision 3). A daily report reminder whose PDF or Theme changed on Home, or that was removed,
+  loses its shown notification (`removeDeliveredNotifications`; `cancel()` alone keeps it).
+  Each reminder keeps its notification id for as long as it exists (since 2026-12-06, below), so
+  removing a time removes only that reminder's shown notification, adding a time removes none, and
+  an unchanged reminder keeps its. The backup reminder (id 201) goes once a backup is made on Data
+  Backup (a JSON or an encrypted one), and when Home finds a backup no longer overdue. Never asks
+  for permission; a failed removal changes nothing else. `public/notifications.js`.
+  Keeping an unchanged one needs more than not removing it: the plugin's `schedule()` first removes
+  the shown notification of every id it schedules (`LocalNotificationManager.kt` line 140), and Home
+  scheduled every reminder again after each change and each time it opened, so on the emulator
+  (2026-12-04) a Theme change, and opening Home, also cleared the unchanged reminders. Since then,
+  after a change on Home, a reminder that is showing and still scheduled exactly as wanted is
+  neither cancelled nor scheduled again (`getDeliveredNotifications`, `getAll` with state
+  SCHEDULED); if either cannot be read, every reminder is scheduled again. A change also schedules
+  a showing reminder again when Android's Alarms & reminders permission for Plannr was allowed or
+  taken away since it was last scheduled (the plugin cannot set an alarm again without removing
+  the notification). Each time Home opens, every reminder is scheduled again, as before, which
+  clears the daily report reminders from the shade and sets each one's alarm again, so that the
+  next reminder after a Home load alerts and wakes the phone: the plugin builds each reminder with
+  `setOnlyAlertOnce(true)` and posts each day's reminder again under the same id, so a reminder
+  still in the shade when its next day's reminder comes makes that one come with no sound,
+  vibration or pop-up; and the alarm the plugin sets after each reminder (`AlarmManager.RTC`) does
+  not wake the phone and is not allowed while it is idle, where `schedule()` sets an `RTC_WAKEUP`
+  alarm allowed while idle. Known limit: with no Home load between two reminders, the second runs
+  on that follow-up alarm, and comes silently if the first is still showing. That is so with no
+  change at all (as before this branch) and after a change that kept the first in the shade; a
+  change that schedules the first again gives it the wakeup alarm. Tapping the first or swiping it
+  away makes the second alert, still on the follow-up alarm. (Decided for this branch on 2026-12-05,
+  reliability first; the owner kept it on 2026-12-06, below.) The device check is
+  `docs/PHONE-TEST-CHECKLIST.md` 10.13; it has not been run yet.
+- **When scheduling the reminders again fails** (owner, 2026-11-29, decision 4), Home says
+  "Couldn't update your reminders. Please close Plannr completely and open it again."
+- **A full storage** (owner, 2026-11-29, decision 5) says Plannr has run out of storage space, the
+  same on every platform (`STORAGE_FULL` in `request-rules.js`). Not part of this plan; recorded
+  here with the other decisions of that day.
+- **Home loads keep scheduling every reminder again** (owner, 2026-12-06). As built on 2026-12-05
+  (decision 3 above): each Home load schedules every daily report reminder again, so the next
+  reminder after it rings, and the shown daily report reminders leave the shade. It is no longer
+  an open question.
+- **Deleting a reminder clears only its own notification** (owner, 2026-12-06). Each daily report
+  reminder keeps its notification id (101–105) for as long as it exists: a new reminder takes the
+  lowest free id, and a removed one frees its id. Before, the ids were positions in the
+  time-sorted list, so a delete, or an earlier time added, moved every later reminder to another id
+  and took its shown notification away too: on the emulator, deleting the first of two shown
+  reminders cleared both. The ids come from the plugin's own stored records (`getPending()`, which
+  also lists a cancelled reminder that is still showing), so nothing new is stored and the ids
+  survive a phone restart. If the records cannot be read, the ids are positions, as before
+  (`idsFor` in `public/notifications.js`), and a change removes every daily report reminder's
+  notification, as after a delete the ids may no longer be in time order (`staleReminderIds`;
+  chosen in the build on 2026-12-07, confirmed by the owner on 2026-12-12). The plugin removes one
+  shown notification by id (`removeDeliveredNotifications`), so no plugin change was needed.
+  Known limitation: if the plugin refuses that removal, the notification stays until it is tapped
+  or swiped away, or until a new reminder takes its id; `cancel()` keeps a shown notification, and
+  a Home load schedules only the reminders that still exist (the CHANGELOG's Known limitations).
+  Confirmed by the owner on 2026-12-12.
+- **Any successful backup, JSON or encrypted, resets the backup reminder** (owner, 2026-12-06).
+  These count: the JSON backup, the encrypted full backup, the Ledger List import's automatic
+  safety backup and the storage move's backup (both are encrypted full backups). A CSV export does
+  not count. A backup counts once the file is saved; a failed save or a closed share sheet counts
+  for nothing. The new setting `last_backup_at` is the last backup of any kind;
+  `last_encrypted_export_at` keeps its meaning, the last encrypted backup, which the storage move
+  needs (`core/routes/backup-reminder.js`). Chosen in the build and confirmed by the owner on
+  2026-12-12: the Ledger List import's safety backup and the storage move's backup count; a JSON
+  restore never writes `last_backup_at` (it belongs to this install); an encrypted restore brings
+  back the file's own `last_backup_at`, so after an older one the reminder counts from that file.
+- **No backup time from a JSON file or from the future** (owner, 2026-12-12). A JSON backup leaves
+  `last_encrypted_export_at` out and a JSON restore ignores it, like `last_backup_at`
+  (`DEVICE_SETTINGS_KEYS` in `backup-format.js`); old v1 and v2 files that carry it still import.
+  A backup time in the future counts as now: the first read stores now in its place. The storage
+  move deletes the old copy only after an encrypted backup saved on this install
+  (`install_encrypted_backup_at`, which every encrypted restore clears), never because of a
+  restored time, and still only after you confirm (Q12). Before, an edited JSON file, or one from
+  another install, could turn the reminder off and let the move delete the old copy.
+- **The follow-up-alarm limit is accepted for now** (owner, 2026-12-06). When a reminder comes and
+  Home is not opened before that same reminder's next day, the next day's one comes on the
+  plugin's follow-up alarm (`AlarmManager.RTC`: no wakeup, not while the phone is idle), and
+  silently if the first is still showing (`setOnlyAlertOnce(true)`). Tapping the first or swiping
+  it away makes the next one alert, still on the follow-up alarm. Opening Home sets every
+  reminder's wakeup alarm again. It is logged as a known limitation in the CHANGELOG, and the fix
+  is a planned task, **native reminder scheduling** (section 11).
 
 Decided in the build (2026-11-28), for the owner to confirm:
 - **Send PDF on every daily report reminder** (this was the open question: only when a target is
@@ -335,8 +432,6 @@ Decided in the build (2026-11-28), for the owner to confirm:
   works with no set-up and never leaves a button that does nothing. The other choice, the button
   only when WhatsApp or Email is set, would need `notifications.js` to read the share settings when
   it schedules, and to schedule again whenever they change.
-- **The range is all transactions**, the range Overview opens with (Download PDF does the same when
-  no range is chosen). A today-only range would be a new choice per reminder.
 - **An unknown or missing part or theme** (in `?send`, or in a reminder scheduled by an older
   version) gives the Whole overview, Light PDF, so a tap always makes something.
   `PUT /api/notification-times` still refuses unknown values.
@@ -351,3 +446,72 @@ Decided in the build (2026-11-28), for the owner to confirm:
 Open questions for the owner:
 - Do the retired `daily_report_*` contact keys get deleted by a migration? That needs a decision and a
   pre-migration snapshot, and is not part of this plan.
+
+## 11. Planned
+
+Work that is planned but not started. Each task starts only when the owner says so.
+
+### Task: native reminder scheduling
+
+Planned on 2026-12-06, when the owner accepted the follow-up-alarm limit for now (section 10,
+Decided). Not started.
+
+**What it would do.** Schedule each daily report reminder natively, so that every day's alarm is
+a wakeup alarm allowed while the phone is idle, and every day's reminder alerts, with no Home load
+needed in between. Today only the plugin's `schedule()` sets that alarm
+(`setExactAndAllowWhileIdle` with `AlarmManager.RTC_WAKEUP`, `LocalNotificationManager.kt` lines
+350-372, in `@capacitor/local-notifications` 8.3.1). After each reminder, the plugin sets the next
+day's alarm itself with `AlarmManager.RTC`, which does not wake the phone and waits while it is
+idle (`TimedNotificationPublisher.kt` lines 50-77). It also builds each reminder with
+`setOnlyAlertOnce(true)` (`LocalNotificationManager.kt` line 199) and posts each day's one under
+the same id (`TimedNotificationPublisher.kt` line 41), so a reminder posted while the last one
+still shows is silent. Two ways to do it; the task starts by choosing one:
+- **A small receiver in Plannr's own Android code.** After each reminder, it sets that reminder's
+  next alarm again with `setExactAndAllowWhileIdle` (`AlarmManager.RTC_WAKEUP`), and it removes
+  the shown notification of that id just before the next one is posted, so the next one alerts.
+  It needs no new dependency. How the receiver learns that a reminder came, and how it sets the
+  plugin's own alarm again, is the first thing to settle.
+- **A patch to the plugin's follow-up alarm.** In `TimedNotificationPublisher.kt`: set the next
+  alarm with `setExactAndAllowWhileIdle` and `AlarmManager.RTC_WAKEUP` when the reminder allows
+  it while idle, and remove the shown notification before posting the new one. This is about ten
+  lines. But keeping a change to a package needs either a new dependency (for example
+  `patch-package`) or a copy of the plugin's Android code in this repository. Either one needs the
+  owner's approval first.
+
+**What it touches.**
+- Android code in `android/app`: a receiver class and its line in
+  `android/app/src/main/AndroidManifest.xml`, and maybe a small bridge for `public/notifications.js`
+  like `ShareToPlugin.java`. Or, for the patch, the patch and the way it is kept.
+- Tests: node tests that read the Android source, as `test/ws2c-share-to-plugin.test.js` and
+  `test/notifications.test.js` do now. Emulator runs on `emulator-5554` with test data:
+  `dumpsys alarm` shows each reminder's next alarm is a wakeup one; with the emulator made idle
+  (`dumpsys deviceidle force-idle`), a reminder still comes; and several days in a row with no
+  Home load (by moving the emulator's clock) show each day's reminder alerting while the last one
+  still shows.
+- The real-phone check: a new check in `docs/PHONE-TEST-CHECKLIST.md`, run by the owner over two
+  or three days without opening Home.
+
+**Risks.**
+- Android's exact-alarm rules. From Android 14, a new install does not get Alarms & reminders
+  (`SCHEDULE_EXACT_ALARM`) by default, and the user can take it away at any time. Without it only
+  an inexact alarm is possible, which can come minutes late, and taking it away drops the app's
+  exact alarms. Android also limits how often one app's alarms may fire while the phone is idle,
+  so two reminders a few minutes apart, or an extra alarm of Plannr's own next to the plugin's,
+  may be held back.
+- Battery optimisation. Some phone makers hold back or drop the alarms of apps they think are
+  unused, and a force-stopped app gets no alarms until it is opened again.
+- Keeping the plugin's records in step. `public/notifications.js` takes each reminder's id from the
+  plugin's stored records (`getPending()`) and keeps a shown one by comparing `getAll()`, and the
+  plugin's restore after a restart sets its own alarms again from those records. A second owner of
+  the same alarms must never leave a reminder twice, not at all, or at an old time: after a change,
+  a delete, a restart or an update.
+- An update of the plugin (`package.json` allows `^8.3.1`) can change these files. The patch way
+  breaks quietly unless a test checks the patched lines, as `test/notifications.test.js` already
+  checks the installed plugin's source.
+
+**Rough size: about 3 to 5 working days**, plus two or three days of the owner's time for the
+real-phone check, which runs on its own days. About 1 to 2 days for the Android code and its node
+tests, 1 to 2 for the emulator runs, and half a day for the docs and the phone check. Reason: the
+weaker alarm is one short method in the plugin (`TimedNotificationPublisher.kt` lines 50-77), so
+the code is small; most of the time goes on proving, on a device and over several days, that each
+day's reminder wakes the phone and alerts.

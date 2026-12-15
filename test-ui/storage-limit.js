@@ -146,8 +146,9 @@ const MB = (chars) => (chars * 2 / 1048576).toFixed(2) + ' MB';
     let saved = 0, add;
     for (let i = 0; i < 400; i++) { add = await api('POST', '/api/cash-in', body); if (add.status !== 201) break; saved++; }
     console.log(`  · measured: ${saved} more entries fitted into the database's existing pages before a save failed`);
-    // Q11 wording (the owner's exact text, request-rules.js STORAGE_FULL), before the move too.
-    const FULL = "Your phone's storage is full. Free up some space and try again. Nothing was changed.";
+    // Q11 wording (the owner's exact text, request-rules.js STORAGE_FULL; decision 5, 2026-11-29),
+    // before the move too.
+    const FULL = 'Plannr has run out of storage space.';
     check('a single add that hits the real limit says the storage is full (not "Something went wrong")', add.status === 500 && add.json.error === FULL, `${add.status} ${JSON.stringify(add.json)}`);
 
     // Edit and delete: make every storage write fail the way the browser does when there is no room

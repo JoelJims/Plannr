@@ -15,13 +15,228 @@ next versionCode, when the owner builds the release. User notes: `docs/release-n
   environment. A `keystore.properties` that still has password lines stops the release
   (`SETUP.md` §2).
 
-## In review — the reminder's Send PDF (branch `ws4-d-remind-send`, built on `ws2-c-share`)
+## Not merged yet — the owner's decisions of 2026-11-29 (branch `ws5-a-decisions`)
 
-Built on 2026-11-28 on top of pull request #13 (the next section). No pull request yet; not
-merged, not released. Plan: `docs/share-and-reminder-pdf-plan.md`, build steps 2 and 7. The
-emulator run (step 8) and the real-phone checks (`docs/PHONE-TEST-CHECKLIST.md`, check 10) are
-still to do. The offline note needs `ACCESS_NETWORK_STATE`, which is in this branch: `f417ab6`
-on `ws2-c-share`, merged in again (next section).
+The owner decided five open points on 2026-11-29; each change is its own commit, with a test that
+failed on the code before it. On 2026-12-06 the owner decided three more points for this pull
+request (#23): Home loads keep scheduling every reminder again; deleting a reminder clears only its
+own notification; any successful backup, JSON or encrypted, resets the backup reminder. On
+2026-12-12 the owner confirmed the choices made in the build for those decisions, and decided that a
+backup time can no longer come from a JSON file or from the future (below). Not released.
+
+### Added
+- **A notification that no longer fits leaves the notification shade by itself** (decision 3).
+  On Home, a daily report reminder whose PDF or Theme changes loses its notification if it is
+  already showing (its Send PDF would make the old PDF). Removing a time removes only that
+  reminder's notification, and adding a time removes none (the owner's decision of 2026-12-06). A
+  reminder that did not change keeps its notification at that moment (the next point says until
+  when, and when it does not).
+- **Each daily report reminder keeps its notification id** (the owner's decision of 2026-12-06:
+  deleting a reminder clears only that reminder's notification). The ids are 101–105. A reminder
+  keeps its id for as long as it exists, a new reminder takes the lowest free id, and a removed one
+  frees its id. Before, the ids were positions in the time-sorted list, so removing a time also
+  removed the later reminders' notifications (each moved to another id), and adding an earlier time
+  did too: on the emulator, deleting the first of two shown reminders cleared both. The ids come
+  from the plugin's own stored records (`getPending()` in `public/notifications.js`), so no database
+  or backup format change is needed, and they survive a phone restart.
+- **A change on Home (a time added or removed, a PDF or Theme changed) keeps the notifications of
+  the reminders it did not change.** On Android the plugin's `schedule()` first removes the shown
+  notification of every reminder it schedules (`LocalNotificationManager.kt` line 140 in
+  `@capacitor/local-notifications` 8.3.1), and Home scheduled every reminder again after every
+  change, so every change also cleared the notifications of reminders that had not changed (found
+  on the emulator on 2026-12-04). Now, after a change, a reminder that is showing and still
+  scheduled exactly as wanted is neither cancelled nor scheduled again; the others are scheduled
+  again as before. A change still clears them all from the shade and schedules every reminder
+  again in two cases: when the shade, or which reminders are still scheduled, cannot be read
+  (`getDeliveredNotifications()` or `getAll()` fails); and when the stored reminders cannot be read
+  (`getPending()` fails) and the change is more than a time added at the end (it then removes them
+  all first; Known limitations below). If the stored reminders cannot be read and only a time was
+  added at the end, it removes none, and a showing reminder is kept as above only if its id still
+  matches its position in the time-sorted list. A change also schedules a showing one again when
+  Android's Alarms & reminders permission for Plannr was allowed or taken away since they were last
+  scheduled (the plugin cannot set an alarm again without removing the notification).
+- **Opening Home schedules every daily report reminder again, as before, and so clears the daily
+  report reminders from the shade each time Home opens.** This is on purpose. Each Home load sets
+  every reminder's alarm again with the alarm that wakes the phone and is allowed while the phone is
+  idle, and takes the reminder out of the shade, so the next reminder after a Home load alerts and
+  wakes the phone. The plugin shows each reminder so that it alerts only once while it is showing,
+  and each day's reminder is posted again under the same id, so a reminder still in the shade when
+  its next day's reminder comes makes that one come with no sound, no vibration and no pop-up. And
+  the alarm the plugin sets for the next day after each reminder does not wake the phone and may
+  wait while the phone is idle. Scheduling them all again also sets again any alarm Android
+  dropped. (Decided for this branch on 2026-12-05; the owner kept it on 2026-12-06: Home loads
+  keep scheduling every reminder again, so the next reminder rings, and keep clearing the shown
+  daily report reminders. It is no longer an open question.) Its known limit is under Known
+  limitations below.
+- The backup reminder (id 201) leaves the shade once a backup is made on Data Backup: the JSON
+  backup, the encrypted backup, and the safety backups that record a backup (the Ledger List
+  import's and the storage move's). Home also removes it whenever a backup is no longer overdue
+  (or the reminder is off). A CSV export removes nothing.
+- How: the plugin's `removeDeliveredNotifications`, by id (`public/notifications.js`;
+  `cancel()` alone only stops what is still to come). It never asks for permission. If removing
+  fails, nothing else changes: the change or the backup is still saved and the page says so. In a
+  plain browser it does nothing.
+
+### Changed
+- **Any successful backup, JSON or encrypted, resets the backup reminder** (the owner's decision of
+  2026-12-06). Before, only an encrypted backup counted, so after a JSON backup Home showed the
+  backup reminder again the next time it opened. These backups count: the JSON backup, the
+  encrypted full backup, the Ledger List import's automatic safety backup and the storage move's
+  backup (both are encrypted full backups; that these two count was chosen in the build and
+  confirmed by the owner on 2026-12-12). A CSV export never counts: it is not a backup you can
+  restore. A backup counts once the file is saved: in a browser once the download starts, on the
+  phone once the share sheet has handed the file over. A save that fails, or a share sheet closed
+  without choosing, counts for nothing.
+  - How: a new setting, `last_backup_at`, is the last backup of any kind. `POST
+    /api/backup/mark-exported` takes `{ kind: 'json' }` or `{ kind: 'encrypted' }` (no kind is
+    `'encrypted'`, as before; any other kind is refused with a 400). `GET /api/backup/reminder`
+    adds `lastBackupAt`, the later of `last_backup_at` and `last_encrypted_export_at`, and counts
+    the days and "overdue" from it (`core/routes/backup-reminder.js`, the same on the phone and
+    the dev server).
+  - `last_encrypted_export_at` and `lastExportAt` keep their meaning: the last verified encrypted
+    backup. The storage move still needs an encrypted backup before it deletes the old copy; a
+    JSON backup does not meet that rule.
+  - `last_backup_at` and `last_encrypted_export_at` belong to this install, not to the data: a JSON
+    backup leaves them out, and a JSON restore never writes them, even from a file that has them
+    (`DEVICE_SETTINGS_KEYS` in `backup-format.js`). Old v1 and v2 files that carry them still
+    import; only these keys are ignored. For `last_backup_at` this was chosen in the build and
+    confirmed by the owner on 2026-12-12. For `last_encrypted_export_at` it is the owner's decision
+    of 2026-12-12: before, a JSON backup carried it and a JSON restore wrote it, so an edited file,
+    or one from another install, could turn the backup reminder off.
+  - Home's Backup reminder box now says "Warns you when a backup is overdue." Its What's this text
+    says that a JSON backup or an encrypted full backup clears it once the file is saved, that the
+    Ledger List import's safety backup counts too, and that a CSV export does not.
+- **A backup time in the future counts as now** (the owner's decision of 2026-12-12). The first
+  read that finds one (`GET /api/backup/reminder`, and every answer built the same way) stores now
+  in its place, so the reminder counts from that moment, as after a backup made then. Before, a
+  time in the future read as 0 days until it came, and the reminder stayed off until 8 days after
+  it (with the default 7 days).
+- **The storage move deletes the old copy only after an encrypted backup saved on this install**
+  (the owner's decision of 2026-12-12). An encrypted backup now also stamps
+  `install_encrypted_backup_at`; `GET /api/backup/reminder` answers it as
+  `installEncryptedBackupAt`, and **Delete the old copy** reads it instead of `lastExportAt`. A
+  JSON backup leaves it out and a JSON restore ignores it, and every encrypted restore clears it
+  (the restore route and the recovery screen's restore, `forgetInstallBackupTime`), so a time that
+  came back with a restore never counts. The old copy still stays until you confirm (Q12). An
+  install that moved and saved its encrypted backup before this build saves one more encrypted
+  backup before the old copy can be deleted.
+- **Full storage.** A save, import or restore that hits a full storage now says "Plannr has run
+  out of storage space." on every platform: the phone and the dev server answer the same constant
+  (`STORAGE_FULL` in `request-rules.js`), and it names no device (decision 5). Before, it said
+  "Your phone's storage is full. Free up some space and try again. Nothing was changed."
+- **Reminders that could not be scheduled again.** When a reminder's PDF or Theme is saved but
+  scheduling the reminders again fails, Home now says "Couldn't update your reminders. Please
+  close Plannr completely and open it again." (decision 4). Before, it said "Saved, but the
+  reminders could not be set again, so they may not come. Change it again, or close Plannr (swipe
+  it away) and open it again."
+
+### Known limitations
+- **With no Home load between two days of a reminder, the second day's one comes on a weaker
+  alarm, and silently while the first still shows.** Accepted by the owner on 2026-12-06, for now.
+  Known limit: opening Home helps only when it happens between two reminders. When a reminder comes
+  and Home does not open before its next day's reminder, that one comes on the plugin's follow-up
+  alarm (no wakeup, not while the phone is idle), and if the first is still showing, it comes
+  silently. That is so with no change at all, as it was before this branch, and also after a change
+  that kept the first in the shade; a change that schedules the first again (it was not showing, or
+  it changed) gives it the wakeup alarm. Tapping the reminder or swiping it away makes the next one
+  alert again, but it still comes on the follow-up alarm unless Home opens first. Opening Home sets
+  every reminder's wakeup alarm again. If Alarms & reminders is taken away and allowed again
+  between a change and the next time Home opens, a reminder the change kept may have no alarm until
+  Home opens again. Opening Home ends all of these.
+  - Why: the plugin (`@capacitor/local-notifications` 8.3.1) sets the next day's alarm after each
+    reminder with `AlarmManager.RTC` (`TimedNotificationPublisher.kt` lines 50-77), not the wakeup
+    alarm allowed while idle that `schedule()` sets, and it builds each reminder with
+    `setOnlyAlertOnce(true)` (`LocalNotificationManager.kt` line 199), so a reminder posted again
+    under an id that is still showing makes no sound.
+  - The fix is a planned task, **native reminder scheduling**: about 3 to 5 working days
+    (`docs/share-and-reminder-pdf-plan.md`, section 11, says what it would do and its risks).
+- **A deleted reminder's notification stays if the plugin refuses to remove it.** The plugin can
+  remove one shown notification by its id (`removeDeliveredNotifications`), so deleting a reminder
+  clears only that reminder's notification (the owner's decision of 2026-12-06). If that call
+  fails, the reminder is still deleted, but its notification stays in the shade until you tap it
+  or swipe it away, or until a new reminder takes its id (the plugin's `schedule()` removes the
+  shown notification of each id it schedules). Why nothing else removes it: `cancel()` only stops
+  what is still to come and keeps a shown notification, and a Home load schedules only the
+  reminders that still exist. Confirmed by the owner on 2026-12-12.
+- **When the plugin's stored records cannot be read** (`getPending()` fails), the ids are positions
+  in the time-sorted list, as before 2026-12-06. Then any change on Home but a time added at the end
+  removes every daily report reminder's notification from the shade (101–105), the unchanged ones
+  too. Why not only the ids by position: after a delete the ids are no longer in time order, so
+  positions could remove an unchanged reminder's notification and leave the changed or deleted
+  one's, whose Send PDF would make the old PDF (found in the review of #23 on 2026-12-07). Chosen
+  in the build and confirmed by the owner on 2026-12-12.
+- **An encrypted restore brings back the file's own backup times.** An encrypted backup is the
+  whole database, so restoring an older one brings back its `last_backup_at` and
+  `last_encrypted_export_at`. The backup reminder then counts from that file's last backup, and
+  Home may show it at once (a time in the future counts as now). A JSON restore leaves both as they
+  are. The storage move does not count a restored time: every encrypted restore clears its own
+  record, `install_encrypted_backup_at`. Confirmed by the owner on 2026-12-12.
+- No longer a limit (fixed on 2026-12-12): a JSON file can no longer set the last backup time, and
+  a time in the future no longer keeps the reminder off (Changed, above).
+
+### Docs
+- **The reminder data change is one-way, and accepted** (decision 1): once a reminder is saved in
+  the `{ time, part, theme }` form there is no going back to older builds. The reminder's Send PDF
+  section below, the plan and the phone checklist (check 10) say so.
+- **The reminder's Send PDF covers all transactions, as built** (decision 2): confirmed, so it is
+  decided rather than for the owner to confirm, in the plan (section 10, where decisions 3 to 5
+  are recorded too) and in the Send PDF section below. The release certificate's fingerprint is
+  recorded in pull request #24 (not merged yet).
+- **The choices for the owner to confirm in #23 are confirmed** (the owner, 2026-12-12): the
+  Ledger List import's and the storage move's backups count; a JSON restore never writes
+  `last_backup_at`; an encrypted restore brings back the file's own backup times; with no stored
+  records, a change removes every daily report reminder's notification; a deleted reminder's
+  notification may stay if the plugin refuses to remove it. The follow-up-alarm limit stays
+  accepted, as decided on 2026-12-06.
+- **A device check for decision 3 and the backup reminder**: the phone checklist's check 10.13
+  shows two reminders, then (a) changes another reminder's Theme, (b) removes the first, (c) adds
+  an earlier time, (d) loads Home again and (e) saves a JSON backup on the device, and says which
+  notifications should still be in the shade after each step. Not run yet on a real phone.
+- **The round in about 30-minute parts**: the phone checklist splits the owner's round for the APK
+  after #23 into 17 parts of about 30 minutes, from the APK box to the Results. Each step says
+  where it is done: on the phone, on the emulator (test data, or the copy of your data from A3
+  until D) or on the laptop. The parts keep the checklist's order rules, and a note warns that A3
+  step 4 may refuse a real JSON backup with an amount over the Q10 limits.
+
+### Tests
+- `test/notifications.test.js` (which ids are removed for a change, a removal and an added time;
+  the backup reminder; a failed removal; a plain browser), `npm run test:share-settings` (Home, with
+  the recording stand-in) and `npm run test:backup-shade` (new, `test-ui/ws5a-backup-shade.js`:
+  the Data Backup paths and Home's backup reminder). Their stand-ins keep the notification shade the
+  way the plugin does on Android: scheduling a reminder again removes its shown notification, and
+  `cancel()` leaves it there. Before, the stand-ins' `schedule()` left the shade alone, so the tests
+  passed while the emulator lost the unchanged reminders' notifications.
+- `test/notifications.test.js` also checks each field a kept reminder is compared on, one at a time
+  (its hour, minute, part, theme, tap target, title and body), that each Home load schedules every
+  reminder again (its stand-in says when a post alerts and which alarm a reminder is on), that with
+  no Home load between two reminders the second comes on the follow-up alarm, silently while the
+  first still shows, with no change at all (the known limit above), and that the installed plugin's
+  Android source still does what the stand-in copies.
+- The decisions of 2026-12-06: `test/notifications.test.js` and `npm run test:share-settings` check
+  that deleting the first, middle or last reminder removes only its own notification and every
+  other reminder keeps its id, that an added time (an earlier one too) removes nothing, that the
+  ids stay the same across Home loads, and that the ids are positions when the stored records
+  cannot be read; `test/notifications.test.js` also checks that a change then removes every daily
+  report reminder's notification, so a changed or deleted reminder's never stays, also after a
+  delete moved the ids out of time order. `test/backup-reminder.test.js` (both passes) checks the
+  JSON and encrypted kinds, the later of the two times, the refused kind, that `last_backup_at` and
+  `last_encrypted_export_at` are never in a JSON backup or set by a JSON restore (an edited file
+  with a recent or future time does not silence the reminder, and an old v1 file that has the field
+  still imports), that a time in the future counts as now, and the storage move's encrypted-backup
+  rule; `test/backup-encrypted-restore.test.js` (both passes) and `npm run test:storage-startup`
+  check that a restored or edited time never unlocks **Delete the old copy**, that an encrypted
+  backup saved on this install does, and that it still asks you to confirm first (Q12);
+  `npm run test:backup-shade` checks a JSON backup and an encrypted backup each reset the reminder
+  on the next Home load, and that a failed save and the CSV exports record nothing.
+
+## Merged into `main` — the reminder's Send PDF (branch `ws4-d-remind-send`, pull request #22)
+
+Built on 2026-11-28 on top of pull request #13 (the next section). Merged into `main` on
+2026-11-29 (`0f935ad`), right after #13. Not released. Plan: `docs/share-and-reminder-pdf-plan.md`,
+build steps 2 and 7. The emulator run (step 8) and the real-phone checks
+(`docs/PHONE-TEST-CHECKLIST.md`, check 10) are still to do. The offline note needs
+`ACCESS_NETWORK_STATE`, which came with it: `f417ab6` on `ws2-c-share`, merged in again (next
+section).
 
 ### Added
 - **Send PDF on the daily report reminders.** Each daily report reminder (ids 101–105) has a
@@ -44,23 +259,26 @@ on `ws2-c-share`, merged in again (next section).
 - **A PDF per reminder.** On Home, each daily report reminder has its own **PDF** (Whole overview,
   Pie chart, Transaction table, Spending by Ledger) and **Theme** (Light, Dark); Whole overview and
   Light by default. A change is saved at once ("Saved.") and the reminders are scheduled again
-  with it, without asking for any permission. If scheduling them again fails, the page says
-  "Saved, but the reminders could not be set again, so they may not come. Change it again, or
-  close Plannr (swipe it away) and open it again." and the next change is still saved (the next
-  PDF or Theme change schedules them again, and so does Home on a fresh start; coming back to
-  Plannr from the recent apps or its icon usually keeps the same page and then does not, unless
-  Android had closed Plannr in the meantime, for example to free memory or after a system font
-  size change: then Plannr opens on Home again, and Home schedules them).
-- The reminder's PDF covers all transactions (the range the Overview opens with). If it cannot be
-  made, the page says "Couldn't make the PDF, so nothing was sent. Try again from Overview." with
-  the reason, and no app opens. A reload or Back afterwards makes and sends nothing again. In a
-  plain browser it only says "Send PDF from a reminder works in the Plannr app on the phone. Here,
-  use Download PDF." Overview's PDF section then shows the reminder's part (also when the PDF
-  failed, and in a plain browser), so if the share sheet was closed, tapping Download PDF again
-  makes the same part; it still asks Light or Dark.
+  with it, without asking for any permission. If scheduling them again fails, the change is still
+  saved and the page says "Couldn't update your reminders. Please close Plannr completely and open
+  it again." (the owner's wording, decision 4 of 2026-11-29), and the next change is still saved.
+  Home schedules them again on a fresh start (closing Plannr completely and opening it again), and
+  so does the next PDF or Theme change; coming back to Plannr from the recent apps or its icon
+  usually keeps the same page and then does not, unless Android had closed Plannr in the meantime,
+  for example to free memory or after a system font size change: then Plannr opens on Home again,
+  and Home schedules them.
+- The reminder's PDF covers all transactions (the range the Overview opens with; the owner
+  confirmed it on 2026-11-29). If it cannot be made, the page says "Couldn't make the PDF, so
+  nothing was sent. Try again from Overview." with the reason, and no app opens. A reload or Back
+  afterwards makes and sends nothing again. In a plain browser it only says "Send PDF from a
+  reminder works in the Plannr app on the phone. Here, use Download PDF." Overview's PDF section
+  then shows the reminder's part (also when the PDF failed, and in a plain browser), so if the
+  share sheet was closed, tapping Download PDF again makes the same part; it still asks Light or
+  Dark.
 - For the owner to confirm (`docs/share-and-reminder-pdf-plan.md`, section 10): the button on
-  every daily report reminder rather than only when a target is set, all transactions as the
-  range, and the Whole overview, Light PDF when a reminder's part or theme is unknown.
+  every daily report reminder rather than only when a target is set, and the Whole overview,
+  Light PDF when a reminder's part or theme is unknown. (The range is decided: the owner confirmed
+  it on 2026-11-29, decision 2.)
 
 ### Changed
 - **Reminder data.** The `daily_report_times` setting holds a list of `{ time, part, theme }`. A
@@ -68,7 +286,9 @@ on `ws2-c-share`, merged in again (next section).
   no migration. `GET /api/notification-times` answers `{ times, reminders }` (`times` as before);
   `PUT` takes `{ reminders }` or the older `{ times }`, and refuses an unknown part or theme with a
   plain message and saves nothing. A build without this change reads the new list as no
-  reminders, so once a reminder is saved with this build, do not go back to an older one.
+  reminders, so once a reminder is saved with this build there is no going back to older builds:
+  stay on this build or a newer one. The owner accepted this one-way change on 2026-11-29
+  (decision 1).
 
 ### Tests
 - `test/ws4d-reminder-pdf.test.js` (both passes), `test/notifications.test.js` (the action type,
@@ -78,9 +298,10 @@ on `ws2-c-share`, merged in again (next section).
   recording stand-ins for the plugins). `test/ws4d-docs.test.js` checks that these notes, the
   README, the phone checklist and the plan quote only texts the app has.
 
-## In review — Send the PDF to WhatsApp or by email (branch `ws2-c-share`, pull request #13, not merged)
+## Merged into `main` — Send the PDF to WhatsApp or by email (branch `ws2-c-share`, pull request #13)
 
-Built from 2026-11-25 to 2026-11-28. Not released. Plan: `docs/share-and-reminder-pdf-plan.md`.
+Built from 2026-11-25 to 2026-11-28. Merged into `main` on 2026-11-29 (`842381d`). Not released.
+Plan: `docs/share-and-reminder-pdf-plan.md`.
 
 ### Added
 - **Send to WhatsApp and Send by email** on the Overview, next to **Download PDF**, in the app

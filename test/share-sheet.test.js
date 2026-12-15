@@ -31,10 +31,11 @@ for (const page of ['data-backup.html', 'share-pdf.js']) {
 test('data-backup.html: a cancelled save is not marked as exported and stops the CSV import', () => {
   const src = read('data-backup.html');
   const body = src.slice(src.indexOf('async function saveFile('), src.indexOf('const today = () =>'));
-  // The cancel branch throws before the code that marks the backup as exported.
+  // The cancel branch throws before the code that marks the backup as exported. Since the decision
+  // of 2026-12-06 the call names the kind (a JSON backup counts too), so the text looked for names it.
   const cancel = body.indexOf('e.cancelled = true;');
   const thrown = body.indexOf('throw e;', cancel);
-  const marked = body.lastIndexOf('await markBackupExported()');
+  const marked = body.lastIndexOf("await markBackupExported(isBackup ? 'encrypted' : 'json')");
   assert.ok(cancel > 0 && thrown > cancel && marked > thrown, 'cancel throws before markBackupExported');
   // The CSV import's safety backup: cancelling means nothing is imported, said plainly.
   assert.match(src, /if \(err\.cancelled\) ledgerCsvMsg\.show\('Import stopped: the safety backup was not saved, so nothing was imported\./);

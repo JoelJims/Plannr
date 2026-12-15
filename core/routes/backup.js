@@ -26,6 +26,7 @@ import * as backupFormat from '../../backup-format.js';
 import { parseIsoDate, base64ToBytes, MAX_AMOUNT_PAISE, MAX_TOTAL_PAISE, fmtRs } from '../parsers.js';
 import { MIN_PASSPHRASE_LEN, looksLikeSqlite } from '../backup-crypto.js';
 import { hostService } from '../host.js';
+import { forgetInstallBackupTime } from './backup-reminder.js';
 import { RESTORE_FILE_LIMITS, backupSizeNote, IMPORT_FAILED, RESTORE_FAILED, STORAGE_FULL } from '../../request-rules.js';
 
 export const RESTORE_UNAVAILABLE = 'Restoring from an encrypted backup isn’t available when Plannr is running as a hosted server. Use the Android app to restore an encrypted backup, or restore this server from the plain JSON backup instead.';
@@ -159,6 +160,13 @@ export function register(app, ctx) {
         });
       }
       return res.status(500).json({ error: failed(e && e.code === 'RESTORE_UNDONE' ? e.cause : e, RESTORE_FAILED), snapshot });
+    }
+    // The restored database's record of an encrypted backup saved on this install is not this
+    // install's: the storage move must not count it (the owner's decision of 2026-12-12 in #23).
+    try {
+      await forgetInstallBackupTime(adapter);
+    } catch (e) {
+      logError('After the restore, the record of the last encrypted backup on this install could not be cleared:', e);
     }
     await ledgerIndex.refresh(); // the restored database has its own categories
     res.json({ ok: true, snapshot });

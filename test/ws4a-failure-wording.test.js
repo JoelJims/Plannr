@@ -4,8 +4,9 @@
 //     replace itself): "Couldn't import this file. Nothing was changed. Please try again."
 //   - an encrypted restore that fails after the file passed its checks (the safety snapshot, or the
 //     restore itself, put back): "Couldn't restore this backup. Your data hasn't changed."
-//   - every save, import or restore that hits a full storage: "Your phone's storage is full. Free up
-//     some space and try again. Nothing was changed."
+//   - every save, import or restore that hits a full storage: "Plannr has run out of storage space."
+//     (the owner's decision 5 of 2026-11-29, the same on every platform; until then it was "Your
+//     phone's storage is full. Free up some space and try again. Nothing was changed.")
 // The technical cause is still logged; it is no longer shown. A bad file (HTTP 400) keeps its own
 // message. The Ledger List CSV import replaces the list in one transaction (all or nothing), so its
 // failure gets the import text too.
@@ -21,7 +22,7 @@ const { encrypt, decrypt } = require('../backup-crypto');
 const ROOT = path.join(__dirname, '..');
 const IMPORT_FAILED = "Couldn't import this file. Nothing was changed. Please try again.";
 const RESTORE_FAILED = "Couldn't restore this backup. Your data hasn't changed.";
-const STORAGE_FULL = "Your phone's storage is full. Free up some space and try again. Nothing was changed.";
+const STORAGE_FULL = 'Plannr has run out of storage space.';
 const PASS = 'wording-test-passphrase';
 
 let userId;

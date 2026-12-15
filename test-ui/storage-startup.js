@@ -153,8 +153,8 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
       await page.evaluate(() => sessionStorage.setItem('fakefs-full', '1'));
       const full = await addCashIn(page, 'D: the phone is full');
       await page.evaluate(() => sessionStorage.removeItem('fakefs-full'));
-      // Q11 wording (the owner's exact text, request-rules.js STORAGE_FULL).
-      check('a full phone on the file says the phone\'s storage is full', full.status === 500 && (full.json && full.json.error) === "Your phone's storage is full. Free up some space and try again. Nothing was changed.", JSON.stringify(full.json));
+      // Q11 wording (the owner's exact text, request-rules.js STORAGE_FULL; decision 5, 2026-11-29).
+      check('a full phone on the file says Plannr has run out of storage space', full.status === 500 && (full.json && full.json.error) === 'Plannr has run out of storage space.', JSON.stringify(full.json));
       check('…and nothing was saved', !(await reasons(page)).includes('D: the phone is full') && !(await fileReasons(page)).includes('D: the phone is full'));
       enc = await exportEncrypted(page);
       check('an encrypted backup can be made from the file', Array.isArray(enc) && enc.length > 100);
@@ -200,6 +200,10 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
       await makeMoved(page);
       await open(page);
       await addCashIn(page, 'B: in the file');
+      // The owner's decision of 2026-12-12 in #23: the storage move counts only an encrypted backup
+      // saved on this install. The file made next carries this install's time; the restore clears it.
+      const marked = await api(page, 'POST', '/api/backup/mark-exported', { kind: 'encrypted' });
+      check('an encrypted backup saved on this install is recorded for the move', marked.status === 200 && !!(marked.json && marked.json.installEncryptedBackupAt), JSON.stringify(marked.json));
       const backup = await exportEncrypted(page);
       await page.evaluate((m) => window.__plannrFakeFs.putFile(m, new TextEncoder().encode('damaged: not a database')), MAIN);
       const why = await open(page);
@@ -226,6 +230,9 @@ const check = (name, ok, detail) => { console.log(`  ${ok ? '✓' : '✗'} ${nam
       const kept = aside && (await page.evaluate((f) => new TextDecoder().decode(window.__plannrFakeFs.getFile(f)), aside));
       check('the damaged file is kept aside, unchanged', kept === 'damaged: not a database', JSON.stringify(files2));
       check('the marker still says native-v1', ((await marker(page)) || {}).storage === 'native-v1');
+      const times = await api(page, 'GET', '/api/backup/reminder');
+      check('…the backup\'s own encrypted-backup time came back for the reminder, but not the move\'s (a restored time never unlocks deleting the old copy)',
+        times.status === 200 && !!times.json.lastExportAt && times.json.installEncryptedBackupAt === null, JSON.stringify(times.json));
       await page.context().close();
     }
 

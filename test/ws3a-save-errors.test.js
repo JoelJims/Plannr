@@ -5,8 +5,9 @@
 // catches the QuotaExceededError from localStorage.setItem, logs it through sqlite3.config.error and
 // fails the write with SQLITE_IOERR, so db.js listens on that logger. Any other failed save answers
 // exactly "Couldn't save – try again." (a failed GET still answers "Something went wrong.").
-// The owner's wording of 2026-11-28: a full storage answers STORAGE_FULL below, and a failed Ledger
-// List import (one transaction: nothing changed) answers IMPORT_FAILED (test/ws4a-failure-wording.test.js).
+// The owner's wording of 2026-11-28: a full storage answers STORAGE_FULL below (its text since the
+// owner's decision 5 of 2026-11-29), and a failed Ledger List import (one transaction: nothing
+// changed) answers IMPORT_FAILED (test/ws4a-failure-wording.test.js).
 // The routes run on both test passes (desktop and phone code).
 const H = require('./helpers');
 const { test, before, after, beforeEach } = require('node:test');
@@ -14,7 +15,7 @@ const assert = require('node:assert');
 const { isStorageFullError, watchKvvfsQuota } = require('../db');
 
 const SAVE_FAILED = "Couldn't save – try again."; // a straight apostrophe and an en dash
-const STORAGE_FULL = "Your phone's storage is full. Free up some space and try again. Nothing was changed.";
+const STORAGE_FULL = 'Plannr has run out of storage space.';
 const IMPORT_FAILED = "Couldn't import this file. Nothing was changed. Please try again.";
 const quota = () => new DOMException("Failed to execute 'setItem' on 'Storage': exceeded the quota.", 'QuotaExceededError');
 

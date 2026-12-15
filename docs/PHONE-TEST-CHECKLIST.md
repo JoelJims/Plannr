@@ -27,14 +27,238 @@ cd android && ./gradlew assembleDebug     # -> android/app/build/outputs/apk/deb
 Write the result of each check (pass/fail, numbers, phone model, Android and WebView version) in
 the table at the end.
 
+## The round in about 30-minute parts
+
+The owner's whole round for the APK under test (a debug build from `main` right after pull
+request #23 is merged), from the box in The APK under test to the Results, in parts of about 30
+minutes: 17 parts, about 9 hours in all. Spread them over several days if you like, but keep the
+rules below. Each part names its steps by this checklist's own sections and numbers: do each step
+as its section says. A part takes longer if a step has to be done again. Each step says where it
+is done:
+
+- **PHONE**: your phone, which holds your real data. By hand, or with `adb -d` where the checklist
+  says so.
+- **EMULATOR, test data**: `emulator-5554`, with test data only.
+- **EMULATOR, your data**: `emulator-5554` from A3 until D, while it holds a copy of your data.
+  Only A3 and D use it then.
+- **LAPTOP**: no device. PowerShell, Android Studio or a text editor on the laptop.
+
+The rules the parts keep (each comes from the section named in brackets):
+- A3, the rehearsal of B included, runs only on the emulator.
+- Check 10's emulator run goes before A3 or after D, never between them (check 10, Which device,
+  with which APK). Here it is Parts 2 and 3, before A1.
+- B is `adb -d install -r <APK under test>` and nothing else (B).
+- From A1 until C1 passes (Parts 4 to 8), change nothing in Plannr on the phone (Rules for this
+  round). Do these parts on one day if you can. If you have to change something, start again at
+  Part 4.
+- From A3 until D (Parts 5 to 13), start the emulator only with `-no-snapshot-save`, and run no
+  test check on it (A3, Rules for this round).
+- Check 10 runs on the phone only after C1, inside check 4's part for the phone that holds your
+  real data (check 10, Which device, with which APK): Parts 10 to 12.
+- The test-data checks (2, 3, 6, 9, C7, C8 and C11) never run on the phone while it holds your
+  real data. Here they are Parts 14 to 17, on the emulator after D.
+- Each comparison line refuses an export made more than 30 minutes before it (After each restore:
+  compare the files): compare each export in the part that makes it.
+- Write each result in the Results as you go. Part 17 checks that every row has one.
+- Not in this round: check 7 (skipped: Plannr keeps the INTERNET permission, decision of
+  2026-11-15), The debug to release switch round, and moving your real data (check 9, its second
+  half: only after check 9 passes with test data and you say OK). Check 5 is C1 here (Running these
+  on an emulator), and checks 1 and 8 are not in this round's results table.
+
+**A risk in A3: an amount over Plannr's limits.** The APK under test refuses a JSON backup with an
+amount over the limits of Q10 (`docs/security-quality-review-2026-11-21.md`): one entry (cash in,
+cash out, a contractor payment) at most ₹1,00,00,000 (₹1 crore), and a total (the budget, a loan,
+the contract's amounts, an allowance's cap and rate) at most ₹10,00,00,00,000 (₹1,000 crore). The
+phone's build (`9d7fd97`, What the phone has now) is from before these limits (2026-11-26), so
+your data may hold such an amount, for example a typo. Then A3 step 4 answers "This backup was not
+imported:" and names each such amount, in place of Restored ✓. That is a stop (A4): do not correct
+the file to get past it, do not go to B, keep both backups, and ask. Only A3 step 4 can show it:
+the encrypted restore (A3 step 8) and the phone's own build (A3 step 14) do not check these limits.
+
+### Part 1. The APK, and what the phone has now (about 30 minutes)
+
+1. **LAPTOP**: Build a fresh APK from main, only after #23 is merged. If its `--grep` line prints
+   nothing, stop and ask.
+2. **LAPTOP**: Check the APK on the laptop, and fill in the box in The APK under test.
+3. **PHONE**, by hand: Connect the phone, steps 1 and 2 (USB debugging; `adb devices` on the
+   laptop lists the phone).
+4. **PHONE**, `adb -d`, read only: What the phone has now, its `dumpsys`, `pm path` and `pull`
+   lines.
+5. **LAPTOP**: What the phone has now, its hash and `apksigner` lines. Fill in the Results row for
+   what was installed before. Another build or another certificate: stop and ask.
+6. **PHONE**, `adb -d`, read only: 0. Phone details.
+
+### Part 2. Check 10 on the emulator, first half (about 30 minutes)
+
+Before A1, so that no test check runs on the emulator between A3 and D. Write each result in the
+Check 10 table, with the emulator as the device.
+
+1. **EMULATOR, test data**: install the APK under test with
+   `adb -s emulator-5554 install -r <APK under test>` (Running these on an emulator, step 4). If
+   Plannr there has no test data, add a few entries.
+2. **EMULATOR, test data**: check 10, Set up first, steps 1 and 2.
+3. **EMULATOR, test data**: 10.3, 10.5, 10.6, 10.7 and 10.8. Where they say WhatsApp, the emulator
+   opens the share sheet instead: pick nothing in it, and close it with BACK.
+
+### Part 3. Check 10 on the emulator, second half (about 35 minutes)
+
+1. **EMULATOR, test data**: 10.9, 10.10 and 10.12.
+2. **EMULATOR, test data**: 10.13, steps (a) to (d). Step (e) does not run there: 10.13 says why.
+3. **EMULATOR, test data**: check 10's Afterwards.
+
+### Part 4. A1: both backups on the phone, and the figures (about 30 minutes)
+
+From here until C1 passes (Part 8), change nothing in Plannr on the phone.
+
+1. **PHONE**, by hand: A1, steps 1 to 5. Save both files in Download through the share sheet, as
+   A1 says.
+
+### Part 5. A2, and A3 up to the JSON restore (about 35 minutes)
+
+1. **PHONE**, `adb -d`, read only: A2, its `ls` and `pull` lines (by cable).
+2. **LAPTOP**: A2, the checks of both files.
+3. **EMULATOR, your data**: A3 steps 1 to 5, after you start the emulator with `-no-snapshot-save`
+   (A3's first paragraph). Step 4 is where the risk above can show.
+
+### Part 6. A3: the files after the JSON restore, and the encrypted restore (about 30 minutes)
+
+1. **EMULATOR, your data**: A3 step 6, the export and its copy (After each restore: compare the
+   files, steps 1 and 2).
+2. **LAPTOP**: A3 step 6, the comparison line After the JSON restore.
+3. **EMULATOR, your data**: A3 steps 7 to 9, and A3 step 10's export and copy.
+4. **LAPTOP**: A3 step 10, the comparison line After the encrypted restore.
+
+### Part 7. A3: the rehearsal of B, and A4 (about 30 minutes)
+
+1. **LAPTOP**: A3 step 11, the hash of `phone-current.apk`.
+2. **PHONE**, `adb -d`, read only, only if A3 step 11 finds the file missing: the `pm path` and
+   `pull` lines of What the phone has now.
+3. **EMULATOR, your data**: A3 steps 12 to 16 (step 13 installs the phone's own APK, step 15 the
+   APK under test over it), and A3 step 17's export and copy.
+4. **LAPTOP**: A3 step 17, the comparison line After the rehearsal of B.
+5. **LAPTOP**: A4. Go to B only if A4 says go. Otherwise stop, keep everything as it is, and ask.
+
+### Part 8. B and C1 (about 30 minutes)
+
+1. **PHONE**, `adb -d`: B, `adb -d install -r <APK under test>`, and nothing else. Anything other
+   than `Success`: stop, as B says.
+2. **PHONE**, by hand and `adb -d`: C1, the figures from A1 step 5, the `dumpsys` line, the JSON
+   backup saved in Download, and the `ls` and `pull` lines.
+3. **LAPTOP**: C1, the comparison line. If C1 fails, stop: C1 says what not to do.
+
+### Part 9. C2 to C6, C9, C10 and S on the phone (about 30 minutes)
+
+C7, C8 and C11 need test backups: they are in Part 14, on the emulator.
+
+1. **PHONE**, by hand: C2, C3, C4, C5, C9 and C10. C9 and C10 only look.
+2. **PHONE**, `adb -d`, read only: C6.
+3. **PHONE**, with the script from the laptop: S, with
+   `scripts\phone-test.ps1 -AllowExisting -Serial <the phone's serial>`. It also times the PDF for
+   C3. It force-stops Plannr, so wait a minute after your last change first (C3 says what else it
+   changes).
+
+### Part 10. Check 4 on the phone, with 10.1, 10.2 and 10.4 (about 35 minutes)
+
+Only after C1 passed. This is check 4's part for the phone that holds your real data, with check 10
+inside it.
+
+1. **PHONE**, by hand: write down what Home shows under Sending PDFs and Daily report reminders
+   (check 10, Where to run them, its last point). You put it back in Part 12.
+2. **PHONE**, by hand: check 10, Set up first, step 1 (Sending PDFs).
+3. **PHONE**, by hand: 10.1 and 10.2. Never tap Send. In WhatsApp, pick only Message yourself.
+4. **PHONE**, by hand: check 4, with its points for the phone that holds your real data, and 10.4
+   while airplane mode is on. Turn airplane mode off at the end.
+
+### Part 11. Check 10 on the phone: the reminders, first half (about 30 minutes)
+
+10.3 ran on the emulator (Part 2), and 10.11 is not a device check.
+
+1. **PHONE**, by hand: check 10, Set up first, step 2 (a time 3 minutes ahead).
+2. **PHONE**, by hand: 10.5, 10.6, 10.7, 10.8 and 10.12. Turn Don't keep activities off again
+   after 10.12.
+
+### Part 12. Check 10 on the phone: the reminders, second half (about 35 minutes)
+
+1. **PHONE**, by hand: 10.9 (it restarts the phone) and 10.10.
+2. **PHONE**, by hand: 10.13, only if 10.13 itself allows it on your phone (the permission step,
+   and at most 5 reminders with its 3). Step (e) is skipped there. If it does not run, write
+   emulator only, Part 3.
+3. **PHONE**, by hand: check 10's Afterwards, and put back what you wrote down in Part 10.
+
+### Part 13. D: clear your data from the emulator (about 25 minutes)
+
+Only once C1 passed. After it, the emulator holds no data of yours.
+
+1. **EMULATOR, your data**: D step 1 (`pm clear`, the `rm` lines and `bmgr`).
+2. **LAPTOP**: D step 2.
+3. **PHONE**, by hand: D step 3, with the phone's Files app (and Google Drive and its Trash, if you
+   used it).
+4. **EMULATOR, your data**: D step 4 (Quick Boot), only if it applies to you.
+
+### Part 14. Test backups on the emulator: check 3, C7, C8 and C11 (about 35 minutes)
+
+1. **EMULATOR, test data**: if D step 4 wiped the emulator, install the APK under test again
+   (Running these on an emulator, step 4). Then add check 3's test data (its set-up).
+2. **EMULATOR, test data**: check 3, and C7 with it (a good test encrypted backup restores and
+   writes a safety snapshot).
+3. **EMULATOR, test data**: copy a test JSON backup to the laptop, as After each restore: compare
+   the files, step 2, does. Keep it in a folder of its own, not in `D:\Backups\plannr\`.
+4. **LAPTOP**: the edited copies of that file for C8 and C11, in a text editor.
+5. **EMULATOR, test data**: C8 and C11, each with its edited copy (pushed to Download as A3 step 2
+   does).
+
+### Part 15. Check 2 and check 6 on the emulator (about 30 minutes)
+
+1. **EMULATOR, test data**: check 2, the meter, and the real limit with the probe (from
+   `chrome://inspect` on the laptop).
+2. **EMULATOR, test data**: check 6, with Android's local transport. It uninstalls Plannr on the
+   emulator and installs it again.
+
+### Part 16. Check 9 on the emulator: the move (about 30 minutes)
+
+1. **EMULATOR, test data**: check 9, steps 1 and 2 (the previous version with test data, the APK
+   under test over it, then the move).
+2. **EMULATOR, test data**: check 9, its first four points: the section's text, the totals, the
+   meter and check 1's files, and `phone-test.ps1 -Serial emulator-5554 -AllowExisting` (check S).
+
+### Part 17. Check 9 on the emulator: the rest, and the Results (about 30 minutes)
+
+1. **EMULATOR, test data**: check 9, its other points: an entry after Plannr is swiped away, Move
+   data back (then move again), Delete the old copy, and Plannr closed during a move.
+2. **LAPTOP**: the Results. Every row of The owner's phone: the APK under test and of Check 10 has
+   a result, or says why it did not run.
+
 ## The APK under test
 
-The phone round uses a **fresh debug APK built from `main` after PR #3 is merged** ("Build a fresh
-APK from main" below). It will have everything in `plannr-phase3`: the step 1.4 storage move
-(check 9), the fixes from the review of 2026-11-21 (`docs/security-quality-review-2026-11-21.md`),
-and pull requests #4 to #8, merged into `plannr-phase3` on 2026-11-23 (among them the new budget
-wording, F4, checked in C9; `CHANGELOG.md` lists them all). It replaces the step 1.4 RC
-(`53db636`), which was never run on the phone.
+The phone round uses a **fresh debug APK built from `main` right after pull request #23 is
+merged** ("Build a fresh APK from main" below). It has everything `main` had before #23 (`0f935ad`):
+the step 1.4 storage move (check 9), the fixes from the review of 2026-11-21
+(`docs/security-quality-review-2026-11-21.md`), pull requests #4 to #8 (among them the new budget
+wording, F4, checked in C9), and **Send to WhatsApp** and **Send by email** (pull request #13) and
+the reminder's **Send PDF** (pull request #22), both merged into `main` on 2026-11-29: check 10
+tries them on the phone, after C1, inside check 4's part for the phone that holds your real data.
+It replaces the step 1.4 RC (`53db636`), which was never run on the phone. Its permissions are the
+old example's (below) plus `ACCESS_NETWORK_STATE` (from #13; a normal permission, granted at
+install, for 10.4's offline note).
+
+From pull request #23 (the owner's decisions of 2026-11-29 and 2026-12-06) it also has these
+changes, which change what you see in this round:
+- **Daily report reminders in the notification shade** (decision 3). A reminder whose PDF or Theme
+  changes on Home loses its shown notification. A change keeps the other shown reminders.
+  Deleting a reminder clears only that one; adding a time clears none (each reminder keeps its
+  notification id). Each time Home loads, it schedules every reminder again: the shown daily
+  report reminders leave the shade, and each one's wakeup alarm is set again. Check 10.13 shows
+  all of this.
+- **The backup reminder** goes once a backup (JSON or encrypted) is saved, and does not come back
+  on the next Home load. Before #23 only an encrypted backup counted. A CSV export does not count,
+  and a share sheet closed without saving counts for nothing (10.5, 10.13, C1).
+- **New wording** (decisions 4 and 5). When scheduling the reminders again fails, Home says
+  "Couldn't update your reminders. Please close Plannr completely and open it again." A full
+  storage says "Plannr has run out of storage space." on every platform (A3, "If a restore says
+  the storage is full").
+
+If anything else was merged into `main` after #23 and before you build, the APK has that too:
+`CHANGELOG.md` lists what each merge brought.
 
 Fill in the box for the APK you will use, and use that one file in every step: on the emulator (A3)
 and on the phone (B). Below, `<APK under test>` means that file.
@@ -69,12 +293,15 @@ stop and ask.
 
 ### Build a fresh APK from main
 
-After PR #3 is merged. In PowerShell, in the main folder (`D:\Projects\Plannr`), when `git status`
-says there is nothing to commit:
+After pull request #23 is merged (GitHub shows it as Merged). In PowerShell, in the main folder
+(`D:\Projects\Plannr`), when `git status` says there is nothing to commit. The `--grep` line must
+print the merge of #23 ("Merge pull request #23 from …"). If it prints nothing, #23 is not in
+your copy of `main` yet: stop and ask.
 
 ```powershell
 git switch main
 git pull
+git log --oneline -1 --grep "Merge pull request #23 "   # must print the merge of #23
 git log -1 --format=%h        # write this in "Built from commit"
 npm run android:sync
 cd android; .\gradlew.bat assembleDebug; cd ..
@@ -275,15 +502,19 @@ Check them on the laptop:
 - Count what is in the JSON file (PowerShell):
 
   ```powershell
-  node -e "const b=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));for(const[t,r]of Object.entries(b.tables))console.log(t.padEnd(24),r.length);console.log('contact keys:',b.tables.settings.filter(s=>s.key==='daily_report_recipients'||s.key==='daily_report_whatsapp').map(s=>s.key).join(', ')||'none')" D:\Backups\plannr\plannr-backup-<date>.json
+  node -e "const b=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));for(const[t,r]of Object.entries(b.tables))console.log(t.padEnd(24),r.length);console.log('contact keys:',b.tables.settings.filter(s=>['daily_report_recipients','daily_report_whatsapp','share_email_to'].includes(s.key)).map(s=>s.key).join(', ')||'none')" D:\Backups\plannr\plannr-backup-<date>.json
   ```
 
   It prints the number of rows in each table, and which contact keys the file has. `users` are the
   people, `ledger_mains` and `ledger_subs` the categories and sub-categories, `cash_out` and
   `cash_in` the entries (deleted ones included). Write the numbers down: the JSON restore in A3
-  reports the same ones. If you have Daily Report contacts saved, the last line must name them.
+  reports the same ones. The contact keys are the settings a JSON backup leaves out unless the box
+  is ticked (`CONTACT_SETTINGS_KEYS` in `backup-format.js`): `daily_report_recipients` and
+  `daily_report_whatsapp` (the Daily Report contacts), and `share_email_to` (Home → **Sending
+  PDFs** → **Email recipient(s)**, which check 10 sets; a build without pull request #13 has no such
+  setting). If you have any of them saved, the last line must name them.
   "none" means you have none, or the box in A1 step 3 was not ticked. If you are not sure it was
-  ticked, make the JSON backup again with the box ticked (a JSON backup changes nothing in Plannr),
+  ticked, make the JSON backup again with the box ticked (a JSON backup changes none of your data),
   copy the new file, and count again. Use the new file from then on.
 - Optional, a first look at the encrypted file (A3 restores it anyway). In PowerShell, in the
   Plannr folder:
@@ -350,8 +581,11 @@ says why).
 9. Compare every figure from A1 step 5 again. Every one must match exactly, with one exception:
    Home's backup banner ("Plannr — your last backup was … days ago." or "Plannr — you have never
    backed up.") may show here but not on the phone. That is expected. The encrypted file is made a
-   moment before Plannr records that an encrypted backup was saved (that happens after the share
-   sheet), so the file still carries the time of your previous encrypted backup.
+   moment before Plannr records that a backup was saved (that happens after the share sheet), so
+   the file still carries the time of your previous backup. (From a build with pull request #23 on,
+   a JSON backup counts too, and the banner counts from the later of the last backup of any kind
+   and the last encrypted backup. A file made by a build before it holds only the last encrypted
+   backup.)
 10. **Compare the files** again. Save the new export as `emulator-after-enc.json`, and run the
     comparison line marked "After the encrypted restore": its second file is
     `emulator-after-enc.json`, not the JSON round's file. It must end with `ALL THE SAME`.
@@ -456,19 +690,19 @@ the phone's JSON file, table by table and row by row.
    After the JSON restore (A3 step 6):
 
    ```powershell
-   node -e "const fs=require('fs');const [p,e,o]=process.argv.slice(1).map(f=>JSON.parse(fs.readFileSync(f,'utf8')));const rows=(b,t)=>(b.tables[t]||[]).filter(r=>t!=='settings'||r.key!=='last_encrypted_export_at');const ck=b=>rows(b,'settings').filter(s=>s.key==='daily_report_recipients'||s.key==='daily_report_whatsapp').map(s=>s.key).join(', ')||'none';let bad=0;const show=(n,x,y,a,c)=>{const ok=JSON.stringify(x)===JSON.stringify(y);if(!ok)bad++;console.log(n.padEnd(24),String(a).padStart(7),String(c).padStart(10),ok?'same':'DIFFERENT')};console.log('table'.padEnd(24),'A2 file','new export');for(const t of new Set(Object.keys(p.tables).concat(Object.keys(e.tables))))show(t,rows(p,t),rows(e,t),rows(p,t).length,rows(e,t).length);const sp=p.sequences||{},se=e.sequences||{};show('sequences',sp,se,Object.keys(sp).length,Object.keys(se).length);console.log('contact keys: A2 file',ck(p),'| new export',ck(e));if(ck(p)!==ck(e))bad++;console.log('exported: A2 file',p.exportedAt,'| new export',e.exportedAt+(o?' | earlier export '+o.exportedAt:''));if(e.exportedAt===p.exportedAt||(o&&!(e.exportedAt>o.exportedAt))||!(Date.now()-Date.parse(e.exportedAt)<=30*60*1000)){bad++;console.log('The second file is not a new export (the same as another file, not newer than the third file, or older than 30 minutes). Export again.')}console.log(bad?'NOT THE SAME: '+bad+' line(s) differ. Stop.':'ALL THE SAME')" D:\Backups\plannr\plannr-backup-<date>.json D:\Backups\plannr\emulator-after-json.json
+   node -e "const fs=require('fs');const [p,e,o]=process.argv.slice(1).map(f=>JSON.parse(fs.readFileSync(f,'utf8')));const rows=(b,t)=>(b.tables[t]||[]).filter(r=>t!=='settings'||r.key!=='last_encrypted_export_at');const ck=b=>rows(b,'settings').filter(s=>['daily_report_recipients','daily_report_whatsapp','share_email_to'].includes(s.key)).map(s=>s.key).join(', ')||'none';let bad=0;const show=(n,x,y,a,c)=>{const ok=JSON.stringify(x)===JSON.stringify(y);if(!ok)bad++;console.log(n.padEnd(24),String(a).padStart(7),String(c).padStart(10),ok?'same':'DIFFERENT')};console.log('table'.padEnd(24),'A2 file','new export');for(const t of new Set(Object.keys(p.tables).concat(Object.keys(e.tables))))show(t,rows(p,t),rows(e,t),rows(p,t).length,rows(e,t).length);const sp=p.sequences||{},se=e.sequences||{};show('sequences',sp,se,Object.keys(sp).length,Object.keys(se).length);console.log('contact keys: A2 file',ck(p),'| new export',ck(e));if(ck(p)!==ck(e))bad++;console.log('exported: A2 file',p.exportedAt,'| new export',e.exportedAt+(o?' | earlier export '+o.exportedAt:''));if(e.exportedAt===p.exportedAt||(o&&!(e.exportedAt>o.exportedAt))||!(Date.now()-Date.parse(e.exportedAt)<=30*60*1000)){bad++;console.log('The second file is not a new export (the same as another file, not newer than the third file, or older than 30 minutes). Export again.')}console.log(bad?'NOT THE SAME: '+bad+' line(s) differ. Stop.':'ALL THE SAME')" D:\Backups\plannr\plannr-backup-<date>.json D:\Backups\plannr\emulator-after-json.json
    ```
 
    After the encrypted restore (A3 step 10):
 
    ```powershell
-   node -e "const fs=require('fs');const [p,e,o]=process.argv.slice(1).map(f=>JSON.parse(fs.readFileSync(f,'utf8')));const rows=(b,t)=>(b.tables[t]||[]).filter(r=>t!=='settings'||r.key!=='last_encrypted_export_at');const ck=b=>rows(b,'settings').filter(s=>s.key==='daily_report_recipients'||s.key==='daily_report_whatsapp').map(s=>s.key).join(', ')||'none';let bad=0;const show=(n,x,y,a,c)=>{const ok=JSON.stringify(x)===JSON.stringify(y);if(!ok)bad++;console.log(n.padEnd(24),String(a).padStart(7),String(c).padStart(10),ok?'same':'DIFFERENT')};console.log('table'.padEnd(24),'A2 file','new export');for(const t of new Set(Object.keys(p.tables).concat(Object.keys(e.tables))))show(t,rows(p,t),rows(e,t),rows(p,t).length,rows(e,t).length);const sp=p.sequences||{},se=e.sequences||{};show('sequences',sp,se,Object.keys(sp).length,Object.keys(se).length);console.log('contact keys: A2 file',ck(p),'| new export',ck(e));if(ck(p)!==ck(e))bad++;console.log('exported: A2 file',p.exportedAt,'| new export',e.exportedAt+(o?' | earlier export '+o.exportedAt:''));if(e.exportedAt===p.exportedAt||(o&&!(e.exportedAt>o.exportedAt))||!(Date.now()-Date.parse(e.exportedAt)<=30*60*1000)){bad++;console.log('The second file is not a new export (the same as another file, not newer than the third file, or older than 30 minutes). Export again.')}console.log(bad?'NOT THE SAME: '+bad+' line(s) differ. Stop.':'ALL THE SAME')" D:\Backups\plannr\plannr-backup-<date>.json D:\Backups\plannr\emulator-after-enc.json D:\Backups\plannr\emulator-after-json.json
+   node -e "const fs=require('fs');const [p,e,o]=process.argv.slice(1).map(f=>JSON.parse(fs.readFileSync(f,'utf8')));const rows=(b,t)=>(b.tables[t]||[]).filter(r=>t!=='settings'||r.key!=='last_encrypted_export_at');const ck=b=>rows(b,'settings').filter(s=>['daily_report_recipients','daily_report_whatsapp','share_email_to'].includes(s.key)).map(s=>s.key).join(', ')||'none';let bad=0;const show=(n,x,y,a,c)=>{const ok=JSON.stringify(x)===JSON.stringify(y);if(!ok)bad++;console.log(n.padEnd(24),String(a).padStart(7),String(c).padStart(10),ok?'same':'DIFFERENT')};console.log('table'.padEnd(24),'A2 file','new export');for(const t of new Set(Object.keys(p.tables).concat(Object.keys(e.tables))))show(t,rows(p,t),rows(e,t),rows(p,t).length,rows(e,t).length);const sp=p.sequences||{},se=e.sequences||{};show('sequences',sp,se,Object.keys(sp).length,Object.keys(se).length);console.log('contact keys: A2 file',ck(p),'| new export',ck(e));if(ck(p)!==ck(e))bad++;console.log('exported: A2 file',p.exportedAt,'| new export',e.exportedAt+(o?' | earlier export '+o.exportedAt:''));if(e.exportedAt===p.exportedAt||(o&&!(e.exportedAt>o.exportedAt))||!(Date.now()-Date.parse(e.exportedAt)<=30*60*1000)){bad++;console.log('The second file is not a new export (the same as another file, not newer than the third file, or older than 30 minutes). Export again.')}console.log(bad?'NOT THE SAME: '+bad+' line(s) differ. Stop.':'ALL THE SAME')" D:\Backups\plannr\plannr-backup-<date>.json D:\Backups\plannr\emulator-after-enc.json D:\Backups\plannr\emulator-after-json.json
    ```
 
    After the rehearsal of B (A3 step 17):
 
    ```powershell
-   node -e "const fs=require('fs');const [p,e,o]=process.argv.slice(1).map(f=>JSON.parse(fs.readFileSync(f,'utf8')));const rows=(b,t)=>(b.tables[t]||[]).filter(r=>t!=='settings'||r.key!=='last_encrypted_export_at');const ck=b=>rows(b,'settings').filter(s=>s.key==='daily_report_recipients'||s.key==='daily_report_whatsapp').map(s=>s.key).join(', ')||'none';let bad=0;const show=(n,x,y,a,c)=>{const ok=JSON.stringify(x)===JSON.stringify(y);if(!ok)bad++;console.log(n.padEnd(24),String(a).padStart(7),String(c).padStart(10),ok?'same':'DIFFERENT')};console.log('table'.padEnd(24),'A2 file','new export');for(const t of new Set(Object.keys(p.tables).concat(Object.keys(e.tables))))show(t,rows(p,t),rows(e,t),rows(p,t).length,rows(e,t).length);const sp=p.sequences||{},se=e.sequences||{};show('sequences',sp,se,Object.keys(sp).length,Object.keys(se).length);console.log('contact keys: A2 file',ck(p),'| new export',ck(e));if(ck(p)!==ck(e))bad++;console.log('exported: A2 file',p.exportedAt,'| new export',e.exportedAt+(o?' | earlier export '+o.exportedAt:''));if(e.exportedAt===p.exportedAt||(o&&!(e.exportedAt>o.exportedAt))||!(Date.now()-Date.parse(e.exportedAt)<=30*60*1000)){bad++;console.log('The second file is not a new export (the same as another file, not newer than the third file, or older than 30 minutes). Export again.')}console.log(bad?'NOT THE SAME: '+bad+' line(s) differ. Stop.':'ALL THE SAME')" D:\Backups\plannr\plannr-backup-<date>.json D:\Backups\plannr\emulator-after-update.json D:\Backups\plannr\emulator-after-enc.json
+   node -e "const fs=require('fs');const [p,e,o]=process.argv.slice(1).map(f=>JSON.parse(fs.readFileSync(f,'utf8')));const rows=(b,t)=>(b.tables[t]||[]).filter(r=>t!=='settings'||r.key!=='last_encrypted_export_at');const ck=b=>rows(b,'settings').filter(s=>['daily_report_recipients','daily_report_whatsapp','share_email_to'].includes(s.key)).map(s=>s.key).join(', ')||'none';let bad=0;const show=(n,x,y,a,c)=>{const ok=JSON.stringify(x)===JSON.stringify(y);if(!ok)bad++;console.log(n.padEnd(24),String(a).padStart(7),String(c).padStart(10),ok?'same':'DIFFERENT')};console.log('table'.padEnd(24),'A2 file','new export');for(const t of new Set(Object.keys(p.tables).concat(Object.keys(e.tables))))show(t,rows(p,t),rows(e,t),rows(p,t).length,rows(e,t).length);const sp=p.sequences||{},se=e.sequences||{};show('sequences',sp,se,Object.keys(sp).length,Object.keys(se).length);console.log('contact keys: A2 file',ck(p),'| new export',ck(e));if(ck(p)!==ck(e))bad++;console.log('exported: A2 file',p.exportedAt,'| new export',e.exportedAt+(o?' | earlier export '+o.exportedAt:''));if(e.exportedAt===p.exportedAt||(o&&!(e.exportedAt>o.exportedAt))||!(Date.now()-Date.parse(e.exportedAt)<=30*60*1000)){bad++;console.log('The second file is not a new export (the same as another file, not newer than the third file, or older than 30 minutes). Export again.')}console.log(bad?'NOT THE SAME: '+bad+' line(s) differ. Stop.':'ALL THE SAME')" D:\Backups\plannr\plannr-backup-<date>.json D:\Backups\plannr\emulator-after-update.json D:\Backups\plannr\emulator-after-enc.json
    ```
 
    It prints one line per table: the number of rows in the A2 file (column `A2 file`), the number
@@ -477,14 +711,17 @@ the phone's JSON file, table by table and row by row.
    was exported (`exported: …`, in UTC time), and last `ALL THE SAME` or `NOT THE SAME`. Two things
    may differ without counting as a difference in your data: the export time (`exportedAt`), and
    the setting `last_encrypted_export_at` (when the last encrypted backup was saved; step 9 says why
-   it can differ). Every table line and the `sequences` line must say `same`, and the last line
-   must be `ALL THE SAME`. If not, stop (A4).
+   it can differ). The setting `last_backup_at` (the last backup of any kind, in a build with pull
+   request #23) is never in a JSON backup, so it never shows here. From the build with #23 on,
+   `last_encrypted_export_at` is not in a JSON backup either; a file from an older build may still
+   have it, and the comparison leaves it out. Every table line and the
+   `sequences` line must say `same`, and the last line must be `ALL THE SAME`. If not, stop (A4).
 
    It uses the export times for one check: it refuses a second file that is not a new export. That
    is: one exported at the same time as the A2 file (the same file twice), one not newer than the
    third file (the export made before it), or one exported more than 30 minutes ago. Then it prints
    "The second file is not a new export…" and `NOT THE SAME`. Make the export again (step 1; an
-   export changes nothing in Plannr), copy it (step 2), and compare within 30 minutes. If it still
+   export changes none of your data), copy it (step 2), and compare within 30 minutes. If it still
    says so about an export you have just made, the clock of the device that made it is wrong: stop
    and ask. If `node` prints an error instead (for example, a file it cannot find), check the file
    names and run it again.
@@ -508,10 +745,11 @@ restore fails in any other way, stop and ask.
 
 ##### If a restore says the storage is full
 
-The restore did not go through, and nothing was changed. A build with the owner's Q11 wording
-answers "Your phone's storage is full. Free up some space and try again. Nothing was changed." for
-either storage; an older build answered "Storage is full — …" and its ending named the storage. To
-tell which storage is full, look at **Where your data is kept** on Data Backup:
+The restore did not go through, and nothing was changed. A build with the owner's wording of
+2026-11-29 (decision 5) answers "Plannr has run out of storage space." for either storage. A build
+from 2026-11-28 answered "Your phone's storage is full. Free up some space and try again. Nothing
+was changed.", and an older build answered "Storage is full — …" with an ending that named the
+storage. To tell which storage is full, look at **Where your data is kept** on Data Backup:
 
 - If it still says Plannr keeps your data inside the app's web storage (older builds: the message
   ends "… permanently delete items you no longer need from the Recycle Bin to make room."), the
@@ -577,7 +815,8 @@ Write each result in the table "The owner's phone: the APK under test" at the en
    people, the custom category names, the contract services and allowances, or the settings.
    - Data Backup → section **JSON backup** → tick **Include Daily Report contacts (Gmail addresses
      & WhatsApp numbers)** → **Download JSON backup**. Save the file in **Download**, as in A1
-     step 3. A JSON backup changes nothing in Plannr.
+     step 3. A JSON backup changes none of your data. With this build, a saved one is recorded as
+     your last backup, so it resets the backup reminder (that time is never in a backup file).
    - Copy it to the laptop by cable. The first line lists the folder with times: the new file is
      the one from a minute ago. The A1 files are still there, so its name may end in `(1).json`.
      Both lines only read the phone.
@@ -593,7 +832,7 @@ Write each result in the table "The owner's phone: the APK under test" at the en
      line):
 
      ```powershell
-     node -e "const fs=require('fs');const [p,e,o]=process.argv.slice(1).map(f=>JSON.parse(fs.readFileSync(f,'utf8')));const rows=(b,t)=>(b.tables[t]||[]).filter(r=>t!=='settings'||r.key!=='last_encrypted_export_at');const ck=b=>rows(b,'settings').filter(s=>s.key==='daily_report_recipients'||s.key==='daily_report_whatsapp').map(s=>s.key).join(', ')||'none';let bad=0;const show=(n,x,y,a,c)=>{const ok=JSON.stringify(x)===JSON.stringify(y);if(!ok)bad++;console.log(n.padEnd(24),String(a).padStart(7),String(c).padStart(10),ok?'same':'DIFFERENT')};console.log('table'.padEnd(24),'A2 file','new export');for(const t of new Set(Object.keys(p.tables).concat(Object.keys(e.tables))))show(t,rows(p,t),rows(e,t),rows(p,t).length,rows(e,t).length);const sp=p.sequences||{},se=e.sequences||{};show('sequences',sp,se,Object.keys(sp).length,Object.keys(se).length);console.log('contact keys: A2 file',ck(p),'| new export',ck(e));if(ck(p)!==ck(e))bad++;console.log('exported: A2 file',p.exportedAt,'| new export',e.exportedAt+(o?' | earlier export '+o.exportedAt:''));if(e.exportedAt===p.exportedAt||(o&&!(e.exportedAt>o.exportedAt))||!(Date.now()-Date.parse(e.exportedAt)<=30*60*1000)){bad++;console.log('The second file is not a new export (the same as another file, not newer than the third file, or older than 30 minutes). Export again.')}console.log(bad?'NOT THE SAME: '+bad+' line(s) differ. Stop.':'ALL THE SAME')" D:\Backups\plannr\plannr-backup-<date>.json D:\Backups\plannr\phone-after-update.json
+     node -e "const fs=require('fs');const [p,e,o]=process.argv.slice(1).map(f=>JSON.parse(fs.readFileSync(f,'utf8')));const rows=(b,t)=>(b.tables[t]||[]).filter(r=>t!=='settings'||r.key!=='last_encrypted_export_at');const ck=b=>rows(b,'settings').filter(s=>['daily_report_recipients','daily_report_whatsapp','share_email_to'].includes(s.key)).map(s=>s.key).join(', ')||'none';let bad=0;const show=(n,x,y,a,c)=>{const ok=JSON.stringify(x)===JSON.stringify(y);if(!ok)bad++;console.log(n.padEnd(24),String(a).padStart(7),String(c).padStart(10),ok?'same':'DIFFERENT')};console.log('table'.padEnd(24),'A2 file','new export');for(const t of new Set(Object.keys(p.tables).concat(Object.keys(e.tables))))show(t,rows(p,t),rows(e,t),rows(p,t).length,rows(e,t).length);const sp=p.sequences||{},se=e.sequences||{};show('sequences',sp,se,Object.keys(sp).length,Object.keys(se).length);console.log('contact keys: A2 file',ck(p),'| new export',ck(e));if(ck(p)!==ck(e))bad++;console.log('exported: A2 file',p.exportedAt,'| new export',e.exportedAt+(o?' | earlier export '+o.exportedAt:''));if(e.exportedAt===p.exportedAt||(o&&!(e.exportedAt>o.exportedAt))||!(Date.now()-Date.parse(e.exportedAt)<=30*60*1000)){bad++;console.log('The second file is not a new export (the same as another file, not newer than the third file, or older than 30 minutes). Export again.')}console.log(bad?'NOT THE SAME: '+bad+' line(s) differ. Stop.':'ALL THE SAME')" D:\Backups\plannr\plannr-backup-<date>.json D:\Backups\plannr\phone-after-update.json
      ```
 
      Every table line and the `sequences` line must say `same`, and the last line must be
@@ -842,6 +1081,15 @@ What it will not do:
 - send anything. When a share sheet opens, it presses BACK and nothing else;
 - leave airplane mode changed: it puts it back as it was, even after an error.
 
+What it does change, also with `-AllowExisting`: it changes no ledger data, but it force-stops
+Plannr before each section (`am force-stop`, then it opens Plannr again), turns airplane mode on and
+off again for check 4 (not with `-SkipAirplane`), and its checks 3, 4 and 8 save a JSON backup and
+the Overview PDF into Plannr's cache folder. While the data is in the old storage, a force-stop can
+lose the last few seconds of saves, so wait a minute after your last change before you run it (as
+in C3). It also leaves its last screenshot and screen dump on the device
+(`/sdcard/plannr-phone-test.png` and `/sdcard/plannr-phone-test.xml`; the next run overwrites them).
+They can show your data, like the screenshots in `docs/phone-test-evidence/`.
+
 Options: `-Apk <file>` (default: the debug build in `android/app/build/outputs/apk/debug/`),
 `-Serial <id>` when more than one device is connected (`-Serial emulator-5554` for the emulator, or
 the phone's serial from `adb devices`), `-SkipAirplane`.
@@ -880,7 +1128,8 @@ adb -s emulator-5554 shell run-as com.plannr.app cat files/plannr-storage.json
 
 - [ ] `databases/plannrSQLite.db` is there, and no `plannr-movingSQLite.db` (a move's unfinished
       copy). The marker says `"storage":"native-v1"`, with the date of the move and whether the old
-      copy is kept. `phone-test.ps1` check S reads the same, and changes nothing.
+      copy is kept. Check S of `phone-test.ps1` reads the same, and only reads; the rest of the
+      script does more ("What it does change", in The automated part above).
 
 ## 2. Storage meter, and the real limit ⚠ (fills storage — test install only)
 
@@ -909,9 +1158,9 @@ adb -s emulator-5554 shell run-as com.plannr.app cat files/plannr-storage.json
 - [ ] `limitChars` is about 5,242,880 (what `public/local-api.js` assumes). If not, change
       `LOCALSTORAGE_LIMIT_CHARS` and tell the maintainer.
 - [ ] After the probe, the app still opens and the meter is back to where it was.
-- [ ] Optional: keep adding entries until the app says **"Your phone's storage is full. …"** (older
-      builds: **"Storage is full"**; before the move it is Plannr's own space in the app that is full,
-      not the phone); the last entry is not saved, everything before it is still there, and the meter
+- [ ] Optional: keep adding entries until the app says **"Plannr has run out of storage space."**
+      (builds from 2026-11-28: **"Your phone's storage is full. …"**; older builds: **"Storage is
+      full"**; before the move it is Plannr's own space in the app that is full, not the phone); the last entry is not saved, everything before it is still there, and the meter
       shows the strong warning.
 
 ## 3. Backups and restores, with categories present
@@ -942,7 +1191,10 @@ Turn on airplane mode (Wi-Fi and mobile data off), force-stop Plannr, open it.
 - [ ] Every page opens; no error box, no endless spinner.
 - [ ] Add, edit and delete an entry; restart the app; the changes are kept.
 - [ ] PDF overview export works and the share sheet opens.
-- [ ] JSON and encrypted backup export work.
+- [ ] JSON and encrypted backup export work. With a build from `main` after pull request #23, a
+      saved one also resets the backup reminder: if it shows, it leaves the shade, and the next
+      Home load does not bring it back. A share sheet closed with BACK saves nothing and resets
+      nothing.
 - [ ] A reminder notification still fires (Home → reminder times: add one a few minutes ahead,
       put the app in the background, wait).
 
@@ -1065,7 +1317,8 @@ all of it matches. The old copy stays until you delete it, and **Move data back*
 - [ ] **Move data back**: Plannr reopens on the old storage, everything there; the section says
       "Your data was moved back to the old storage on <date>. The database file is kept." Then move
       again.
-- [ ] **Delete the old copy** asks for an encrypted backup saved after the move first; after one, it
+- [ ] **Delete the old copy** asks for an encrypted backup saved on this phone after the move
+      first (from the build with #23 on, a restored backup's time does not count); after one, it
       asks to confirm, deletes it, and the meter no longer counts an old copy.
 - [ ] If Plannr is closed during the move (swipe it away while "Moving your data…" shows), it
       reopens on the old storage with everything, and offers **Continue** or **Not now**.
@@ -1100,7 +1353,10 @@ order, and do not skip a step:
 4. **Move.** As in the test: passphrase twice, save the step-1 backup off the phone, check it is
    there, confirm. Wait until Plannr reopens.
 5. **Verify.** The section says all tables match; the totals are the same as in step 1; check S
-   passes (`phone-test.ps1 -AllowExisting`, with `-Serial` as in C3; read only).
+   passes (`phone-test.ps1 -AllowExisting`, with `-Serial` as in C3). The script changes no ledger
+   data, but it force-stops Plannr before each section, turns airplane mode on and off again, and
+   saves a JSON backup and the Overview PDF into Plannr's cache (The automated part), so wait a
+   minute after your last change before you run it, as in C3.
 6. **Keep the old copy** for at least a week of normal use. Only then: save a new encrypted backup
    off the phone, and only after that tap **Delete the old copy**.
 
@@ -1111,25 +1367,34 @@ backups from step 1 are still there, and **Move data back** returns to the old s
 
 **Check 10 is not C10.** C10 is the old-storage note in the owner's phone round (C. The checks for
 this build). Check 10 is this section, after check 9, with its own results table (Check 10 under
-Results), and it is not part of the owner's round for the current APK under test: that APK is built
-from `main`, which has neither feature yet (Which device, with which APK, below).
+Results). It is part of the owner's round for the APK under test, a fresh build from `main`: on your
+phone it runs after C1, inside check 4's part for the phone that holds your real data. Its emulator
+run (the share-PDF plan's step 8) goes before A3 or after D, never between them (Which device,
+with which APK, below).
 
 **Send to WhatsApp** and **Send by email** on the Overview come from pull request #13
 (`ws2-c-share`). The **Send PDF** button on the daily report reminders, and the PDF chosen per
-reminder, come from `ws4-d-remind-send`, which is built on it. `main` has neither yet: these checks
-need an APK built from `ws4-d-remind-send` (or from `main` once both are merged). The plan is
+reminder, come from pull request #22 (`ws4-d-remind-send`), which is built on it. Both were merged
+into `main` on 2026-11-29, with the guard in `MainActivity` that keeps one tap from running twice
+(10.12) and the `ACCESS_NETWORK_STATE` permission the offline note needs (10.4), so a build from
+`main` at `0f935ad` or later has everything 10.1 to 10.12 need. 10.13 checks decision 3 as pull
+request #23 built it (each reminder keeps its notification id, and a Home load clears the shown
+daily report reminders), and the backup reminder after a JSON backup, so it needs a build from
+`main` after pull request #23 is merged: the APK under test of this round. The plan is
 `docs/share-and-reminder-pdf-plan.md`. `scripts/phone-test.ps1` does not run them.
 
-**Which device, with which APK.** An APK built from a branch (`ws2-c-share` or
-`ws4-d-remind-send`) never goes on the phone that holds your real data: it has not been through the
-owner's phone round, and C1 there proves only the APK under test of that round. Until both are
-merged into `main`, run check 10 only on the emulator or on a test device with test data. On the
-phone that holds your real data it runs after the merge, with the APK under test of a normal round
-(a fresh build from `main`, see The APK under test above), and only after that round's gates: both
-backups made (A1) and copied off the phone (A2), the APK's signing certificate SHA-256 the same as
-the phone's (Check the APK on the laptop), the install only with `adb -d install -r <APK under test>`
-(anything but `Success`: stop and ask; never uninstall), and C1 passed. Then check 10 runs as part
-of check 4.
+**Which device, with which APK.** An APK built from a branch (`ws2-c-share`, `ws4-d-remind-send`
+or a later one) never goes on the phone that holds your real data: it has not been through the
+owner's phone round, and C1 there proves only the APK under test of that round. Both features are
+merged into `main` (2026-11-29), so on the phone that holds your real data check 10 runs with the
+APK under test of the owner's round (a fresh build from `main`, see The APK under test above), and
+only after that round's gates: both backups made (A1) and copied off the phone (A2), the APK's
+signing certificate SHA-256 the same as the phone's (Check the APK on the laptop), the install only
+with `adb -d install -r <APK under test>` (anything but `Success`: stop and ask; never uninstall),
+and C1 passed. Then check 10 runs as part of check 4: after C1, inside check 4's part for the phone
+that holds your real data. Anywhere else, run check 10 only on the emulator or on a test device with
+test data. On the emulator it goes before A3 or after D, never between them: from A3 until D the
+emulator holds a copy of your real data, and no test check runs on it (Rules for this round).
 
 **Plannr never sends anything.** It only opens WhatsApp, the mail app or the share sheet with the
 PDF, and you tap Send there. In these checks, **never tap Send**: leave that app with BACK. The PDF
@@ -1140,23 +1405,27 @@ there either.
 
 Where to run them:
 - 10.1, 10.2 and 10.4 need a phone with WhatsApp and a mail app with an account. The emulator has
-  no WhatsApp, and its Gmail has no account. Until both are in `main`, that is a test phone, not
-  the one that holds your real data.
+  no WhatsApp, and its Gmail has no account. That is a test phone, or the phone that holds your
+  real data only as **Which device, with which APK** above says.
 - 10.3 needs a device without WhatsApp (the emulator), or without any mail app. Do not uninstall
   or turn off an app on your own phone for it.
 - 10.5 to 10.10 and 10.12 run on the emulator and on a phone. Where they say WhatsApp, the
   emulator opens the share sheet instead (10.3). 10.11 is not a device check (it says why).
+- 10.13 runs on the emulator with test data, or on a test device. On the phone that holds your
+  real data it runs only as 10.13 itself says, and its step (e) does not run there in this round.
 - **The offline note in 10.4 needs Android's network-state permission** (`ACCESS_NETWORK_STATE`,
   a normal permission: granted at install, no prompt). Without it the WebView never reports that
   the phone is offline, so the PDF is still handed over but no note shows (found on the emulator
   on 2026-11-28). The app requests it since `f417ab6` (on `ws2-c-share`, and in
-  `ws4-d-remind-send` through its merge of `ws2-c-share`). An emulator re-check on 2026-11-28, with
-  the permission, showed the note in airplane mode and no note when online.
+  `ws4-d-remind-send` through its merge of `ws2-c-share`; in `main` since 2026-11-29). An emulator
+  re-check on 2026-11-28, with the permission, showed the note in airplane mode and no note when
+  online.
 - **Once a reminder is saved with this build, stay on this build or a newer one.** Adding or
   removing a time, or changing a reminder's PDF, saves the reminders as `{ time, part, theme }`. A
   build without the PDF per reminder (`main` before the merge) reads that as no reminders: Home
   shows no times and none come until they are set again. A JSON backup made with this build holds
-  the same.
+  the same. So there is no going back to older builds: the owner accepted this one-way change on
+  2026-11-29 (decision 1).
 - **On the phone that holds your real data**: only as **Which device, with which APK** above says,
   as part of check 4. Before you start, write down what Home shows under **Sending PDFs** and
   **Daily report reminders**, and put it back afterwards. Before you swipe Plannr away or restart
@@ -1170,8 +1439,10 @@ Set up first, on Home:
    reminders**, a reminder can come a few minutes late until you allow it.
 
 For each reminder check, **Remove** the time that has fired and add a new one the same way (a new
-reminder starts as Whole overview and Light, so pick Pie chart and Dark again). Below, `<today>`
-is the phone's date as YYYY-MM-DD.
+reminder starts as Whole overview and Light, so pick Pie chart and Dark again). With the APK under
+test of this round (a build from `main` after pull request #23), removing that time also takes its
+notification out of the shade if it still shows, and adding a time leaves every shown reminder
+where it is. Below, `<today>` is the phone's date as YYYY-MM-DD.
 
 - [ ] **10.1. Send to WhatsApp.** Overview, with the PDF choice on Whole overview → **Send to
       WhatsApp** → **Light**. In WhatsApp's chat picker pick only its **Message yourself** chat
@@ -1204,10 +1475,11 @@ is the phone's date as YYYY-MM-DD.
       shows, pull the notification down to open it out. **You should see:** "Time for today's
       report." with a **Send PDF** button. The backup reminder has no button. It is the one that
       starts "Plannr — " and says when you last backed up, or "You have never backed up. Export
-      one to keep your ledger safe."; it shows when Home opens, and only while an encrypted backup
-      is overdue (Home → **Backup reminder**, 7 days by default). On a test install with no
-      encrypted backup yet, open Home once notifications are allowed to see it. On your real phone,
-      look at it only if it shows anyway; do not change the backup setting for this.
+      one to keep your ledger safe."; it shows when Home opens, and only while a backup is overdue:
+      no backup (JSON or encrypted) saved within the days set under Home → **Backup reminder** (7 by
+      default). On a test install with no backup yet, open Home once notifications are allowed to
+      see it. On your real phone, look at it only if it shows anyway; do not change the backup
+      setting for this.
 - [ ] **10.6. Send PDF with Plannr open.** Keep Plannr open (on Home, say). When the reminder
       comes, tap **Send PDF**, look at the PDF's file name, then leave WhatsApp with BACK (if you
       pick a chat to see the name, only **Message yourself**; never tap Send). **You should see:**
@@ -1262,6 +1534,71 @@ is the phone's date as YYYY-MM-DD.
       back, Plannr shows again (with this option Android often starts its screen anew, so Home may
       show), and WhatsApp, the mail app or the share sheet does not open a second time: no new PDF
       is made without a new tap.
+- [ ] **10.13. Reminders in the shade: a change, a delete or an added time keeps the other
+      reminders; loading Home clears them; a backup clears the backup reminder** (decision 3, and
+      the owner's decisions of 2026-12-06). **Not run yet on a real phone.** It needs the APK under
+      test of this round, a build from `main` after pull request #23. Run it on the emulator with
+      test data (before A3 or after D), or on a test device. On the phone that holds your real
+      data, run it only as **Which device, with which APK** above says, and only if you are happy
+      with the permission step below; otherwise run it on the emulator.
+      Before you start:
+      - Write down your reminders under **Daily report reminders** (each time, PDF and Theme). You
+        put them back at the end.
+      - Android must let the reminders come on time (without it, Android 14 and later can deliver
+        a reminder minutes late). If Home shows **Allow on-time reminders**, tapping it opens
+        Android's **Alarms & reminders** setting for Plannr, and allowing it changes a system
+        permission. On the phone that holds your real data, do that only if you are happy to;
+        otherwise run 10.13 on the emulator. Do not touch **Allow on-time reminders** again during
+        this check.
+      - Keep every change and every Home load at least one minute away from the minute of any
+        reminder that has not come yet today, your own reminders too. The plugin keeps the current
+        second when it sets a reminder's alarm again, so a change or a Home load made in a
+        reminder's own minute, before that reminder came, moves it to the next day.
+      - Home keeps at most 5 reminders, and this check adds up to 3 at a time. If yours and 3 more
+        would be more than 5, run it on the emulator. Never remove one of your own reminders for it.
+      - Never tap Send, and never pick an app that sends or uploads (WhatsApp, Gmail, Drive, Quick
+        Share or any other) in a share sheet.
+      Then, on Home, add three times one right after the other: 3, 4 and 30 minutes ahead (any
+      **PDF** and **Theme**). Stay on Home and let the first two come. Do not tap them or swipe them
+      away, and do not open another page (coming back loads Home again, which is step (d)). Pull
+      the notification shade down: both are there. Then do each step, and pull the shade down
+      after each one:
+      (a) **Change another reminder.** Change the 30-minute reminder's **Theme** (it has not come
+      yet, and its minute is far away).
+      (b) **Delete the first.** **Remove** the 3-minute time.
+      (c) **Add an earlier time.** Add a time earlier than the 4-minute one that has already passed
+      today, for example 10 minutes ago (it comes tomorrow, not today).
+      (d) **Load Home.** Open the Overview and tap **← Back** at its top, which loads Home again.
+      (e) **A JSON backup clears the backup reminder.** Only where the backup reminder shows (a test
+      install with no backup yet shows it once Home loads with notifications allowed) and where
+      the share sheet can save the file on the device itself. Data Backup → **JSON backup** →
+      **Download JSON backup**, and save the file on the device itself, in **Download**, as A1
+      step 3 does. Then tap **← Back to home** at the top of Data Backup, which loads Home.
+      **You should see:** after (a), both shown reminders are still there: a change keeps the
+      reminders it did not change. After (b), only the 3-minute reminder's notification has gone;
+      the 4-minute one is still there (before #23 both went). After (c), it is still there: adding a
+      time clears none. After (d), it has gone: each time Home loads it schedules every reminder
+      again, with the alarm that wakes the phone, so that the next day's reminder sounds again. The
+      backup reminder, if it shows, is still there after (a) to (d): Home shows it again while a
+      backup is overdue. After (e), once the file is saved, the backup reminder leaves the shade,
+      and when Home loads it does not come back, and Home shows no backup banner. If Home says
+      "Couldn't update your reminders. Please close Plannr completely and open it again." after a
+      step, write it down: that is a fail.
+      Where (e) cannot run: on the emulator the share sheet offered only Quick Share, Drive and
+      Gmail (2026-11-22), none of which saves on the device, so pick none of them, close the sheet
+      with BACK and write (e) not run, nowhere on the device to save. On your real phone in this
+      round the backup reminder does not show (A1 made a backup): skip (e) there. Where it does not
+      run, `npm run test:backup-shade` covers it, in a browser with a stand-in for the shade.
+      Expected exceptions: if **Alarms & reminders** for Plannr was allowed or taken away since the
+      times were added, a step from (a) to (c) also removes the shown reminders it did not change
+      (the plugin cannot set an alarm again without removing the notification); when Plannr cannot
+      read the shade or its stored reminders, a change schedules every reminder again, which
+      removes them all; and when it cannot read the stored reminders, the ids are positions, as
+      before #23, and each of (a) to (c) removes every daily reminder's notification, the 4-minute
+      one too. Nothing on screen says so.
+      Afterwards: **Remove** the test times still listed (the 4-minute, the 30-minute and the
+      earlier one), still a minute away from any reminder's minute, and check that your own
+      reminders are as you wrote them down. If one is not, set it back.
 
 Afterwards: **Remove** the test times under **Daily report reminders**, set **Sending PDFs** back as
 it was, and delete any draft the mail app kept.
@@ -1400,10 +1737,13 @@ it.
 Checks 2, 3, 6, 9, C7, C8 and C11 need test data: on a phone that holds your real data they cannot
 run without uninstalling or restoring, so run them on another device or the emulator (after D),
 never here. Check 0, C1 to C6, C9, C10, check 4 (its part for the phone that holds your real data,
-after C1) and S run on this phone. The APK under test must be a fresh build from `main` after PR #3,
-not the old example (`24d1d92`) at the top. Check 10 is not part of this round: `main` does not
-have it yet, and its own APK never goes on this phone before it does (check 10, Which device, with
-which APK).
+after C1) and S run on this phone. The APK under test must be a fresh build from `main` after pull
+request #23 is merged, not the old example (`24d1d92`) at the top. Check 10 is part of this round:
+`main` has what 10.1 to 10.12 check since pull requests #13 and #22 were merged on 2026-11-29
+(`0f935ad`), and what 10.13 checks once #23 is merged. On this phone it runs after C1, inside
+check 4's part for the phone that holds your real data, and only with the APK under test (check
+10, Which device, with which APK). Its emulator run goes before A3 or after D, never between them.
+Its results go in its own table below (Check 10).
 
 APK under test (copy it from the box at the top). File: . SHA-256: . Built from commit: .
 Signing certificate SHA-256: .
@@ -1441,13 +1781,15 @@ Date tested:
 
 ### Check 10: sending the PDF and the reminder's Send PDF
 
-Check 10, not C10 (C10 is the old-storage note in the owner's round above). Not yet run. Until
-pull request #13 and the reminder's Send PDF are merged into `main`, it runs with an APK built
-from `ws4-d-remind-send` on the emulator (share-PDF plan, step 8, first) or a test device with
-test data only: never install it on the phone that holds your real data. On that
-phone it runs after the merge, with the APK under test of that round (a fresh build from `main`),
-after its backups, certificate check, `adb -d install -r` and C1, as part of check 4. Write the
-device (emulator, test device or phone), the APK's commit and the date with each result.
+Check 10, not C10 (C10 is the old-storage note in the owner's round above). Not yet run. Pull
+request #13 and the reminder's Send PDF (pull request #22) were merged into `main` on 2026-11-29.
+On the emulator (share-PDF plan, step 8; before A3 or after D, never between them) or a test device
+it runs with test data only. On the phone that holds your real data it runs only with the APK under
+test of the owner's round (a fresh build from `main`), after its backups, certificate check and
+`adb -d install -r`: after C1, inside check 4's part for the phone that holds your real data.
+An APK built from a branch is for the emulator or a test device: never install it on the phone that
+holds your real data. Write the device (emulator, test device or phone), the APK's commit and the
+date with each result.
 
 | Check | Expected | Device | Result | Notes |
 |---|---|---|---|---|
@@ -1463,3 +1805,4 @@ device (emulator, test device or phone), the APK's commit and the date with each
 | 10.10. Send PDF follows Send PDFs to | Email: the mail app; Ask each time: the share sheet | | | |
 | 10.11. A failed PDF | Not a device check (`npm run test:remind-send`, `PDF fails: …`, and CI); only if seen: the message, and no app opens | | | |
 | 10.12. One tap, one Send PDF | With Don't keep activities on: WhatsApp opens once; coming back (BACK, then the recent apps) opens nothing again | | | |
+| 10.13. Reminders in the shade (a build after #23; not run yet on a real phone) | (a) another reminder's Theme changed: both shown stay; (b) the first of two shown deleted: only it goes; (c) an earlier time added: the 4-minute one stays; (d) Home again: it goes, the backup reminder stays; (e) a JSON backup saved on the device: the backup reminder goes and Home does not bring it back (or: not run, and why) | | | |

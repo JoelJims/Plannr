@@ -70,7 +70,8 @@ export async function phonePaths(storage) {
  *   backup        step 1: the page's own encrypted-backup flow; resolves once it is saved
  *   source        the adapter on the localStorage copy (the move's source), if a move will run
  *   file          the adapter on the database file in use, if the app is on the file
- *   lastEncryptedBackupAt   reads settings.last_encrypted_export_at of the data in use
+ *   lastEncryptedBackupAt   when an encrypted backup was last saved on this install
+ *                           (settings.install_encrypted_backup_at, never a restored time)
  */
 export async function makePhoneHost({ plugins, localStorage: ls, backup, source = null, file = null, lastEncryptedBackupAt, kvvfs } = {}) {
   const { sqlite, storage } = plugins;

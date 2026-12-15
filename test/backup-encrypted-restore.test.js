@@ -88,6 +88,68 @@ test('an encrypted backup restores every table as it was at the export, after a 
   assert.ok(!JSON.stringify(list.json).includes('made after the backup'));
 });
 
+// The owner's decision of 2026-12-12 in #23 (rule 4): the storage move may delete the old copy only
+// after an encrypted backup saved on THIS install, never because of a time that came back with a
+// restore. mark-exported (kind "encrypted") stamps install_encrypted_backup_at; a JSON backup leaves
+// it out and a JSON restore ignores it (backup-format.js DEVICE_SETTINGS_KEYS); an encrypted restore
+// clears it (core/routes/backup.js), while the reminder's own times come back as they were in the
+// file (the owner confirmed that on 2026-12-12). The move reads GET's installEncryptedBackupAt
+// (public/storage-move-ui.js), and still asks you to confirm before it deletes anything (Q12).
+test('the storage move counts only an encrypted backup saved on this install: a restored or edited time never unlocks it', async () => {
+  const move = await import(require('node:url').pathToFileURL(path.join(ROOT, 'core', 'storage-move.js')).href);
+  const setting = (key) => (H.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) || {}).value;
+  const clearTimes = () => H.db.prepare("DELETE FROM settings WHERE key IN ('install_encrypted_backup_at', 'last_encrypted_export_at', 'last_backup_at')").run();
+  const status = async () => (await H.get('/api/backup/reminder')).json;
+  let cleared = 0;
+  const host = {
+    marker: { read: async () => ({ storage: move.MARKER_NATIVE, movedAt: new Date(Date.now() - 3600000).toISOString() }), write: async () => {} },
+    local: { exists: async () => true, clear: async () => { cleared++; } },
+    now: () => new Date(),
+    // As public/storage-move-ui.js does.
+    lastEncryptedBackupAt: async () => (await status()).installEncryptedBackupAt || null,
+  };
+  const stepOf = async (opts) => { try { await move.deleteOldCopy(host, opts); return 'deleted'; } catch (e) { return e.step; } };
+
+  await seedFixture();
+  clearTimes();
+  const mark = (await H.post('/api/backup/mark-exported', { kind: 'encrypted' })).json;
+  assert.match(String(mark.installEncryptedBackupAt), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/, JSON.stringify(mark));
+  assert.strictEqual(setting('install_encrypted_backup_at'), mark.installEncryptedBackupAt);
+  const bytes = await exportEncrypted(); // carries this install's times as they are now
+
+  // Another install, or this one after its times were cleared: the restore brings the file's backup
+  // times back for the reminder, but not the move's.
+  clearTimes();
+  const r = await restore(bytes);
+  assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+  assert.strictEqual(setting('last_encrypted_export_at'), mark.lastExportAt, 'the reminder\'s time comes back, as confirmed');
+  assert.strictEqual(setting('install_encrypted_backup_at'), undefined, 'the move\'s time does not');
+  assert.strictEqual((await status()).installEncryptedBackupAt, null);
+  assert.strictEqual(await stepOf({ confirmed: true }), 'backup', 'a restored time never unlocks the move');
+
+  // An edited JSON file with recent times: ignored.
+  const file = (await H.get('/api/backup/export')).json;
+  assert.ok(!file.tables.settings.some((s) => s.key === 'install_encrypted_backup_at'), 'never in a JSON backup');
+  const recent = new Date(Date.now() - 60000).toISOString().slice(0, 19).replace('T', ' ');
+  file.tables.settings.push({ key: 'install_encrypted_backup_at', value: recent }, { key: 'last_encrypted_export_at', value: recent });
+  assert.strictEqual((await H.post('/api/backup/import', file)).status, 200);
+  assert.strictEqual(setting('install_encrypted_backup_at'), undefined, 'never written from a JSON file');
+  assert.strictEqual(await stepOf({ confirmed: true }), 'backup', 'an edited JSON file never unlocks the move');
+  assert.strictEqual(cleared, 0);
+
+  // A real encrypted backup on this install does; Q12: the old copy still stays until you confirm.
+  await H.post('/api/backup/mark-exported', { kind: 'encrypted' });
+  assert.strictEqual(await stepOf(), 'confirm', 'the move asks you to confirm');
+  assert.strictEqual(cleared, 0, 'nothing deleted before you confirm');
+  assert.strictEqual(await stepOf({ confirmed: true }), 'deleted');
+  assert.strictEqual(cleared, 1);
+  // A JSON backup stamps only last_backup_at.
+  clearTimes();
+  await H.post('/api/backup/mark-exported', { kind: 'json' });
+  assert.strictEqual(setting('install_encrypted_backup_at'), undefined);
+  assert.strictEqual(await stepOf({ confirmed: true }), 'backup');
+});
+
 test('a wrong passphrase, a changed file, a file that is not a database and a damaged database change nothing', async () => {
   await seedFixture();
   const bytes = await exportEncrypted();
