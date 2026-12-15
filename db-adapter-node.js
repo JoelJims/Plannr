@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createSyncEngineAdapter, checkAdapter } from './core/db-adapter.js';
+import { createSyncEngineAdapter, checkAdapter, SCHEMA_EXTRAS_SQL, schemaExtrasError } from './core/db-adapter.js';
 import { looksLikeSqlite } from './core/backup-crypto.js';
 
 const SIDE_FILES = ['-journal', '-wal'];
@@ -59,6 +59,12 @@ function integrityOk(file) {
   try { return h.prepare('PRAGMA integrity_check').all().map((r) => r.integrity_check).join('; '); } finally { h.close(); }
 }
 
+// The names of any triggers and views in `file` (S4: a Plannr database has none).
+function schemaExtras(file) {
+  const h = new DatabaseSync(file, { readOnly: true });
+  try { return h.prepare(SCHEMA_EXTRAS_SQL).all().map((r) => r.name); } finally { h.close(); }
+}
+
 /** The whole database behind `handle` as SQLite file bytes: VACUUM INTO a temporary file, read it, delete it. */
 export function exportFileBytes(handle) {
   const tmp = path.join(os.tmpdir(), `plannr-export-${process.pid}-${crypto.randomBytes(6).toString('hex')}.db`);
@@ -87,6 +93,8 @@ export function replaceDatabaseFile(file, bytes, closeHandle) {
   try {
     const check = integrityOk(incoming);
     if (check !== 'ok') throw new Error(`db (node-sqlite): the new database failed its integrity check (${check}).`);
+    const extras = schemaExtras(incoming);
+    if (extras.length) throw schemaExtrasError('node-sqlite', extras);
     closeHandle();
     const leftover = SIDE_FILES.map((s) => file + s).filter((p) => fs.existsSync(p));
     if (leftover.length) {

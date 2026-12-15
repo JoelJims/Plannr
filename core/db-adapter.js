@@ -19,6 +19,15 @@
 // An adapter has no synchronous method: stage B kept two, prepare(sql) and execSync(sql), while it
 // converted the callers, and removed them at its end (B17). Nothing here imports a platform module.
 
+// S4 (review 2026-11-21): Plannr has never created a trigger or a view, so a database image that
+// has one (a crafted backup) is refused before it replaces anything: a trigger would run inside the
+// app's own database on its next write. Every adapter's replaceWith checks the incoming image with
+// this query, and throws schemaExtrasError() if it answers any row.
+export const SCHEMA_EXTRAS_SQL = "SELECT name FROM sqlite_master WHERE type IN ('trigger', 'view') ORDER BY name";
+export function schemaExtrasError(engine, names) {
+  return new Error(`db (${engine}): the new database has a trigger or a view (${names.join(', ')}); a Plannr database never has one. Nothing was replaced.`);
+}
+
 export const ADAPTER_METHODS = Object.freeze([
   'get', 'all', 'run', 'exec', 'transaction', 'exportBytes', 'replaceWith', 'info', 'close',
 ]);

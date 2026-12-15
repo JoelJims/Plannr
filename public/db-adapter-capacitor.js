@@ -26,7 +26,7 @@
 // info(): the file's real size on disk (plus its -journal while a write is in progress), and the
 // phone's free space.
 
-import { createAsyncEngineAdapter, checkAdapter } from './core/db-adapter.js';
+import { createAsyncEngineAdapter, checkAdapter, SCHEMA_EXTRAS_SQL, schemaExtrasError } from './core/db-adapter.js';
 import { looksLikeSqlite } from './core/backup-crypto.js';
 
 export const ENGINE = 'capacitor-sqlite';
@@ -157,6 +157,8 @@ export async function openCapacitorAdapter({ sqlite, storage, name = DB_NAME } =
           if (check !== 'ok') throw new Error(`db (${ENGINE}): the new database failed its integrity check (${check}).`);
           const fk = await queryOn(incomingName, true, 'PRAGMA foreign_key_check', []);
           if (fk.length) throw new Error(`db (${ENGINE}): the new database has ${fk.length} broken foreign key reference(s).`);
+          const extras = (await queryOn(incomingName, true, SCHEMA_EXTRAS_SQL, [])).map((r) => r.name);
+          if (extras.length) throw schemaExtrasError(ENGINE, extras);
         } catch (e) {
           throw /^db \(/.test(e.message) ? e : new Error(`db (${ENGINE}): the new database failed its integrity check (${e.message}).`);
         } finally {
