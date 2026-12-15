@@ -89,89 +89,96 @@ export function createOverviewPdf(ctx) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso == null ? '' : iso));
     return m ? (m[3] + '/' + m[2] + '/' + m[1].slice(2)) : String(iso == null ? '' : iso);
   }
-  function buildOverviewPdfHtml(part, o, rows, range, theme) {
+  // Phase 4C — owed(F) is a signed balance (negative = overpaid; never clamped). Present a negative as
+  // "Overpaid by ₹X" so it doesn't misread as money due. Same rule as the UI's PlannrUI.formatOwed.
+  const fmtOwed = (v) => (v < 0 ? 'Overpaid by ' + fmtRs(-v) : fmtRs(v));
+  const incl = (s) => (s === 'included' ? 'Yes' : 'No'); // "Contract Included" display
+
+  // The blocks of the document. m = the Overview's money figures, o = the whole Overview.
+  function figuresBlock(m) {
+    const figs = [
+      ['Total contract (A)', m.totalContractPaise], ['Paid to contractors (B)', m.paidToContractorsPaise],
+      ['Spent by self (C)', m.spentBySelfPaise], ['Total spent (D)', m.totalSpentPaise],
+      ['Loan received (E)', m.loanReceivedPaise], ['Owed to contractors (F)', m.owedToContractorsPaise],
+    ];
+    return '<h2>Headline figures</h2><div class="figs">' +
+      figs.map(([k, v]) => `<div class="fig"><div class="k">${pdfEsc(k)}</div><div class="v ${v < 0 ? 'neg' : ''}">${k.startsWith('Owed') ? fmtOwed(v) : fmtRs(v)}</div></div>`).join('') + '</div>';
+  }
+  function owedBlock(o) {
     const m = o.money;
-    // Phase 4C — owed(F) is a signed balance (negative = overpaid; never clamped). Present a negative as
-    // "Overpaid by ₹X" so it doesn't misread as money due. Same rule as the UI's PlannrUI.formatOwed.
-    const fmtOwed = (v) => (v < 0 ? 'Overpaid by ' + fmtRs(-v) : fmtRs(v));
-    const rangeLabel = (range.start || range.end) ? `${fmtDatePdf(range.start) || '…'} to ${fmtDatePdf(range.end) || '…'}` : 'All transactions';
-    const slices = pdfSlices(o);
-    const incl = (s) => (s === 'included' ? 'Yes' : 'No'); // "Contract Included" display
+    // Phase 5D enforces a single contract, so this is singular now (the loop still maps the 0-or-1
+    // array — correct for both cases). Heading + empty text reworded from the old "per contract".
+    if (!o.contracts.length) return '<h2>Owed on the contract</h2><p class="muted">No contract yet.</p>';
+    return '<h2>Owed on the contract</h2><table><thead><tr><th>Contractor</th><th>Area · Ledger</th><th class="num">Stated</th><th class="num">Paid</th><th class="num">Owed</th></tr></thead><tbody>' +
+      o.contracts.map((c) => `<tr><td>${pdfEsc(c.contractorName || '—')}</td><td>${pdfEsc([c.areaOfWork, c.ledger].filter(Boolean).join(' · ')) || '—'}</td><td class="num">${fmtRs(c.statedPaise)}</td><td class="num">${fmtRs(c.paidPaise)}</td><td class="num ${c.owedPaise < 0 ? 'neg' : ''}">${fmtOwed(c.owedPaise)}</td></tr>`).join('') +
+      `</tbody><tfoot><tr><td colspan="4">Owed to contractors (F)</td><td class="num">${fmtOwed(m.owedToContractorsPaise)}</td></tr></tfoot></table>`;
+  }
+  function budgetBlock(o, range) {
+    const m = o.money;
+    // F4 option (b), decided by the owner 2026-11-22: the budget is for the whole project, so this
+    // whole block uses the WHOLE project's spend, even when a range is set: "Spent" and "left" /
+    // "over" alike, so it adds up (budget − spent = left). With a range set, "Spent" says "in total",
+    // because the range's own D is in the headline figures. With no range the whole spend IS D, and
+    // the no-budget line keeps the wording it always had ("Total spent (D)").
+    // Same rule and wording as the screen's budget bar (public/overview.html, renderTotalBar).
+    const whole = m.wholeProjectSpentPaise;
+    const rangeSet = !!(range.start || range.end);
+    if (o.budgetPaise == null) {
+      return rangeSet
+        ? '<h2>Budget</h2><p class="muted">No budget set. Spent <b>' + fmtRs(whole) + '</b> in total.</p>'
+        : '<h2>Budget</h2><p class="muted">No budget set. Total spent (D): <b>' + fmtRs(m.totalSpentPaise) + '</b>.</p>';
+    }
+    const diff = o.budgetPaise - whole;
+    const inTotal = rangeSet ? ' in total' : '';
+    return `<h2>Budget vs actual</h2><p>Budget <b>${fmtRs(o.budgetPaise)}</b> · Spent <b>${fmtRs(whole)}</b>${inTotal} · ${diff < 0 ? '<b class="neg">' + fmtRs(-diff) + '</b> over total budget' : '<b>' + fmtRs(diff) + '</b> left of total budget'}.</p>`;
+  }
+  function pieBlock(slices) {
+    if (!slices.length) return '<h2>Spending by Ledger</h2><p class="muted">No spending in this range.</p>';
+    return '<h2>Spending by Ledger</h2><div class="pie-wrap">' + pdfPieSvg(slices) +
+      '<div class="legend">' + slices.map((s) => `<div class="lg"><span class="sw" style="background:${s.color}"></span><span class="l">${pdfEsc(s.label)}</span><span class="v">${fmtRs(s.value)}</span></div>`).join('') + '</div></div>';
+  }
+  function ledgerTableBlock(slices, m) {
+    if (!slices.length) return '<h2>Spending by Ledger</h2><p class="muted">No spending in this range.</p>';
+    return '<h2>Spending by Ledger</h2><table><thead><tr><th>Ledger</th><th class="num">Amount</th></tr></thead><tbody>' +
+      slices.map((s) => `<tr><td>${pdfEsc(s.label)}</td><td class="num">${fmtRs(s.value)}</td></tr>`).join('') +
+      `</tbody><tfoot><tr><td>Total spent (D)</td><td class="num">${fmtRs(m.totalSpentPaise)}</td></tr></tfoot></table>`;
+  }
+  function txTableBlock(rows) {
+    if (!rows.length) return '<h2>Transactions</h2><p class="muted">No outflow entries in this range.</p>';
+    const total = rows.reduce((a, e) => a + e.amountPaise, 0);
+    // The Contract Stated column is gone with the reimbursement offset — the number it printed is
+    // no longer written or used, so a column that would read '—' on every future row is not carried.
+    // Contract Included (Yes/No) stays: that label is still recorded.
+    return '<h2>Transactions</h2><table><thead><tr><th class="num">#</th><th>Date</th><th class="num">Amount</th><th>By</th><th>Ledger</th><th>Remark</th><th>Contract Included</th></tr></thead><tbody>' +
+      rows.map((e, i) => `<tr><td class="num">${i + 1}</td><td>${e.txDate ? pdfEsc(fmtDatePdf(e.txDate)) : '—'}</td><td class="num">${fmtRs(e.amountPaise)}</td><td>${pdfEsc(e.by)}</td><td>${pdfEsc(e.ledger)}</td><td>${e.reason ? pdfEsc(e.reason) : '—'}</td><td>${incl(e.contractScope)}</td></tr>`).join('') +
+      `</tbody><tfoot><tr><td colspan="2">Total (${rows.length})</td><td class="num">${fmtRs(total)}</td><td colspan="4"></td></tr></tfoot></table>`;
+  }
 
-    const figuresBlock = () => {
-      const figs = [
-        ['Total contract (A)', m.totalContractPaise], ['Paid to contractors (B)', m.paidToContractorsPaise],
-        ['Spent by self (C)', m.spentBySelfPaise], ['Total spent (D)', m.totalSpentPaise],
-        ['Loan received (E)', m.loanReceivedPaise], ['Owed to contractors (F)', m.owedToContractorsPaise],
-      ];
-      return '<h2>Headline figures</h2><div class="figs">' +
-        figs.map(([k, v]) => `<div class="fig"><div class="k">${pdfEsc(k)}</div><div class="v ${v < 0 ? 'neg' : ''}">${k.startsWith('Owed') ? fmtOwed(v) : fmtRs(v)}</div></div>`).join('') + '</div>';
-    };
-    const owedBlock = () => {
-      // Phase 5D enforces a single contract, so this is singular now (the loop still maps the 0-or-1
-      // array — correct for both cases). Heading + empty text reworded from the old "per contract".
-      if (!o.contracts.length) return '<h2>Owed on the contract</h2><p class="muted">No contract yet.</p>';
-      return '<h2>Owed on the contract</h2><table><thead><tr><th>Contractor</th><th>Area · Ledger</th><th class="num">Stated</th><th class="num">Paid</th><th class="num">Owed</th></tr></thead><tbody>' +
-        o.contracts.map((c) => `<tr><td>${pdfEsc(c.contractorName || '—')}</td><td>${pdfEsc([c.areaOfWork, c.ledger].filter(Boolean).join(' · ')) || '—'}</td><td class="num">${fmtRs(c.statedPaise)}</td><td class="num">${fmtRs(c.paidPaise)}</td><td class="num ${c.owedPaise < 0 ? 'neg' : ''}">${fmtOwed(c.owedPaise)}</td></tr>`).join('') +
-        `</tbody><tfoot><tr><td colspan="4">Owed to contractors (F)</td><td class="num">${fmtOwed(m.owedToContractorsPaise)}</td></tr></tfoot></table>`;
-    };
-    const budgetBlock = () => {
-      // F4 option (b), decided by the owner 2026-11-22: the budget is for the whole project, so this
-      // whole block uses the WHOLE project's spend, even when a range is set: "Spent" and "left" /
-      // "over" alike, so it adds up (budget − spent = left). With a range set, "Spent" says "in total",
-      // because the range's own D is in the headline figures. With no range the whole spend IS D, and
-      // the no-budget line keeps the wording it always had ("Total spent (D)").
-      // Same rule and wording as the screen's budget bar (public/overview.html, renderTotalBar).
-      const whole = m.wholeProjectSpentPaise;
-      const rangeSet = !!(range.start || range.end);
-      if (o.budgetPaise == null) {
-        return rangeSet
-          ? '<h2>Budget</h2><p class="muted">No budget set. Spent <b>' + fmtRs(whole) + '</b> in total.</p>'
-          : '<h2>Budget</h2><p class="muted">No budget set. Total spent (D): <b>' + fmtRs(m.totalSpentPaise) + '</b>.</p>';
-      }
-      const diff = o.budgetPaise - whole;
-      const inTotal = rangeSet ? ' in total' : '';
-      return `<h2>Budget vs actual</h2><p>Budget <b>${fmtRs(o.budgetPaise)}</b> · Spent <b>${fmtRs(whole)}</b>${inTotal} · ${diff < 0 ? '<b class="neg">' + fmtRs(-diff) + '</b> over total budget' : '<b>' + fmtRs(diff) + '</b> left of total budget'}.</p>`;
-    };
-    const pieBlock = () => {
-      if (!slices.length) return '<h2>Spending by Ledger</h2><p class="muted">No spending in this range.</p>';
-      return '<h2>Spending by Ledger</h2><div class="pie-wrap">' + pdfPieSvg(slices) +
-        '<div class="legend">' + slices.map((s) => `<div class="lg"><span class="sw" style="background:${s.color}"></span><span class="l">${pdfEsc(s.label)}</span><span class="v">${fmtRs(s.value)}</span></div>`).join('') + '</div></div>';
-    };
-    const ledgerTableBlock = () => {
-      if (!slices.length) return '<h2>Spending by Ledger</h2><p class="muted">No spending in this range.</p>';
-      return '<h2>Spending by Ledger</h2><table><thead><tr><th>Ledger</th><th class="num">Amount</th></tr></thead><tbody>' +
-        slices.map((s) => `<tr><td>${pdfEsc(s.label)}</td><td class="num">${fmtRs(s.value)}</td></tr>`).join('') +
-        `</tbody><tfoot><tr><td>Total spent (D)</td><td class="num">${fmtRs(m.totalSpentPaise)}</td></tr></tfoot></table>`;
-    };
-    const txTableBlock = () => {
-      if (!rows.length) return '<h2>Transactions</h2><p class="muted">No outflow entries in this range.</p>';
-      const total = rows.reduce((a, e) => a + e.amountPaise, 0);
-      // The Contract Stated column is gone with the reimbursement offset — the number it printed is
-      // no longer written or used, so a column that would read '—' on every future row is not carried.
-      // Contract Included (Yes/No) stays: that label is still recorded.
-      return '<h2>Transactions</h2><table><thead><tr><th class="num">#</th><th>Date</th><th class="num">Amount</th><th>By</th><th>Ledger</th><th>Remark</th><th>Contract Included</th></tr></thead><tbody>' +
-        rows.map((e, i) => `<tr><td class="num">${i + 1}</td><td>${e.txDate ? pdfEsc(fmtDatePdf(e.txDate)) : '—'}</td><td class="num">${fmtRs(e.amountPaise)}</td><td>${pdfEsc(e.by)}</td><td>${pdfEsc(e.ledger)}</td><td>${e.reason ? pdfEsc(e.reason) : '—'}</td><td>${incl(e.contractScope)}</td></tr>`).join('') +
-        `</tbody><tfoot><tr><td colspan="2">Total (${rows.length})</td><td class="num">${fmtRs(total)}</td><td colspan="4"></td></tr></tfoot></table>`;
-    };
-
-    const TITLE = { full: 'Overview', summary: 'Overview — summary', pie: 'Spending by Ledger — chart', table: 'Transactions', ledger: 'Spending by Ledger' };
-    let body;
-    if (part === 'pie') body = pieBlock();
-    else if (part === 'table') body = txTableBlock();
-    else if (part === 'ledger') body = ledgerTableBlock();
+  // The blocks one part is made of.
+  function pdfBody(part, o, rows, range, slices) {
+    const m = o.money;
+    if (part === 'pie') return pieBlock(slices);
+    if (part === 'table') return txTableBlock(rows);
+    if (part === 'ledger') return ledgerTableBlock(slices, m);
     // Phase 4C — 'summary' = the useful, bounded composition for the SCHEDULED/catch-up daily report:
     // headline figures + owed + budget + pie + the 23-line ledger rollup, and NO 1,800-row transactions
     // table (that PDF ran to 81 pages). The four MANUAL exports (full/pie/table/ledger) are unchanged.
-    else if (part === 'summary') body = figuresBlock() + owedBlock() + budgetBlock() + pieBlock() + ledgerTableBlock();
-    else body = figuresBlock() + owedBlock() + budgetBlock() + pieBlock() + txTableBlock();
+    if (part === 'summary') return figuresBlock(m) + owedBlock(o) + budgetBlock(o, range) + pieBlock(slices) + ledgerTableBlock(slices, m);
+    return figuresBlock(m) + owedBlock(o) + budgetBlock(o, range) + pieBlock(slices) + txTableBlock(rows);
+  }
 
-    // Light (default) or dark palette — chosen by the user before export.
+  // Light (default) or dark palette — chosen by the user before export.
+  function pdfColors(theme) {
     const dark = theme === 'dark';
-    const C = dark
+    return dark
       ? { bg: '#15161a', text: '#ececee', sub: '#a9aab0', head: '#f6b352', accent: '#f5b45b', line: '#2c2d33', line2: '#3a3b42', muted: '#9a9ba1', figB: '#3a3020', neg: '#f87171', swB: 'rgba(255,255,255,0.25)' }
       : { bg: '#ffffff', text: '#1a1a1a', sub: '#555555', head: '#7c3f12', accent: '#b45309', line: '#eeeeee', line2: '#dddddd', muted: '#888888', figB: '#eadfce', neg: '#b91c1c', swB: 'rgba(0,0,0,0.15)' };
+  }
 
+  const TITLE = { full: 'Overview', summary: 'Overview — summary', pie: 'Spending by Ledger — chart', table: 'Transactions', ledger: 'Spending by Ledger' };
+
+  // The whole print document around a body, in the colours C.
+  function pdfDocument(part, rangeLabel, body, C) {
     return `<!doctype html><html><head><meta charset="utf-8"><style>
       * { box-sizing: border-box; }
       body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: ${C.text}; background: ${C.bg}; margin: 0; padding: 6px 2px; font-size: 12px; }
@@ -206,6 +213,12 @@ export function createOverviewPdf(ctx) {
       </div>
       ${body}
     </body></html>`;
+  }
+
+  function buildOverviewPdfHtml(part, o, rows, range, theme) {
+    const rangeLabel = (range.start || range.end) ? `${fmtDatePdf(range.start) || '…'} to ${fmtDatePdf(range.end) || '…'}` : 'All transactions';
+    const slices = pdfSlices(o);
+    return pdfDocument(part, rangeLabel, pdfBody(part, o, rows, range, slices), pdfColors(theme));
   }
 
   // The PDF's HTML: the Overview figures for the range, and the cash-out rows dated in it.
