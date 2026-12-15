@@ -31,3 +31,9 @@ test('the release dry run with --keep-version-name keeps the name and changes no
   assert.match(r.stdout, new RegExp(`versionName ${name.replace(/\./g, '\\.')} -> ${name.replace(/\./g, '\\.')}(\\s|$)`));
   assert.strictEqual(fs.readFileSync(GRADLE, 'utf8'), before);
 });
+
+test('build.gradle has the first public versionName, 1.0.0, and versionCode was not lowered', () => {
+  const text = fs.readFileSync(GRADLE, 'utf8');
+  assert.strictEqual(/^[ \t]*versionName[ \t]+"([^"]+)"/m.exec(text)[1], '1.0.0');
+  assert.ok(Number(/^[ \t]*versionCode[ \t]+(\d+)/m.exec(text)[1]) >= 1);
+});

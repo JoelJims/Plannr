@@ -5,10 +5,16 @@ development and test tool.
 
 ## 1.0.0 — first public release (in preparation, not released)
 
-The first public release will be versionName `1.0.0`. `npm run release:android` sets it, with the
-next versionCode, when the owner builds the release. User notes: `docs/release-notes-1.0.0.md`.
+The first public release will be versionName `1.0.0`. `npm run release:android --
+--keep-version-name` keeps it and sets the next versionCode when the owner builds the release.
+User notes: `docs/release-notes-1.0.0.md`.
 
 ### Changed
+- **versionName `1.0.0`** (the owner's decision of 2026-12-15). `android/app/build.gradle` says
+  `1.0.0` instead of `1.0`, so every build from now on, debug builds too, shows the first public
+  version name; versionCode stays 1 until the release raises it. `npm run release:android` has
+  `--keep-version-name`, which raises only versionCode: the plain command would make `1.0.1`, and
+  `--version-name 1.0.0` is refused because the name is already `1.0.0`.
 - **Release signing passwords.** `keystore.properties` now holds only `storeFile` and `keyAlias`.
   The store and key passwords come from `PLANNR_STORE_PASSWORD` and `PLANNR_KEY_PASSWORD`, or
   `npm run release:android` asks for them without echo; they reach Gradle only through its

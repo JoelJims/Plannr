@@ -11,8 +11,7 @@
 //      present; the key never leaves the machine and is never printed).
 // If the sync or the build fails, build.gradle is put back as it was.
 //
-// Usage:  npm run release:android                          versionCode +1; versionName 1.0 -> 1.0.0
-//                                                          (the first public release), then
+// Usage:  npm run release:android                          versionCode +1; versionName 1.0 -> 1.0.0,
 //                                                          1.0.0 -> 1.0.1, 1.0.1 -> 1.0.2, ...
 //         npm run release:android -- --version-name 1.1.0  choose the versionName
 //         npm run release:android -- --keep-version-name   versionCode +1; keep the versionName that
