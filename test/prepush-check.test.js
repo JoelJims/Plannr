@@ -112,3 +112,27 @@ test('prepush-check: the command line checks <base>...HEAD in a git repository',
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('prepush-check: an email address inside the root or desktop/ package-lock.json passes (public registry text)', () => {
+  const notice = `"deprecated": "Old versions are not supported ... contacting i${AT}izs.me",`;
+  for (const f of ['package-lock.json', 'desktop/package-lock.json']) {
+    assert.deepEqual(checkDiff(diff(f, [notice])), [], f);
+  }
+});
+
+test('prepush-check: every other rule still scans the lockfiles', () => {
+  for (const f of ['package-lock.json', 'desktop/package-lock.json']) {
+    assert.deepEqual(checkDiff(diff(f, ['"x": "-----BEGIN ' + 'PRIVATE KEY-----"'])), ['private key added'], f);
+    assert.deepEqual(checkDiff(diff(f, [`"x": "ghp_${'b'.repeat(30)}"`])), ['access token added'], f);
+    assert.deepEqual(checkDiff(diff(f, ['"x": "key' + 'Password: hunter2"'])), ['password value added'], f);
+  }
+});
+
+test('prepush-check: an email address in any other file is still flagged, other lockfiles included', () => {
+  for (const f of ['package.json', 'docs/a.md', 'android/package-lock.json', 'x/desktop/package-lock.json', 'package-lock.json.bak']) {
+    assert.match(emailProblem2(f, `someone${AT}gmail.com`) || '', /someone@gmail\.com/, f);
+  }
+});
+function emailProblem2(file, address) {
+  return checkDiff(diff(file, [`mail ${address} here`])).find((p) => p.startsWith('email'));
+}

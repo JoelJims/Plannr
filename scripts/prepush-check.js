@@ -15,7 +15,8 @@ const PRIVATE_KEY = /BEGIN [A-Z ]*PRIVATE KEY/;
 const TOKEN = /(ghp|gho|github_pat)_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}/;
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const CONFIG_FILES = new Set(['android/app/build.gradle', 'capacitor.config.json', 'android/app/src/main/AndroidManifest.xml']);
-const CONFIG_KEYS = /applicationId|appId|androidScheme|hostname|signingConfig|storeFile|keyAlias/i;
+const EMAIL_SKIPPED_FILES = new Set(['package-lock.json', 'desktop/package-lock.json']);
+const CONFIG_KEYS =/applicationId|appId|androidScheme|hostname|signingConfig|storeFile|keyAlias/i;
 
 // Addresses that are never personal: the commit co-author line, and the reserved example domains
 // (RFC 2606 / RFC 6761) only: anything under the .example top-level domain, and example.com,
@@ -60,7 +61,10 @@ function checkDiff(text) {
   if (added.some((l) => PASSWORD.test(l))) problems.push('password value added');
   if (added.some((l) => PRIVATE_KEY.test(l))) problems.push('private key added');
   if (added.some((l) => TOKEN.test(l))) problems.push('access token added');
-  const emails = [...new Set(added.flatMap((l) => l.match(EMAIL) || []))].filter((e) => !isAllowedEmail(e)).sort();
+  // The email rule only (every other rule above still scans them) skips the two npm lockfiles: their
+  // added text is public registry metadata, e.g. a deprecation notice naming a maintainer's address.
+  const emailLines = files.filter((f) => !EMAIL_SKIPPED_FILES.has(f.file)).flatMap((f) => f.added);
+  const emails = [...new Set(emailLines.flatMap((l) => l.match(EMAIL) || []))].filter((e) => !isAllowedEmail(e)).sort();
   if (emails.length) problems.push(`email addresses added: ${emails.join(' ')}`);
   return problems;
 }
