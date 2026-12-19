@@ -2,10 +2,14 @@
 //
 // The desktop app's database is `plannr.db` in Electron's userData folder, the folder Electron's
 // app.getPath('userData') gives: the system's per-user application data folder plus the app's name.
-//   - Windows: %APPDATA%\Plannr (C:\Users\<you>\AppData\Roaming\Plannr)
-//   - macOS:   ~/Library/Application Support/Plannr
-//   - Linux:   $XDG_CONFIG_HOME/Plannr, or ~/.config/Plannr when it is not set (or not absolute,
+// The app's name there is the package name, "plannr" (confirmed by the installed trial on Windows 11
+// on 2026-12-19; electron-builder.yml's productName "Plannr Trial" is not part of it):
+//   - Windows: %APPDATA%\plannr (C:\Users\<you>\AppData\Roaming\plannr)
+//   - macOS:   ~/Library/Application Support/plannr
+//   - Linux:   $XDG_CONFIG_HOME/plannr, or ~/.config/plannr when it is not set (or not absolute,
 //              as the XDG Base Directory rules say)
+// Keep "plannr" or move to "Plannr" everywhere is the owner's open decision
+// (docs/cross-platform-plan.md §10). On Windows both name the same folder.
 // A plain function of the system, the environment and the home folder, so it can be checked for all
 // three systems on any one machine. Nothing calls it yet: it is wired in with Electron (Phase 4),
 // which then passes the path to the node-sqlite adapter (db-adapter-node.js).
@@ -16,7 +20,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-export const APP_NAME = 'Plannr';
+export const APP_NAME = 'plannr';
 export const DB_FILE = 'plannr.db';
 
 /**
