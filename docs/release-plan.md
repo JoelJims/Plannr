@@ -3,7 +3,7 @@
 Status (2026-11-23): **a plan, partly built.** Decided by the owner on 2026-11-22 and done since:
 the release key is out of the project, in `D:\Keys\plannr\` (section 1.2), and
 `npm run release:android` checks the key before it builds; the first public `versionName` is
-`1.0.0`, and the script makes it from today's `1.0` (section 2). CI runs the tests on every pull
+`1.0.0`, already set in `build.gradle` since 2026-12-15 (section 2). CI runs the tests on every pull
 request into `main` and `plannr-phase3` (`.github/workflows/tests.yml`). Still open: the owner's
 second offline backup copy of the key (section 1.3), the owner's phone's one-time switch from
 the debug build to the release build (decided, not done yet: section 6), and the first public
@@ -127,7 +127,7 @@ update those installs.
 ## 2. Version numbers
 
 The current values in `android/app/build.gradle` (`defaultConfig`) are `versionCode 1` and
-`versionName "1.0"`.
+`versionName "1.0.0"` (set on 2026-12-15, the owner's decision; before, `"1.0"`).
 
 - **`versionCode`** is a whole number that Android compares. It only ever goes **up**, by exactly 1
   for each build you publish. Android refuses an APK whose `versionCode` is not higher than the
@@ -139,12 +139,16 @@ The current values in `android/app/build.gradle` (`defaultConfig`) are `versionC
   - MAJOR (1.1.0 → 2.0.0): a change people must act on (for example a new install path).
 - **Decided (owner, 2026-11-22): the first public `versionName` is `1.0.0`**, and `versionCode`
   keeps going up by 1 for every published build, never reused.
+- **Decided (owner, 2026-12-15): `build.gradle` says `1.0.0` now**, so every build from then on,
+  debug builds included, shows the first public version name. `versionCode` stays 1 until the
+  first release raises it.
 - The script's automatic bump (`nextVersionName()` in `release-android.js`) turns a two-part name
   into the first three-part one, `1.0` → `1.0.0`, and after that adds 1 to the **last** (patch)
   number: `1.0.0` → `1.0.1`, `1.2.9` → `1.2.10`. Any other form must be given with
-  `--version-name`. So:
-  - the first public release: plain `npm run release:android` (versionName 1.0 → 1.0.0,
-    versionCode 1 → 2);
+  `--version-name`. `--keep-version-name` keeps the name in `build.gradle` and raises only
+  `versionCode`. So:
+  - the first public release: `npm run release:android -- --keep-version-name` (versionName stays
+    1.0.0, versionCode 1 → 2). The plain command would make 1.0.1;
   - a patch release after that: `npm run release:android` (1.0.0 → 1.0.1);
   - a minor or major release: pass `--version-name 1.1.0` or `--version-name 2.0.0`.
 - Use the same name for the git tag, with a `v`: `v1.0.0`.
@@ -240,8 +244,8 @@ real-data phone: see the note at the top of section 3.
 - [ ] `npm run release:android -- --dry-run` shows the expected `versionCode` (+1) and
       `versionName`, and "Signing: release key at D:\Keys\plannr\plannr-release.keystore"
       (`C:\Keys\plannr\plannr-release.keystore` on a PC with only `C:`).
-- [ ] `npm run release:android` (with `--version-name` if needed) finished: every test passed and
-      the APK was built.
+- [ ] `npm run release:android` (the first public release with `--keep-version-name`; later with
+      `--version-name` if needed) finished: every test passed and the APK was built.
 - [ ] `apksigner verify --print-certs android/app/build/outputs/apk/release/Plannr.apk` prints the
       same certificate SHA-256 as the last release, and its "certificate DN" line
       (`Signer #1 certificate DN: CN=...`) has nothing personal in it.

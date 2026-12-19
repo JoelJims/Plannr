@@ -285,7 +285,8 @@ More about the old example:
 | INTERNET permission | present, and it stays (offline first: the core never uses it; see `CONTRIBUTING.md`) |
 | Emulator | installed over the build already there with `adb install -r` (`firstInstallTime` kept) and opened, 2026-11-22 (a record; on this laptop today, name the emulator: `adb -s emulator-5554 install -r`) |
 
-**Versions.** Every Plannr build so far has versionCode 1 and versionName 1.0, so the version
+**Versions.** Every Plannr build so far has versionCode 1, and versionName 1.0 (1.0.0 from the
+builds after 2026-12-15, when `build.gradle` was set to the first public name), so the version
 cannot tell the builds apart: check the SHA-256. The owner decided on 2026-11-22 that the first
 public versionName is 1.0.0, and that versionCode only ever goes up. adb refuses an APK whose
 versionCode is lower than the installed one (`INSTALL_FAILED_VERSION_DOWNGRADE`). If it says that,
