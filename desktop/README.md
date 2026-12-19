@@ -1,7 +1,8 @@
 # Plannr desktop (trial)
 
 **Trial.** This folder is a first, minimal try of the desktop app from
-`docs/cross-platform-plan.md` (§4.4 and §5). It is not packaged, not released and not supported.
+`docs/cross-platform-plan.md` (§4.4 and §5). It has an unsigned trial installer (below); it is not
+released and not supported.
 Nothing outside this folder depends on it.
 
 ## What it is
@@ -26,6 +27,43 @@ npm start
 - To use a test folder instead of the real userData folder, set `PLANNR_DESKTOP_USERDATA` to an
   empty folder first. Use this for every test and trial.
 - Only one copy runs at a time (single-instance lock), so two windows never open the same file.
+
+## Installing the trial on Windows
+
+An **unsigned** Windows installer of the trial, for trying it out. Confirmed by a per-user install
+on Windows 11 on 2026-12-19 (`Plannr Trial Setup 0.1.0.exe` built from `6c8dd3c`).
+
+**Build it** (from the project root; the settings are in `electron-builder.yml`):
+
+```
+npm ci
+cd desktop; npm ci; cd ..
+npm run sync:public-modules
+npx electron-builder --win
+```
+
+The installer is `dist-desktop\Plannr Trial Setup 0.1.0.exe` (git-ignored). Check its SHA-256
+(`Get-FileHash <file>`) before you run a copy someone gave you.
+
+**Install it:**
+1. Double-click the installer.
+2. Windows shows "Windows protected your PC", because the build is not signed. Click
+   **More info**, check that the publisher is "Unknown publisher", then click **Run anyway**.
+3. Choose **Only for me** (no administrator rights needed), keep the suggested folder, click
+   **Install**, then **Finish**. It installs to `%LOCALAPPDATA%\Programs\Plannr Trial` and adds
+   "Plannr Trial" to the Start menu.
+4. Start "Plannr Trial" from the Start menu. The first start takes about 15 seconds and shows an
+   empty Plannr: the app has a database of its own and never opens `data/plannr.db` or the phone's.
+
+**Where the data is:** `%APPDATA%\plannr` (`C:\Users\<you>\AppData\Roaming\plannr`; press Win+R and
+type `%APPDATA%\plannr`). The Plannr data is the one file `plannr.db` in it; everything else there
+(`Cache`, `GPUCache`, `Local Storage`, `Preferences`, ...) is Electron's own. The folder is named
+after the package name, not "Plannr Trial" (`docs/cross-platform-plan.md` §4.4; the name is an open
+decision, §10). To keep a copy, close the app first, then copy `plannr.db`.
+
+**Uninstall it:** Settings → Apps → Installed apps → "Plannr Trial 0.1.0" → ⋯ → **Uninstall**.
+Uninstalling keeps the data folder on purpose (`deleteAppDataOnUninstall: false`); to remove the
+trial data too, delete `%APPDATA%\plannr` yourself afterwards.
 
 ## Self-test
 
@@ -448,7 +486,8 @@ check that).
 - No reminders or notifications.
 - The pages run in "dev server" mode (the `X-Plannr-Dev-Server` marker). This stays as it is for
   now (decided 2026-11-25); there is no `desktop` mode in `public/runtime-mode.js`.
-- No packaging, installer, icon, code signing or auto-update. `@electron/fuses` is not set.
+- Only an unsigned Windows trial installer (NSIS, see "Installing the trial on Windows"): no macOS or
+  Linux build, no icon, no code signing, no auto-update. `@electron/fuses` is not set.
 
 ## Security settings
 

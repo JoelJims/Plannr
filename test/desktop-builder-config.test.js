@@ -86,3 +86,15 @@ test('desktop installer config: electron-builder is a dev dependency pinned to e
   assert.equal(entry.version, '26.18.0');
   assert.equal(entry.dev, true);
 });
+
+test('desktop/README.md: the confirmed install and uninstall steps for the trial installer', () => {
+  const readme = fs.readFileSync(path.join(ROOT, 'desktop', 'README.md'), 'utf8').replace(/\r\n/g, '\n');
+  const start = readme.indexOf('## Installing the trial on Windows');
+  assert.ok(start >= 0, 'desktop/README.md has no "Installing the trial on Windows" section');
+  const sec = readme.slice(start, readme.indexOf('\n## ', start + 1));
+  for (const must of ['npx electron-builder --win', 'Windows protected your PC', '**More info**', '**Run anyway**',
+    'Only for me', 'no administrator', '%APPDATA%\\plannr', 'plannr.db', 'Settings → Apps', 'Uninstall',
+    'keeps the data folder', 'data/plannr.db']) {
+    assert.ok(sec.includes(must), `the install section says: ${must}`);
+  }
+});
