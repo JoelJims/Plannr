@@ -17,9 +17,12 @@ const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const CONFIG_FILES = new Set(['android/app/build.gradle', 'capacitor.config.json', 'android/app/src/main/AndroidManifest.xml']);
 const CONFIG_KEYS = /applicationId|appId|androidScheme|hostname|signingConfig|storeFile|keyAlias/i;
 
-// Addresses that are never personal: the commit co-author line, and the example domains.
+// Addresses that are never personal: the commit co-author line, and the reserved example domains
+// (RFC 2606 / RFC 6761) only: anything under the .example top-level domain, and example.com,
+// example.net and example.org with their subdomains. Nothing else, and never a domain that only
+// starts or ends with those letters (example.com.evil.io, evil-example.com).
 const ALLOWED_ADDRESSES = new Set(['noreply@anthropic.com']);
-const ALLOWED_DOMAIN = /^example\.(com|org|net)$/;
+const ALLOWED_DOMAIN = /(^|\.)example$|(^|\.)example\.(com|net|org)$/;
 
 function isAllowedEmail(address) {
   const a = address.toLowerCase();

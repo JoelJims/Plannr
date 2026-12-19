@@ -50,6 +50,20 @@ test('prepush-check: a domain that only starts with example.com is still flagged
   assert.match(emailProblem(`x${AT}example.com.evil.io`), /x@example\.com\.evil\.io/);
 });
 
+test('prepush-check: reserved example domains pass (RFC 2606 / 6761: *.example, example.com/.net/.org and their subdomains)', () => {
+  for (const a of [`plannr${AT}evil.example`, `x${AT}test.example`, `a${AT}sub.example.com`, `b${AT}deep.sub.example.net`,
+    `c${AT}mail.Example.Org`]) {
+    assert.equal(emailProblem(a), undefined, a);
+  }
+});
+
+test('prepush-check: other domains stay flagged, even ones that only look like the reserved ones', () => {
+  for (const a of [`someone${AT}gmail.com`, `x${AT}example.com.evil.io`, `y${AT}evil-example.com`, `z${AT}notexample.org`,
+    `w${AT}example.evil`, `v${AT}example.co`]) {
+    assert.match(emailProblem(a) || '', new RegExp(a.replace(/[.]/g, '\\.')), a);
+  }
+});
+
 test('prepush-check: an email address on a removed line is not flagged', () => {
   assert.deepEqual(checkDiff(diff('docs/a.md', ['nothing'], [`someone${AT}gmail.com`])), []);
 });
