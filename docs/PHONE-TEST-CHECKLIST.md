@@ -274,6 +274,16 @@ and has none of their changes.
 | Built from commit | | `24d1d92` on `plannr-phase3`, before pull requests #4 to #8. The build's branch has one more commit, which only changes CI, so the app is `24d1d92`'s |
 | Signing certificate SHA-256 | | `fd12f08172d278469d6cad14786f48e080bc0c308cb457d56ce0ecdae4b95629` (the laptop's Android debug key) |
 
+**Built for this round on 2026-12-19, ready to copy into the box** once you have checked the
+SHA-256 yourself (`Get-FileHash <file> -Algorithm SHA256`):
+
+| | Built 2026-12-19 |
+|---|---|
+| File | `D:\Backups\plannr\plannr-main-058bd21-debug.apk` (15,187,886 bytes) |
+| SHA-256 | `85c9c2a290bcac9c1f555671269ae4e0daf0f5317c2827db079a1ba524f22645` |
+| Built from commit | `058bd21` on `main`, the merge of pull request #26 (#23 to #26 are in it). `com.plannr.app`, versionCode 1, versionName 1.0.0 |
+| Signing certificate SHA-256 | `fd12f08172d278469d6cad14786f48e080bc0c308cb457d56ce0ecdae4b95629` (the laptop's Android debug key; `apksigner verify --print-certs`: verifies, v2 scheme, one signer, CN=Android Debug) |
+
 More about the old example:
 
 | | |
