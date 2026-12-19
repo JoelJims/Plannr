@@ -310,10 +310,13 @@ and the owner's OK.
 
 ### 4.4 Desktop: a SQLite file in Electron's userData folder
 
-- **The file** is `app.getPath('userData')/plannr.db`:
-  - Windows: `%APPDATA%\Plannr`
-  - macOS: `~/Library/Application Support/Plannr`
-  - Linux: `~/.config/Plannr`
+- **The file** is `app.getPath('userData')/plannr.db`. The folder is named after the package name,
+  `plannr` (confirmed on 2026-12-19 by the installed trial on Windows 11; the product name
+  "Plannr Trial" in `electron-builder.yml` does not change it):
+  - Windows: `%APPDATA%\plannr`
+  - macOS: `~/Library/Application Support/plannr`
+  - Linux: `~/.config/plannr`
+  - Until 2026-12-19 this section said `Plannr`. Which name to keep is open (§10).
 - **Safety snapshots** go in `safety-snapshots/` next to it: newest 3, the same rule as now.
 - **Engine:** `node:sqlite` inside Electron 45, which ships Node 24.22.
   - It has worked without a flag since Electron 35, and is "release candidate" status in Node
@@ -611,6 +614,40 @@ Phase 2 scripts.
    - The core must work with no connection and is tested for it.
    - The rule for any future online feature is at the top of this plan and in `CONTRIBUTING.md`.
    - The privacy text is updated (§7).
+
+## 10. NEEDS MY DECISION: the desktop data folder's name (open, 2026-12-19)
+
+The installed trial keeps its data in `%APPDATA%\plannr` (all lowercase). Electron names the
+folder after the packaged `package.json`'s `productName`, else its `name`; `electron-builder.yml`'s
+`productName` ("Plannr Trial") names the installer, the shortcut and the uninstall entry, but is
+not written into the app's `package.json`, so the folder is the package name, `plannr`. Until
+2026-12-19 this plan, `docs/step-1.4-storage-plan.md` and `desktop-paths.js` said `Plannr`. They now
+say `plannr`, which changes nothing in the app: the app asks Electron for the folder and never
+calls `desktop-paths.js`. Nothing is changed in the app until the owner chooses.
+
+**Option 1: keep `plannr` everywhere** (what the app does today).
+- Windows: `%APPDATA%\plannr`. macOS: `~/Library/Application Support/plannr`. Linux:
+  `~/.config/plannr` (or `$XDG_CONFIG_HOME/plannr`).
+- The existing trial data in `%APPDATA%\plannr` stays where it is; nothing moves.
+- Nothing to change in the app. A lowercase folder name is less usual on macOS, where most apps
+  use their display name, but it works the same.
+
+**Option 2: `Plannr` everywhere.**
+- Set it once in the app, e.g. `app.setPath('userData', path.join(app.getPath('appData'), 'Plannr'))`
+  in `desktop/main.js` before the window opens (or `productName: Plannr` in `extraMetadata`, which
+  also renames the app in menus, dialogs and notifications), plus a test, and `desktop-paths.js`
+  back to `Plannr`.
+- Windows: `%APPDATA%\Plannr` is the **same folder** as `%APPDATA%\plannr`, because Windows ignores
+  letter case in file names. The existing trial data keeps working with no move; the folder keeps
+  the lowercase name it was created with unless someone renames it.
+- macOS: the usual disk format (APFS, case-insensitive) also treats them as one folder, but on a
+  case-sensitive disk `Plannr` is a different, empty folder. Linux file systems are case-sensitive:
+  there `Plannr` is always a different folder, so someone who had used a `plannr` build there would
+  start empty unless the app also looks in, or moves, the old folder.
+- No macOS or Linux build has been made yet, so today nobody outside Windows has data in either.
+
+Either is safe for the existing Windows trial data. The choice matters only for macOS and Linux,
+so it should be made before the first macOS or Linux build.
 
 ---
 

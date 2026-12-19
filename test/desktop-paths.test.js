@@ -65,3 +65,21 @@ test('APP_NAME is the folder the packaged app really uses: package.json\'s name,
   assert.ok(meta, 'electron-builder.yml has an extraMetadata section');
   assert.doesNotMatch(meta[1], /^\s*(productName|name):/m, 'a name in extraMetadata would move the data folder');
 });
+
+test('the plans name the data folder the app uses, and the open name decision is written down', () => {
+  const fs = require('node:fs');
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'docs', f), 'utf8').replace(/\r\n/g, '\n');
+  const plan = read('cross-platform-plan.md');
+  const s44 = plan.slice(plan.indexOf('### 4.4 '), plan.indexOf('### 4.5 '));
+  for (const line of ['Windows: `%APPDATA%\\plannr`', 'macOS: `~/Library/Application Support/plannr`', 'Linux: `~/.config/plannr`']) {
+    assert.ok(s44.includes(line), `cross-platform-plan.md §4.4: ${line}`);
+  }
+  const s10 = plan.slice(plan.indexOf('## 10. NEEDS MY DECISION'));
+  assert.ok(plan.includes('## 10. NEEDS MY DECISION'), 'cross-platform-plan.md §10 is missing');
+  assert.match(s10, /Option 1: keep `plannr` everywhere/);
+  assert.match(s10, /Option 2: `Plannr` everywhere/);
+  assert.match(s10, /macOS/); assert.match(s10, /Linux/); assert.match(s10, /existing trial data/);
+  const step = read('step-1.4-storage-plan.md');
+  const s13 = step.slice(step.indexOf('### 1.3 '), step.indexOf('### 1.4 '));
+  assert.ok(s13.includes('Windows: `%APPDATA%\\plannr`'), 'step-1.4-storage-plan.md §1.3');
+});
