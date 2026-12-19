@@ -13,6 +13,137 @@ export function register(app, ctx) {
   // All ledger_code='CUSTOM' outflows roll up under ONE group with this label.
   const CUSTOM_GROUP_NAME = 'Custom / Uncategorized';
 
+  // paid grouped by contract_id (cumulative) — ONE aggregate feeds three things: the owed balance
+  // (paidByContract), the cumulative paid total (over-offset check), and orphaned-payment detection
+  // (groups whose contract is soft-deleted/missing). No payment rows are fetched for any of these.
+  async function paidAggregates(liveContractIds) {
+    const paidByContract = new Map();
+    let cumulativePaid = 0;
+    const orphan = { count: 0, amountPaise: 0, contractIds: [] };
+    for (const g of await repo.overview.paidByContract()) {
+      paidByContract.set(g.contract_id, g.s);
+      cumulativePaid += g.s;
+      if (!liveContractIds.has(g.contract_id)) { orphan.count += g.c; orphan.amountPaise += g.s; orphan.contractIds.push(g.contract_id); }
+    }
+    return { paidByContract, cumulativePaid, orphan };
+  }
+
+  // Per-contract dues + A/F — all CUMULATIVE (unaffected by the range).
+  //   owed(C) = stated − Σ paid   (RAW; negative = overpaid, never clamped)
+  // An UNSTATED contract (price_of_contract_paise NULL) reads as stated = 0: it adds nothing to A
+  // and nothing to owed — but its payments still count in B/D/pie, exactly as before.
+  function contractDues(contractRows, paidByContract) {
+    let totalContract = 0, owedToContractors = 0;
+    const contracts = contractRows.map((c) => {
+      const stated = c.price_of_contract_paise || 0;
+      const paid = paidByContract.get(c.id) || 0;
+      const owed = stated - paid;
+      totalContract += stated; owedToContractors += owed;
+      return {
+        id: c.id,
+        contractorName: c.contractor_name || '',
+        areaOfWork: c.area_of_work || '',
+        ledger: c.ledger_code ? ledgerLabel(c.ledger_code, c.subledger_code, c.ledger_custom_name, c.subledger_custom_name) : '',
+        statedPaise: stated, paidPaise: paid, owedPaise: owed,
+      };
+    });
+    return { contracts, totalContract, owedToContractors };
+  }
+
+  // The Spending-by-Ledger rollup (the pie): every spend added with add(byType, ledgerCode, subCode,
+  // subCustom, amt); ledgers() then gives the sorted list. The user/other split feeds the
+  // reconciliation self-check only (not shown); payments count as 'other'.
+  function ledgerRollup() {
+    const zero = () => ({ totalPaise: 0, userPaise: 0, otherPaise: 0 });
+    const addTo = (o, byType, amt) => { o.totalPaise += amt; if (byType === 'user') o.userPaise += amt; else o.otherPaise += amt; };
+    const split = { userSpent: 0, otherSpent: 0 };
+    const ledMap = new Map();
+    const add = (byType, ledgerCode, subCode, subCustom, amt) => {
+      if (byType === 'user') split.userSpent += amt; else split.otherSpent += amt;
+      const isCustom = ledgerCode === CUSTOM_CODE;
+      const key = isCustom ? CUSTOM_CODE : ledgerCode;
+      let L = ledMap.get(key);
+      if (!L) {
+        const meta = isCustom ? null : ledgerIndex.byCode().get(ledgerCode);
+        L = { code: key, name: isCustom ? CUSTOM_GROUP_NAME : (meta ? `${meta.code} ${meta.name}` : ledgerCode), isCustom, ...zero(), subs: new Map(), noSub: zero() };
+        ledMap.set(key, L);
+      }
+      addTo(L, byType, amt);
+      if (subCode) {
+        let subKey, subName;
+        if (subCode === CUSTOM_CODE) { subName = subCustom || 'Custom sub-ledger'; subKey = 'CUSTOM:' + subName; }
+        else {
+          const meta = isCustom ? null : ledgerIndex.byCode().get(ledgerCode);
+          const s = meta && meta.subLedgers.find((x) => x.code === subCode);
+          subName = s ? `${s.code} ${s.name}` : subCode; subKey = subCode;
+        }
+        let S = L.subs.get(subKey);
+        if (!S) { S = { code: subCode, name: subName, ...zero() }; L.subs.set(subKey, S); }
+        addTo(S, byType, amt);
+      } else {
+        addTo(L.noSub, byType, amt); // logged with no sub-ledger
+      }
+    };
+    const ledgers = () => [...ledMap.values()]
+      .sort((a, b) => (a.isCustom ? 1 : b.isCustom ? -1 : parseFloat(a.code) - parseFloat(b.code)))
+      .map((L) => ({
+        code: L.code, name: L.name, isCustom: L.isCustom,
+        totalPaise: L.totalPaise, userPaise: L.userPaise, otherPaise: L.otherPaise,
+        noSub: L.noSub, subs: [...L.subs.values()],
+      }));
+    return { add, split, ledgers };
+  }
+
+  // B/C and the pie — RANGE-SCOPED, counting EVERY spend transaction: cash_out (spent by self) AND
+  // contractor_payments (paid to a contractor). Nothing is excluded by who paid or by contract scope.
+  // Phase 6C — RANGE-SCOPED row fetches: the range is pushed into SQL (partial index on tx_date/
+  // pay_date), so only the in-range rows are transferred. These feed C, B and the pie ONLY.
+  async function rangeSpend(bounded, lo, hi) {
+    const roll = ledgerRollup();
+    let spentBySelf = 0, paidToContractors = 0; // C, B
+    const outs = bounded ? await repo.overview.outsRange(lo, hi) : await repo.overview.outsAll();
+    const payments = bounded ? await repo.overview.paymentsRange(lo, hi) : await repo.overview.paymentsAll();
+    for (const r of outs) {
+      spentBySelf += r.amount_paise; // C (range)
+      roll.add(r.by_type, r.ledger_code, r.subledger_code, r.subledger_custom_name, r.amount_paise);
+    }
+    for (const p of payments) {
+      paidToContractors += p.amount_paise; // B (range)
+      roll.add('other', p.ledger_code || CUSTOM_CODE, p.subledger_code, p.subledger_custom_name, p.amount_paise);
+    }
+    return { spentBySelf, paidToContractors, userSpent: roll.split.userSpent, otherSpent: roll.split.otherSpent, ledgers: roll.ledgers() };
+  }
+
+  // Contract Phase A — contractPriceDerivation (see computeOverview): every rate-priced live contract
+  // whose stored price is not rate × measured area. -> { drifted, contracts: [...] }
+  function priceDerivation(contractRows) {
+    const priceDrift = [];
+    for (const c of contractRows) {
+      const expected = unitPricePaise(c.rate_per_sqft_paise, c.measured_area_milli_sqft);
+      if (expected != null && expected !== (c.price_of_contract_paise || 0)) {
+        priceDrift.push({ contractId: c.id, storedPaise: c.price_of_contract_paise, expectedPaise: expected });
+      }
+    }
+    return { drifted: priceDrift.length > 0, contracts: priceDrift };
+  }
+
+  // The reconciliation log lines: flag-and-log only, nothing is adjusted.
+  function logReconciliation({ splitSumsToTotal, mainsSumToTotal, subsSumToMains, orphan, overOffset, contractPriceDerivation }) {
+    if (!splitSumsToTotal || !mainsSumToTotal || !subsSumToMains) {
+      console.error('Overview reconciliation failed', { splitSumsToTotal, mainsSumToTotal, subsSumToMains });
+    }
+    if (orphan.count > 0) {
+      console.warn(`Overview reconciliation: ${orphan.count} live contractor payment(s) totalling ${orphan.amountPaise} paise reference a soft-deleted or missing contract (contract ids: ${orphan.contractIds.join(', ')}). Counted in B/D/pie but not offset in A/F — figures reported AS-IS, not adjusted. Restore or reassign those payments' contract to rebalance.`);
+    }
+    if (overOffset.over) {
+      console.warn(`Overview reconciliation: contractor payments (${overOffset.appliedPaise} paise) exceed the contract value (${overOffset.contractPaise} paise) by ${overOffset.excessPaise} paise — over-offset. owed is reported unclamped (negative = overpaid), not adjusted.`);
+    }
+    if (contractPriceDerivation.drifted) {
+      const priceDrift = contractPriceDerivation.contracts;
+      console.warn(`Overview reconciliation: ${priceDrift.length} rate-priced contract(s) have a stored price that no longer equals rate × measured area — ${priceDrift.map((d) => `#${d.contractId}: stored ${d.storedPaise} paise, rate × area ${d.expectedPaise} paise`).join('; ')}. The STORED figure is what every total above uses; re-save the contract to recompute it.`);
+    }
+  }
+
   // Compute the whole Overview summary from LIVE (non-deleted) rows. Money is INTEGER
   // paise throughout.
   //   `range` (optional) = { start, end } ISO 'YYYY-MM-DD' bounds, inclusive; a null
@@ -38,87 +169,11 @@ export function register(app, ctx) {
 
     // Live contract (single, Phase 5D). area_of_work + headline ledger label the owed row.
     const contractRows = await repo.overview.contracts();
-    const liveContractIds = new Set(contractRows.map((c) => c.id));
+    const { paidByContract, cumulativePaid, orphan } = await paidAggregates(new Set(contractRows.map((c) => c.id)));
+    const { contracts, totalContract, owedToContractors } = contractDues(contractRows, paidByContract);
 
-    // paid grouped by contract_id (cumulative) — ONE aggregate feeds three things: the owed balance
-    // (paidByContract), the cumulative paid total (over-offset check), and orphaned-payment detection
-    // (groups whose contract is soft-deleted/missing). No payment rows are fetched for any of these.
-    const paidByContract = new Map();
-    let cumulativePaid = 0;
-    const orphan = { count: 0, amountPaise: 0, contractIds: [] };
-    for (const g of await repo.overview.paidByContract()) {
-      paidByContract.set(g.contract_id, g.s);
-      cumulativePaid += g.s;
-      if (!liveContractIds.has(g.contract_id)) { orphan.count += g.c; orphan.amountPaise += g.s; orphan.contractIds.push(g.contract_id); }
-    }
-
-    // Per-contract dues + A/F — all CUMULATIVE (unaffected by the range).
-    //   owed(C) = stated − Σ paid   (RAW; negative = overpaid, never clamped)
-    // An UNSTATED contract (price_of_contract_paise NULL) reads as stated = 0: it adds nothing to A
-    // and nothing to owed — but its payments still count in B/D/pie, exactly as before.
-    let totalContract = 0, owedToContractors = 0;
-    const contracts = contractRows.map((c) => {
-      const stated = c.price_of_contract_paise || 0;
-      const paid = paidByContract.get(c.id) || 0;
-      const owed = stated - paid;
-      totalContract += stated; owedToContractors += owed;
-      return {
-        id: c.id,
-        contractorName: c.contractor_name || '',
-        areaOfWork: c.area_of_work || '',
-        ledger: c.ledger_code ? ledgerLabel(c.ledger_code, c.subledger_code, c.ledger_custom_name, c.subledger_custom_name) : '',
-        statedPaise: stated, paidPaise: paid, owedPaise: owed,
-      };
-    });
-
-    // Spending-by-Ledger rollup (the pie) + B/C/D — RANGE-SCOPED, counting EVERY spend
-    // transaction: cash_out (spent by self) AND contractor_payments (paid to a
-    // contractor). Nothing is excluded by who paid or by contract scope. The user/other
-    // split feeds the reconciliation self-check only (not shown); payments count as 'other'.
-    const zero = () => ({ totalPaise: 0, userPaise: 0, otherPaise: 0 });
-    const add = (o, byType, amt) => { o.totalPaise += amt; if (byType === 'user') o.userPaise += amt; else o.otherPaise += amt; };
-
-    let spentBySelf = 0, paidToContractors = 0, userSpent = 0, otherSpent = 0; // C, B
-    const ledMap = new Map();
-    const rollup = (byType, ledgerCode, subCode, subCustom, amt) => {
-      if (byType === 'user') userSpent += amt; else otherSpent += amt;
-      const isCustom = ledgerCode === CUSTOM_CODE;
-      const key = isCustom ? CUSTOM_CODE : ledgerCode;
-      let L = ledMap.get(key);
-      if (!L) {
-        const meta = isCustom ? null : ledgerIndex.byCode().get(ledgerCode);
-        L = { code: key, name: isCustom ? CUSTOM_GROUP_NAME : (meta ? `${meta.code} ${meta.name}` : ledgerCode), isCustom, ...zero(), subs: new Map(), noSub: zero() };
-        ledMap.set(key, L);
-      }
-      add(L, byType, amt);
-      if (subCode) {
-        let subKey, subName;
-        if (subCode === CUSTOM_CODE) { subName = subCustom || 'Custom sub-ledger'; subKey = 'CUSTOM:' + subName; }
-        else {
-          const meta = isCustom ? null : ledgerIndex.byCode().get(ledgerCode);
-          const s = meta && meta.subLedgers.find((x) => x.code === subCode);
-          subName = s ? `${s.code} ${s.name}` : subCode; subKey = subCode;
-        }
-        let S = L.subs.get(subKey);
-        if (!S) { S = { code: subCode, name: subName, ...zero() }; L.subs.set(subKey, S); }
-        add(S, byType, amt);
-      } else {
-        add(L.noSub, byType, amt); // logged with no sub-ledger
-      }
-    };
-
-    // Phase 6C — RANGE-SCOPED row fetches: the range is pushed into SQL (partial index on tx_date/
-    // pay_date), so only the in-range rows are transferred. These feed C, B and the pie ONLY.
-    const outs = bounded ? await repo.overview.outsRange(lo, hi) : await repo.overview.outsAll();
-    const payments = bounded ? await repo.overview.paymentsRange(lo, hi) : await repo.overview.paymentsAll();
-    for (const r of outs) {
-      spentBySelf += r.amount_paise; // C (range)
-      rollup(r.by_type, r.ledger_code, r.subledger_code, r.subledger_custom_name, r.amount_paise);
-    }
-    for (const p of payments) {
-      paidToContractors += p.amount_paise; // B (range)
-      rollup('other', p.ledger_code || CUSTOM_CODE, p.subledger_code, p.subledger_custom_name, p.amount_paise);
-    }
+    // Spending-by-Ledger rollup (the pie) + B/C/D — RANGE-SCOPED (rangeSpend).
+    const { spentBySelf, paidToContractors, userSpent, otherSpent, ledgers } = await rangeSpend(bounded, lo, hi);
 
     const loanReceived = (await repo.overview.loansSum()).s; // E (cumulative)
     const totalSpent = paidToContractors + spentBySelf; // D = B + C (range)
@@ -132,14 +187,6 @@ export function register(app, ctx) {
     if (bounded) {
       wholeProjectSpent = (await repo.overview.outsSumAll()).s + (await repo.overview.paymentsSumAll()).s;
     }
-
-    const ledgers = [...ledMap.values()]
-      .sort((a, b) => (a.isCustom ? 1 : b.isCustom ? -1 : parseFloat(a.code) - parseFloat(b.code)))
-      .map((L) => ({
-        code: L.code, name: L.name, isCustom: L.isCustom,
-        totalPaise: L.totalPaise, userPaise: L.userPaise, otherPaise: L.otherPaise,
-        noSub: L.noSub, subs: [...L.subs.values()],
-      }));
 
     // Reconciliation self-check now balances against D (B + C) — the pie counts all spend.
     const splitSumsToTotal = userSpent + otherSpent === totalSpent;
@@ -166,27 +213,9 @@ export function register(app, ctx) {
     // path. This recomputes the product for every rate-priced live contract and flags a mismatch.
     // Flag-and-log only: it reports the figure AS STORED and corrects nothing, exactly like the two
     // checks above. Re-saving the contract on the Contract Details page rewrites it.
-    const priceDrift = [];
-    for (const c of contractRows) {
-      const expected = unitPricePaise(c.rate_per_sqft_paise, c.measured_area_milli_sqft);
-      if (expected != null && expected !== (c.price_of_contract_paise || 0)) {
-        priceDrift.push({ contractId: c.id, storedPaise: c.price_of_contract_paise, expectedPaise: expected });
-      }
-    }
-    const contractPriceDerivation = { drifted: priceDrift.length > 0, contracts: priceDrift };
+    const contractPriceDerivation = priceDerivation(contractRows);
 
-    if (!splitSumsToTotal || !mainsSumToTotal || !subsSumToMains) {
-      console.error('Overview reconciliation failed', { splitSumsToTotal, mainsSumToTotal, subsSumToMains });
-    }
-    if (orphan.count > 0) {
-      console.warn(`Overview reconciliation: ${orphan.count} live contractor payment(s) totalling ${orphan.amountPaise} paise reference a soft-deleted or missing contract (contract ids: ${orphan.contractIds.join(', ')}). Counted in B/D/pie but not offset in A/F — figures reported AS-IS, not adjusted. Restore or reassign those payments' contract to rebalance.`);
-    }
-    if (overOffset.over) {
-      console.warn(`Overview reconciliation: contractor payments (${overOffset.appliedPaise} paise) exceed the contract value (${overOffset.contractPaise} paise) by ${overOffset.excessPaise} paise — over-offset. owed is reported unclamped (negative = overpaid), not adjusted.`);
-    }
-    if (contractPriceDerivation.drifted) {
-      console.warn(`Overview reconciliation: ${priceDrift.length} rate-priced contract(s) have a stored price that no longer equals rate × measured area — ${priceDrift.map((d) => `#${d.contractId}: stored ${d.storedPaise} paise, rate × area ${d.expectedPaise} paise`).join('; ')}. The STORED figure is what every total above uses; re-save the contract to recompute it.`);
-    }
+    logReconciliation({ splitSumsToTotal, mainsSumToTotal, subsSumToMains, orphan, overOffset, contractPriceDerivation });
 
     return {
       budgetPaise: await getBudgetPaise(),

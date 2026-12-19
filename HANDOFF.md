@@ -511,6 +511,11 @@ There is deliberately **no reset button inside the app**.
 - **Reminders arrive late unless "Alarms & reminders" is allowed** for Plannr (off by default on
   Android 14+). Home offers a button for it when a reminder time is added, and again each time
   Home opens while it is not allowed. Plannr never opens that settings screen by itself.
+- **Typed but unsaved input is lost when Android's Back leaves a page** (finding F17). Left for
+  1.0.0 (the owner's decision, 2026-12-19). Planned for later: the official `@capacitor/app`
+  plugin, whose `backButton` event lets the page ask before it is left. It is a new dependency, so
+  it comes in its own pull request; which pages ask, and the question's wording, are the owner's
+  to choose (`docs/security-quality-review-2026-11-21.md` section 14).
 
 ---
 
