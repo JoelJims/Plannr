@@ -74,3 +74,15 @@ test('desktop installer config: Electron is the version desktop/ installs, and n
     assert.ok(files.includes(never), `files must exclude ${never}`);
   }
 });
+
+test('desktop installer config: electron-builder is a dev dependency pinned to exactly 26.18.0', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.devDependencies && pkg.devDependencies['electron-builder'], '26.18.0');
+  assert.equal(pkg.dependencies && pkg.dependencies['electron-builder'], undefined, 'never a runtime dependency');
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
+  assert.equal(lock.packages[''].devDependencies['electron-builder'], '26.18.0');
+  const entry = lock.packages['node_modules/electron-builder'];
+  assert.ok(entry, 'package-lock.json has no electron-builder');
+  assert.equal(entry.version, '26.18.0');
+  assert.equal(entry.dev, true);
+});
