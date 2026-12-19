@@ -90,3 +90,23 @@ for (const [script, names] of Object.entries(NOVEMBER)) {
     }
   });
 }
+
+test('emulator tests: npm run emu:e1 / emu:e6 run the committed scripts', () => {
+  const pkg = JSON.parse(read('package.json'));
+  for (const [name, file] of [['emu:e1', 'scripts/emulator/e1-update-move.js'], ['emu:e6', 'scripts/emulator/e6-way-back.js']]) {
+    const cmd = pkg.scripts[name];
+    assert.ok(cmd, `package.json has no "${name}"`);
+    assert.match(cmd, new RegExp(`^node (--[\\w=-]+ )*${file.replace(/[./]/g, '\\$&')}$`));
+  }
+});
+
+test('emulator tests: docs/EMULATOR-TESTS.md says how to run them, emulator only, and what was not recovered', () => {
+  const doc = read('docs/EMULATOR-TESTS.md');
+  assert.match(doc, /npm run emu:e1 -- --old /);
+  assert.match(doc, /npm run emu:e6 -- --old /);
+  assert.match(doc, /plannr-test/);
+  assert.match(doc, /never .*phone/i);
+  assert.match(doc, /REFUSED/);
+  assert.match(doc, /## What could not be recovered/);
+  assert.match(read('docs/PHONE-TEST-CHECKLIST.md'), /EMULATOR-TESTS\.md/);
+});
