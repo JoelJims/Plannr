@@ -26,6 +26,18 @@ const NOVEMBER = {
     '/api/storage reports the file', 'the meter shows the file and the Google backup estimate',
     'the panel says where the data is, and that the old copy is kept',
   ],
+  'scripts/emulator/e6-way-back.js': [
+    'install the old build', 'install -r the new build', 'on localStorage after the update',
+    'moved: on the file', 'moved: every row', 'moved back: on localStorage', 'moved back: every row',
+    'moved back: the marker says localstorage-v1, with the time', 'moved back: the database file is kept',
+    'moved back: the page says so', 'moved back: a save goes to localStorage', 'moved again: on the file',
+    'moved again: every row', 'moved again: with the save made after moving back',
+    'moved again: marker native-v1, old copy kept', 'on the file, a save survives the app being killed at once',
+    'delete refused until an encrypted backup is saved after the move', '…and the old copy is still there',
+    'an encrypted backup of the file', '…recorded as saved', 'the old copy is deleted', 'no localStorage copy left',
+    'the marker records it', 'the Google backup estimate is now the file alone', 'reopened: on the file',
+    'reopened: every row', 'the meter and the panel no longer count an old copy',
+  ],
 };
 
 function run(script, args, env = {}) {
