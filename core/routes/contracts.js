@@ -244,75 +244,97 @@ export function register(app, ctx) {
     return { paymentDates };
   }
 
-  // Validate + normalise a contract request body -> { values, paymentDates } or { error }.
-  // Required: contractorName, areaOfWork, a valid headline ledger, date signed.
-  // Optional: stated amount, free-form amount, date ends, and 0..many payment dates.
-  function readContractBody(req) {
-    const contractorName = str(req.body.contractorName).slice(0, CONTRACTOR_MAX);
+  // The required half of the form: contractor, area of work and the headline ledger.
+  // -> { contractorName, areaOfWork, led } or { error }.
+  function readContractParties(body) {
+    const contractorName = str(body.contractorName).slice(0, CONTRACTOR_MAX);
     if (!contractorName) return { error: 'Contractor name is required.' };
-    const areaOfWork = str(req.body.areaOfWork).slice(0, AREA_MAX);
+    const areaOfWork = str(body.areaOfWork).slice(0, AREA_MAX);
     if (!areaOfWork) return { error: 'Area of work is required.' };
 
-    const led = resolveLedger(req.body); // headline category (fixed-or-CUSTOM), shared rules
+    const led = resolveLedger(body); // headline category (fixed-or-CUSTOM), shared rules
     if (led.error) return { error: led.error };
+    return { contractorName, areaOfWork, led };
+  }
 
-    const pricing = readContractPricing(req.body);
-    if (pricing.error) return { error: pricing.error };
-    const { amount, stated, rate, area, computed } = pricing;
-
+  // The dates and terms: signed, ends, completion period, supervision rate.
+  // -> { signed, ends, months, supervision } or { error }.
+  function readContractTerms(body) {
     // Contract Phase A — the signing date is OPTIONAL now (it was required). Every field on this form
     // is optional except the contractor, the area of work and the headline ledger. A malformed date
     // is still rejected; an absent one is simply absent, and the expected completion date it would
     // have anchored is then not reported rather than being counted from a made-up day.
-    const signed = parseIsoDate(req.body.dateSigned);
+    const signed = parseIsoDate(body.dateSigned);
     if (signed.error) return { error: signed.error };
 
-    const ends = parseIsoDate(req.body.dateEnds); // optional; blank -> null
+    const ends = parseIsoDate(body.dateEnds); // optional; blank -> null
     if (ends.error) return { error: ends.error };
 
-    const months = parseWholeOptional(req.body.completionPeriodMonths, 1, MAX_MONTHS, `Enter the completion period as a whole number of months between 1 and ${MAX_MONTHS}, or leave it blank.`);
+    const months = parseWholeOptional(body.completionPeriodMonths, 1, MAX_MONTHS, `Enter the completion period as a whole number of months between 1 and ${MAX_MONTHS}, or leave it blank.`);
     if (months.error) return { error: months.error };
 
-    const supervision = parsePercentOptional(req.body.supervisionRatePct);
+    const supervision = parsePercentOptional(body.supervisionRatePct);
     if (supervision.error) return { error: supervision.error };
+    return { signed, ends, months, supervision };
+  }
 
-    const specifiedBrands = str(req.body.specifiedBrands).slice(0, NOTE_MAX);
-    const excludedScope = str(req.body.excludedScope).slice(0, NOTE_MAX);
-    const ownerObligations = str(req.body.ownerObligations).slice(0, NOTE_MAX);
+  // The free-text notes; each blank one is null.
+  function readContractNotes(body) {
+    const specifiedBrands = str(body.specifiedBrands).slice(0, NOTE_MAX);
+    const excludedScope = str(body.excludedScope).slice(0, NOTE_MAX);
+    const ownerObligations = str(body.ownerObligations).slice(0, NOTE_MAX);
+    const company = str(body.company).slice(0, COMPANY_MAX); // Part F: optional; blank -> null
+    return {
+      specified_brands: specifiedBrands || null,
+      excluded_scope: excludedScope || null,
+      owner_obligations: ownerObligations || null,
+      company: company || null,
+    };
+  }
 
-    const company = str(req.body.company).slice(0, COMPANY_MAX); // Part F: optional; blank -> null below
-
+  // Validate + normalise a contract request body -> { values, paymentDates } or { error }.
+  // Required: contractorName, areaOfWork, a valid headline ledger.
+  // Optional: stated amount, free-form amount, rate x area, the dates and terms, the notes, and
+  // 0..many payment dates. The checks run in this order; the first that fails is the answer.
+  function readContractBody(req) {
+    const parties = readContractParties(req.body);
+    if (parties.error) return { error: parties.error };
+    const pricing = readContractPricing(req.body);
+    if (pricing.error) return { error: pricing.error };
+    const terms = readContractTerms(req.body);
+    if (terms.error) return { error: terms.error };
+    const notes = readContractNotes(req.body);
     const dates = readPaymentDates(req.body);
     if (dates.error) return { error: dates.error };
-    const { paymentDates } = dates;
+    return { values: contractValues(parties, pricing, terms, notes), paymentDates: dates.paymentDates };
+  }
 
+  // The contract's column values, in CONTRACT_COLS' order of meaning.
+  function contractValues({ contractorName, areaOfWork, led }, { amount, stated, rate, area, computed }, { signed, ends, months, supervision }, notes) {
     return {
-      values: {
-        contractor_name: contractorName,
-        area_of_work: areaOfWork,
-        ledger_code: led.ledgerCode,
-        subledger_code: led.subledgerCode,
-        ledger_custom_name: led.ledgerCustomName,
-        subledger_custom_name: led.subledgerCustomName,
-        amount_paise: amount.paise,
-        // DERIVED when the contract is rate-priced, TYPED otherwise. Materialising it into the one
-        // column every consumer already reads (owed, figure A, the PDF, the Contractor Payments
-        // "Remaining" line) is what keeps this change additive: nothing downstream learns about rates.
-        // reconciliation.contractPriceDerivation re-checks the product on every Overview load and
-        // flags any drift rather than silently correcting it.
-        price_of_contract_paise: computed != null ? computed : stated.paise,
-        rate_per_sqft_paise: rate.paise,
-        measured_area_milli_sqft: area.milli,
-        contract_end_date: ends.date,
-        date_signed: signed.date,
-        completion_period_months: months.value,
-        supervision_rate_pct: supervision.value,
-        specified_brands: specifiedBrands || null,
-        excluded_scope: excludedScope || null,
-        owner_obligations: ownerObligations || null,
-        company: company || null,
-      },
-      paymentDates,
+      contractor_name: contractorName,
+      area_of_work: areaOfWork,
+      ledger_code: led.ledgerCode,
+      subledger_code: led.subledgerCode,
+      ledger_custom_name: led.ledgerCustomName,
+      subledger_custom_name: led.subledgerCustomName,
+      amount_paise: amount.paise,
+      // DERIVED when the contract is rate-priced, TYPED otherwise. Materialising it into the one
+      // column every consumer already reads (owed, figure A, the PDF, the Contractor Payments
+      // "Remaining" line) is what keeps this change additive: nothing downstream learns about rates.
+      // reconciliation.contractPriceDerivation re-checks the product on every Overview load and
+      // flags any drift rather than silently correcting it.
+      price_of_contract_paise: computed != null ? computed : stated.paise,
+      rate_per_sqft_paise: rate.paise,
+      measured_area_milli_sqft: area.milli,
+      contract_end_date: ends.date,
+      date_signed: signed.date,
+      completion_period_months: months.value,
+      supervision_rate_pct: supervision.value,
+      specified_brands: notes.specified_brands,
+      excluded_scope: notes.excluded_scope,
+      owner_obligations: notes.owner_obligations,
+      company: notes.company,
     };
   }
 
