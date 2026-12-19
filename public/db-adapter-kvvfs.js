@@ -15,7 +15,7 @@
 // Not used by the app yet: db.js still opens its own handle until stage B5. Never call replaceWith
 // on the phone's real database outside the tested restore and move paths.
 
-import { createSyncEngineAdapter, checkAdapter } from './core/db-adapter.js';
+import { createSyncEngineAdapter, checkAdapter, SCHEMA_EXTRAS_SQL, schemaExtrasError } from './core/db-adapter.js';
 import { looksLikeSqlite } from './core/backup-crypto.js';
 import { ready, getSqlite3, DatabaseSync } from './db-engine.js';
 
@@ -42,6 +42,8 @@ function openImage(sqlite3, bytes) {
     if (check !== 'ok') throw new Error(`db (wasm-kvvfs): the new database failed its integrity check (${check}).`);
     const fk = img.selectArrays('PRAGMA foreign_key_check');
     if (fk.length) throw new Error(`db (wasm-kvvfs): the new database has ${fk.length} broken foreign key reference(s).`);
+    const extras = img.selectValues(SCHEMA_EXTRAS_SQL);
+    if (extras.length) throw schemaExtrasError('wasm-kvvfs', extras);
   } catch (err) {
     img.close();
     throw err;

@@ -1138,6 +1138,21 @@
       body.addEventListener('click', async (ev) => {
         const btn = ev.target.closest && ev.target.closest('button'); if (!btn) return;
         const li = btn.closest('.rb-item'); if (!li) return;
+        if (!btn.classList.contains('rb-restore') && !btn.classList.contains('rb-del')) return;
+        // F16: one action per row at a time. The row's buttons stay disabled from the first press
+        // until its answer is in (or the "Delete permanently?" question is cancelled), so a second
+        // press cannot send the same request again. load() redraws the list after a success.
+        const rowButtons = [...li.querySelectorAll('button')];
+        if (rowButtons.some((b) => b.disabled)) return;
+        rowButtons.forEach((b) => { b.disabled = true; });
+        try {
+          await rowAction(btn, li);
+        } finally {
+          rowButtons.forEach((b) => { b.disabled = false; });
+        }
+      });
+
+      async function rowAction(btn, li) {
         const t = li.getAttribute('data-t'), id = li.getAttribute('data-id');
         if (btn.classList.contains('rb-restore')) {
           msg.clear();
@@ -1162,7 +1177,7 @@
             else msg.show(d.error || 'Could not delete this item.', 'error');
           } catch { msg.show('Network error while deleting.', 'error'); }
         }
-      });
+      }
 
       load();
     })();

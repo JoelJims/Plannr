@@ -27,6 +27,7 @@
 
 import { db, init, SCHEMA_VERSION, dbAdapter, usingOwnHandle, restoreFromBytes, undoFailedRestore, imageUserVersion, backupTooNew } from './db.js';
 import { getSqlite3 } from './db-engine.js';
+import { SCHEMA_EXTRAS_SQL, schemaExtrasError } from './core/db-adapter.js';
 
 /** The whole database as a SQLite file image. Await it: on the file it is async. */
 export function exportSnapshotBytes() {
@@ -75,6 +76,9 @@ async function copyImageIn(bytes) {
     // Phase 2 (Step 2): a backup from a NEWER Plannr has a schema this version cannot read. Refuse
     // before anything is touched (init() would refuse it after the copy, leaving the app unusable).
     if (Number(userVersion) > SCHEMA_VERSION) throw tooNew(userVersion);
+    // S4: a Plannr database never has a trigger or a view; refuse one before anything is touched.
+    const extras = tempDb.selectValues(SCHEMA_EXTRAS_SQL);
+    if (extras.length) throw schemaExtrasError('wasm-kvvfs', extras);
     const tableSchema = tempDb.selectObjects("SELECT name, sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL AND name <> 'sqlite_sequence'");
     const indexSchema = tempDb.selectObjects("SELECT sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL");
 

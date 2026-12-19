@@ -601,6 +601,13 @@ The owner approved this plan and decisions D1–D7 on 2026-11-16.
     and **Delete the old copy** reads `installEncryptedBackupAt` (`install_encrypted_backup_at`,
     an encrypted backup saved on this install, cleared by every encrypted restore) instead of
     `lastExportAt`.
+  - **Confirmed by the owner on 2026-12-12**, after #23 was merged: (a) the strict rule stays:
+    **Delete the old copy** needs an encrypted backup made on this install
+    (`install_encrypted_backup_at`); a phone that moved its data earlier saves one more encrypted
+    backup first, with no fallback to `last_encrypted_export_at`; (b) the rare edge case is
+    accepted: if clearing `install_encrypted_backup_at` fails right after an encrypted restore
+    (`core/routes/backup.js`), the restore still succeeds and the error is logged (CHANGELOG,
+    Known limitations).
 - **A7 (2026-11-16):** the JSON export and import are in the core (`core/routes/backup.js`).
   - The import keeps its order: check the file, save the safety copy through
     `host.snapshot.writeJson`, then replace in one transaction (`backup-format.js`). The answers are
