@@ -1,0 +1,44 @@
+# Windows installer for the desktop TRIAL (pull request #10, docs/cross-platform-plan.md §6).
+# Unsigned, NSIS only, per-user. These are the settings of the trial build of 2026-12-19.
+#
+# Build (from the project root, after `npm ci` here and in desktop/):
+#   npm run sync:public-modules
+#   npx electron-builder --win
+# The installer lands in dist-desktop/ (ignored by git). Electron itself comes from desktop/'s own
+# install (desktop/node_modules/electron, the version below), so the build downloads no Electron.
+# test/desktop-builder-config.test.js checks the values the trial depends on.
+appId: com.plannr.app
+productName: Plannr Trial
+directories:
+  output: dist-desktop
+electronVersion: 45.3.2
+electronDist: desktop/node_modules/electron/dist
+npmRebuild: false
+nodeGypRebuild: false
+asar: true
+extraMetadata:
+  main: desktop/main.js
+  version: 0.1.0
+files:
+  - package.json
+  - desktop/*.js
+  - desktop/*.cjs
+  - desktop/package.json
+  - public/**/*
+  - core/**/*
+  - "*.js"
+  - "!test/**"
+  - "!test-ui/**"
+  - "!android/**"
+  - "!data/**"
+  - "!docs/**"
+  - "!scripts/**"
+win:
+  target:
+    - nsis
+  signAndEditExecutable: true
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false

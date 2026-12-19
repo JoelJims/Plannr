@@ -95,3 +95,6 @@ auto-snapshot-before-import-*.json
 
 # scripts/phone-test.ps1 screenshots and results (may show ledger data)
 /docs/phone-test-evidence/
+
+# electron-builder.yml output: the desktop trial installer and its unpacked app.
+/dist-desktop/
