@@ -64,7 +64,10 @@ if (isNode && process.env.PLANNR_DB !== undefined && !String(process.env.PLANNR_
 }
 
 if (isNode) {
-  mkdirSync(DATA_DIR, { recursive: true }); // make sure the folder for the database file exists
+  // Make sure the folder of the database file exists: data/ by default, the PLANNR_DB file's own
+  // folder otherwise. Never data/ when PLANNR_DB names another file: in the packaged desktop app
+  // db.js sits inside app.asar, where no folder can be made (test/desktop-packaged-data-dir.test.js).
+  mkdirSync(dirname(DB_PATH), { recursive: true });
   db = openDb(NodeDatabaseSync);
 }
 
