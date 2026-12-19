@@ -79,9 +79,11 @@ info() -> { engine, path, sizeBytes }                  close()
 ### 1.3 Desktop: a SQLite file in Electron's userData folder
 
 - **The file:** `app.getPath('userData')/plannr.db`.
-  - Windows: `%APPDATA%\Plannr`
-  - macOS: `~/Library/Application Support/Plannr`
-  - Linux: `~/.config/Plannr`
+  - Windows: `%APPDATA%\plannr`
+  - macOS: `~/Library/Application Support/plannr`
+  - Linux: `~/.config/plannr`
+  - Corrected on 2026-12-19 (it said `Plannr`): the installed trial showed that the folder is the
+    package name, `plannr`. The owner decided on 2026-12-19 to keep `plannr`: `docs/cross-platform-plan.md` §10.
 - **The engine is `node:sqlite`.** The adapter is the same `node-sqlite` adapter that the tests and
   the dev server use, given a file path.
   - Stage D builds and tests it in Node now.
@@ -1702,6 +1704,8 @@ choices made on the way are in the session report's DECISIONS list.
     `plannr.db` in it. Each takes the system, the environment and the home folder as options (default:
     this machine's), with that system's separators, so all three are checked on any machine. Another
     system, a missing home folder or an app name with a path in it is refused.
+  - Corrected on 2026-12-19: the folder the app really uses is `plannr`, not `Plannr` (the package
+    name; see §1.3 and `docs/cross-platform-plan.md` §10), and `desktop-paths.js` now says so.
   - A plain function, Node only (not copied to `public/`). Nothing calls it yet: Electron (Phase 4)
     passes the path to the node-sqlite adapter. It never names the dev server's `data/plannr.db`: the
     desktop app starts empty and is filled from a backup file.

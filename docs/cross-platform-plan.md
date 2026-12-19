@@ -310,10 +310,14 @@ and the owner's OK.
 
 ### 4.4 Desktop: a SQLite file in Electron's userData folder
 
-- **The file** is `app.getPath('userData')/plannr.db`:
-  - Windows: `%APPDATA%\Plannr`
-  - macOS: `~/Library/Application Support/Plannr`
-  - Linux: `~/.config/Plannr`
+- **The file** is `app.getPath('userData')/plannr.db`. The folder is named after the package name,
+  `plannr` (confirmed on 2026-12-19 by the installed trial on Windows 11; the product name
+  "Plannr Trial" in `electron-builder.yml` does not change it):
+  - Windows: `%APPDATA%\plannr`
+  - macOS: `~/Library/Application Support/plannr`
+  - Linux: `~/.config/plannr`
+  - Until 2026-12-19 this section said `Plannr`. The owner decided on 2026-12-19 to keep `plannr`
+    everywhere (§10).
 - **Safety snapshots** go in `safety-snapshots/` next to it: newest 3, the same rule as now.
 - **Engine:** `node:sqlite` inside Electron 45, which ships Node 24.22.
   - It has worked without a flag since Electron 35, and is "release candidate" status in Node
@@ -358,7 +362,7 @@ one migration on every adapter.
 | `/api/...` | Handled by the same protocol handler, which calls `core.handle` in the main process |
 | Content Security Policy | Sent by the protocol handler, e.g. `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:` (adjusted to what the pages need) |
 | Network | `session.webRequest.onBeforeRequest` cancels every request that is not `app:`. `spellcheck: false` (otherwise Electron downloads dictionaries). No auto-updater. The main process makes no `http`/`fetch` calls; a test checks the source |
-| Navigation | `will-navigate` is blocked, `setWindowOpenHandler` denies, and the permission handler denies everything except notifications |
+| Navigation | The owner's decision: **links with credentials stay blocked; http and https links ALWAYS open in the system browser, never in the app window; Plannr's own pages stay in the window; block everything else.** The owner's decision of 2026-12-06 (pull request #10): **Replace the 1-second rule with a confirmation dialog: "Open this link in your browser?" Keep the double-click protection. Drop the mailto: self-test step. Stays a draft.** In `desktop/security.js` (`linkAction`, `lockDownContents`, `openQuestion`; details in `desktop/README.md`, "Links"): a link the page follows in the main frame (`will-navigate`: a click, `location.href`, a form, `<meta refresh>`) and `window.open` / `target="_blank"` (`setWindowOpenHandler`, never a second window) load an own page (`app://plannr/...`) in the window, with no question. An `http://` or `https://` address is stopped and asked about first, whoever started it (a person or the page's own script): `desktop/main.js` shows `dialog.showMessageBox` on the window the link came from, with the message "Open this link in your browser?", where the link goes as scheme, host and path (never the query or fragment; past 200 characters only the path is cut: the host is never cut) and the buttons Open and Cancel. Cancel is the default button and the answer to Escape and to closing the dialog. Only Open hands the address to the system browser (`shell.openExternal`); Cancel opens nothing and logs one line. Nothing opens if the question cannot be asked or the window is gone (logged). One question at a time: an outside address that comes while the question is open is stopped and logged, so a burst of `window.open` calls gives one question; a script that keeps calling asks again after each answer. A double-click asks once: the main process sees real input before the page acts on it (`before-mouse-event` / `before-input-event`, since Electron 45's navigation events do not say which click started them), and Chromium numbers the clicks of a quick run on one spot (`clickCount`; a button up with `clickCount` 0 after a button down numbered 2, sent when the pointer left the system's double-click square while the button was down, is still the same double-click). Once a run of clicks, or a held Enter, has asked, every outside address up to the next new press (a click, Enter or Space) is stopped and logged without a second question, also a second click that arrives after the dialog closed (until 2026-12-04 an ordinary double-click opened a link twice, and until 2026-12-05 one whose second click moved 3 px or more while held). Not verified: a real mouse (the clicks were made with `sendInputEvent` and with mouse messages posted to the window, in a real Electron 45 window on Windows 11); macOS and Linux; the real dialog on screen (the self-test answers through a recorder, so no real dialog shows there); screen readers and touch. A sub-frame (`will-frame-navigate`) and a server redirect (`will-redirect`) are not links anyone clicked: they may go only to an own page, and anything else is blocked and logged, never asked about or opened outside. An address with a user name or password is blocked without a question, even an http(s) one (Chromium drops a user name, password or port from an `app:` address before the link rules see it, so in practice this matters for http(s)); everything else is blocked (`file:`, `javascript:`, `data:`, `blob:`, `mailto:`, `tel:`, `ftp:`, `ws:`, `chrome:`, `devtools:`, any other scheme, another `app:` host, anything that is not a valid absolute URL). A `<webview>` never attaches (`webviewTag: false`, and `will-attach-webview` destroys one), a window made anyway is destroyed (`did-create-window`), and a dropped file or link never navigates (`navigateOnDragDrop: false`). Every block, and every link not opened, is logged with why, naming only the scheme and host. Behind the link rules, the Content Security Policy allows frames only from `app://plannr` (and the pages refuse to be framed) and `<embed>`/`<object>` from nowhere, and the request filter cancels every other request. The permission handler denies every permission request and check (the trial has no notifications yet) |
 | Packaging hardening | `@electron/fuses`: `runAsNode` off, `nodeCliInspect` off |
 
 ### 5.2 A minimal preload API
@@ -611,6 +615,43 @@ Phase 2 scripts.
    - The core must work with no connection and is tested for it.
    - The rule for any future online feature is at the top of this plan and in `CONTRIBUTING.md`.
    - The privacy text is updated (§7).
+
+## 10. Decided: the desktop data folder's name (`plannr`, decided by the owner on 2026-12-19)
+
+The installed trial keeps its data in `%APPDATA%\plannr` (all lowercase). Electron names the
+folder after the packaged `package.json`'s `productName`, else its `name`; `electron-builder.yml`'s
+`productName` ("Plannr Trial") names the installer, the shortcut and the uninstall entry, but is
+not written into the app's `package.json`, so the folder is the package name, `plannr`. Until
+2026-12-19 this plan, `docs/step-1.4-storage-plan.md` and `desktop-paths.js` said `Plannr`. They now
+say `plannr`, which changes nothing in the app: the app asks Electron for the folder and never
+calls `desktop-paths.js`.
+
+**Decision (the owner, 2026-12-19): keep `plannr` everywhere (Option 1).** The app already does
+this, so nothing in it changes. The two options as they were set out:
+
+**Option 1: keep `plannr` everywhere** **Decided by the owner on 2026-12-19.** (What the app does today.)
+- Windows: `%APPDATA%\plannr`. macOS: `~/Library/Application Support/plannr`. Linux:
+  `~/.config/plannr` (or `$XDG_CONFIG_HOME/plannr`).
+- The existing trial data in `%APPDATA%\plannr` stays where it is; nothing moves.
+- Nothing to change in the app. A lowercase folder name is less usual on macOS, where most apps
+  use their display name, but it works the same.
+
+**Option 2: `Plannr` everywhere.** Not chosen.
+- Set it once in the app, e.g. `app.setPath('userData', path.join(app.getPath('appData'), 'Plannr'))`
+  in `desktop/main.js` before the window opens (or `productName: Plannr` in `extraMetadata`, which
+  also renames the app in menus, dialogs and notifications), plus a test, and `desktop-paths.js`
+  back to `Plannr`.
+- Windows: `%APPDATA%\Plannr` is the **same folder** as `%APPDATA%\plannr`, because Windows ignores
+  letter case in file names. The existing trial data keeps working with no move; the folder keeps
+  the lowercase name it was created with unless someone renames it.
+- macOS: the usual disk format (APFS, case-insensitive) also treats them as one folder, but on a
+  case-sensitive disk `Plannr` is a different, empty folder. Linux file systems are case-sensitive:
+  there `Plannr` is always a different folder, so someone who had used a `plannr` build there would
+  start empty unless the app also looks in, or moves, the old folder.
+- No macOS or Linux build has been made yet, so today nobody outside Windows has data in either.
+
+Either was safe for the existing Windows trial data; the choice mattered only for macOS and Linux.
+With `plannr` kept, the first macOS and Linux builds use `plannr` too, and nothing needs moving.
 
 ---
 
