@@ -279,10 +279,13 @@ SHA-256 yourself (`Get-FileHash <file> -Algorithm SHA256`):
 
 | | Built 2026-12-19 |
 |---|---|
-| File | `D:\Backups\plannr\plannr-main-058bd21-debug.apk` (15,187,886 bytes) |
-| SHA-256 | `85c9c2a290bcac9c1f555671269ae4e0daf0f5317c2827db079a1ba524f22645` |
-| Built from commit | `058bd21` on `main`, the merge of pull request #26 (#23 to #26 are in it). `com.plannr.app`, versionCode 1, versionName 1.0.0 |
+| File | `D:\Backups\plannr\plannr-main-3b952ae-debug.apk` (15,206,331 bytes) |
+| SHA-256 | `dd7eebcbb33fdc883b6cc05ffed3bf7db55f5e5068d6ca7ebd901e56f339804d` |
+| Built from commit | `3b952ae` on `main`, the merge of pull request #30 (#27 to #30 are in it, after #26's `058bd21`). `com.plannr.app`, versionCode 1, versionName 1.0.0 |
 | Signing certificate SHA-256 | `fd12f08172d278469d6cad14786f48e080bc0c308cb457d56ce0ecdae4b95629` (the laptop's Android debug key; `apksigner verify --print-certs`: verifies, v2 scheme, one signer, CN=Android Debug) |
+
+This replaces the `058bd21` APK built earlier on 2026-12-19 (SHA-256 `85c9c2a2…2645`), which is kept
+in the same folder. The emulator check of the new APK passed (`scripts/phone-test.ps1`: no automated check failed).
 
 More about the old example:
 
