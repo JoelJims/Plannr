@@ -74,11 +74,21 @@ test('the plans name the data folder the app uses, and the open name decision is
   for (const line of ['Windows: `%APPDATA%\\plannr`', 'macOS: `~/Library/Application Support/plannr`', 'Linux: `~/.config/plannr`']) {
     assert.ok(s44.includes(line), `cross-platform-plan.md §4.4: ${line}`);
   }
-  const s10 = plan.slice(plan.indexOf('## 10. NEEDS MY DECISION'));
-  assert.ok(plan.includes('## 10. NEEDS MY DECISION'), 'cross-platform-plan.md §10 is missing');
+  const s10 = plan.slice(plan.indexOf('## 10. '));
+  assert.ok(plan.includes('## 10. '), 'cross-platform-plan.md §10 is missing');
   assert.match(s10, /Option 1: keep `plannr` everywhere/);
   assert.match(s10, /Option 2: `Plannr` everywhere/);
   assert.match(s10, /macOS/); assert.match(s10, /Linux/); assert.match(s10, /existing trial data/);
+  // Decided by the owner on 2026-12-19: keep "plannr" everywhere. Nothing may still call the name open.
+  assert.match(s10, /^## 10\. Decided: the desktop data folder's name/m);
+  assert.match(s10, /\*\*Option 1: keep `plannr` everywhere\*\* \*\*Decided by the owner on 2026-12-19\.\*\*/);
+  for (const [f, text] of [['cross-platform-plan.md', plan], ['step-1.4-storage-plan.md', read('step-1.4-storage-plan.md')]]) {
+    assert.doesNotMatch(text, /name is an open decision|Which name to keep is open|Keeping it or moving to `Plannr` is open|NEEDS MY DECISION: the desktop data folder/, f);
+  }
+  for (const f of ['desktop-paths.js', 'desktop/README.md']) {
+    const t = require('node:fs').readFileSync(path.join(__dirname, '..', f), 'utf8');
+    assert.doesNotMatch(t, /open decision/, f);
+  }
   const step = read('step-1.4-storage-plan.md');
   const s13 = step.slice(step.indexOf('### 1.3 '), step.indexOf('### 1.4 '));
   assert.ok(s13.includes('Windows: `%APPDATA%\\plannr`'), 'step-1.4-storage-plan.md §1.3');

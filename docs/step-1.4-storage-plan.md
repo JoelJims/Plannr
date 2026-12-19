@@ -83,7 +83,7 @@ info() -> { engine, path, sizeBytes }                  close()
   - macOS: `~/Library/Application Support/plannr`
   - Linux: `~/.config/plannr`
   - Corrected on 2026-12-19 (it said `Plannr`): the installed trial showed that the folder is the
-    package name, `plannr`. Keeping it or moving to `Plannr` is open: `docs/cross-platform-plan.md` §10.
+    package name, `plannr`. The owner decided on 2026-12-19 to keep `plannr`: `docs/cross-platform-plan.md` §10.
 - **The engine is `node:sqlite`.** The adapter is the same `node-sqlite` adapter that the tests and
   the dev server use, given a file path.
   - Stage D builds and tests it in Node now.

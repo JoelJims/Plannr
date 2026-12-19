@@ -8,8 +8,7 @@
 //   - macOS:   ~/Library/Application Support/plannr
 //   - Linux:   $XDG_CONFIG_HOME/plannr, or ~/.config/plannr when it is not set (or not absolute,
 //              as the XDG Base Directory rules say)
-// Keep "plannr" or move to "Plannr" everywhere is the owner's open decision
-// (docs/cross-platform-plan.md §10). On Windows both name the same folder.
+// The owner decided on 2026-12-19 to keep "plannr" everywhere (docs/cross-platform-plan.md §10).
 // A plain function of the system, the environment and the home folder, so it can be checked for all
 // three systems on any one machine. Nothing calls it yet: it is wired in with Electron (Phase 4),
 // which then passes the path to the node-sqlite adapter (db-adapter-node.js).

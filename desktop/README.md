@@ -58,8 +58,8 @@ The installer is `dist-desktop\Plannr Trial Setup 0.1.0.exe` (git-ignored). Chec
 **Where the data is:** `%APPDATA%\plannr` (`C:\Users\<you>\AppData\Roaming\plannr`; press Win+R and
 type `%APPDATA%\plannr`). The Plannr data is the one file `plannr.db` in it; everything else there
 (`Cache`, `GPUCache`, `Local Storage`, `Preferences`, ...) is Electron's own. The folder is named
-after the package name, not "Plannr Trial" (`docs/cross-platform-plan.md` §4.4; the name is an open
-decision, §10). To keep a copy, close the app first, then copy `plannr.db`.
+after the package name, not "Plannr Trial" (`docs/cross-platform-plan.md` §4.4; the owner decided on
+2026-12-19 to keep `plannr`, §10). To keep a copy, close the app first, then copy `plannr.db`.
 
 **Uninstall it:** Settings → Apps → Installed apps → "Plannr Trial 0.1.0" → ⋯ → **Uninstall**.
 Uninstalling keeps the data folder on purpose (`deleteAppDataOnUninstall: false`); to remove the
