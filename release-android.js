@@ -11,10 +11,12 @@
 //      present; the key never leaves the machine and is never printed).
 // If the sync or the build fails, build.gradle is put back as it was.
 //
-// Usage:  npm run release:android                          versionCode +1; versionName 1.0 -> 1.0.0
-//                                                          (the first public release), then
+// Usage:  npm run release:android                          versionCode +1; versionName 1.0 -> 1.0.0,
 //                                                          1.0.0 -> 1.0.1, 1.0.1 -> 1.0.2, ...
 //         npm run release:android -- --version-name 1.1.0  choose the versionName
+//         npm run release:android -- --keep-version-name   versionCode +1; keep the versionName that
+//                                                          build.gradle already has (the first public
+//                                                          release: 1.0.0)
 //         npm run release:android -- --dry-run             show what would happen; change nothing
 // Without keystore.properties it stops before doing anything: an unsigned APK cannot be installed
 // over the app on the phone (add --allow-unsigned to build one anyway, e.g. to test the build).
@@ -56,7 +58,10 @@ function nextVersionName(name) {
 
 // Returns { text, from: {code, name}, to: {code, name} } with exactly one versionCode and one
 // versionName line rewritten. Throws if either is missing or appears more than once.
-function bumpVersions(gradleText, { versionName } = {}) {
+// keepVersionName (--keep-version-name) raises only versionCode: for a release whose versionName is
+// already set in build.gradle, such as the first public 1.0.0 (the owner's decision of 2026-12-15).
+function bumpVersions(gradleText, { versionName, keepVersionName = false } = {}) {
+  if (keepVersionName && versionName) throw new Error('give either --keep-version-name or --version-name, not both');
   // [ \t] rather than \s, so a match never spans lines and a CRLF line keeps its \r.
   const codeRe = /^([ \t]*versionCode[ \t]+)(\d+)([ \t]*\r?)$/m;
   const nameRe = /^([ \t]*versionName[ \t]+)"([^"]+)"([ \t]*\r?)$/m;
@@ -66,8 +71,8 @@ function bumpVersions(gradleText, { versionName } = {}) {
   }
   const code = Number(codeRe.exec(gradleText)[2]);
   const name = nameRe.exec(gradleText)[2];
-  const to = { code: code + 1, name: versionName || nextVersionName(name) };
-  if (to.name === name) throw new Error(`versionName is already "${name}"`);
+  const to = { code: code + 1, name: keepVersionName ? name : versionName || nextVersionName(name) };
+  if (!keepVersionName && to.name === name) throw new Error(`versionName is already "${name}"`);
   const text = gradleText.replace(codeRe, `$1${to.code}$3`).replace(nameRe, `$1"${to.name}"$3`);
   return { text, from: { code, name }, to };
 }
@@ -247,7 +252,7 @@ async function main(argv) {
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const original = fs.readFileSync(GRADLE_FILE, 'utf8');
-  const bump = bumpVersions(original, { versionName });
+  const bump = bumpVersions(original, { versionName, keepVersionName: argv.includes('--keep-version-name') });
   const facts = signingFacts(ROOT);
   const { signed } = facts;
   const tests = testCommands(pkg);

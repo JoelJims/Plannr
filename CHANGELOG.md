@@ -5,10 +5,16 @@ development and test tool.
 
 ## 1.0.0 — first public release (in preparation, not released)
 
-The first public release will be versionName `1.0.0`. `npm run release:android` sets it, with the
-next versionCode, when the owner builds the release. User notes: `docs/release-notes-1.0.0.md`.
+The first public release will be versionName `1.0.0`. `npm run release:android --
+--keep-version-name` keeps it and sets the next versionCode when the owner builds the release.
+User notes: `docs/release-notes-1.0.0.md`.
 
 ### Changed
+- **versionName `1.0.0`** (the owner's decision of 2026-12-15). `android/app/build.gradle` says
+  `1.0.0` instead of `1.0`, so every build from now on, debug builds too, shows the first public
+  version name; versionCode stays 1 until the release raises it. `npm run release:android` has
+  `--keep-version-name`, which raises only versionCode: the plain command would make `1.0.1`, and
+  `--version-name 1.0.0` is refused because the name is already `1.0.0`.
 - **Release signing passwords.** `keystore.properties` now holds only `storeFile` and `keyAlias`.
   The store and key passwords come from `PLANNR_STORE_PASSWORD` and `PLANNR_KEY_PASSWORD`, or
   `npm run release:android` asks for them without echo; they reach Gradle only through its
@@ -171,6 +177,17 @@ backup time can no longer come from a JSON file or from the future (below). Not 
   Home may show it at once (a time in the future counts as now). A JSON restore leaves both as they
   are. The storage move does not count a restored time: every encrypted restore clears its own
   record, `install_encrypted_backup_at`. Confirmed by the owner on 2026-12-12.
+- **A phone that moved its data before this build needs one more encrypted backup** before
+  **Delete the old copy** works. The rule stays strict: the old copy goes only after an encrypted
+  backup made on this install (`install_encrypted_backup_at`), and an earlier encrypted backup
+  (`last_encrypted_export_at`) does not count, even one saved after the move. Confirmed by the
+  owner on 2026-12-12.
+- **If clearing that record fails right after an encrypted restore, the restore still succeeds.**
+  The Data Backup page's encrypted restore (`core/routes/backup.js`) clears
+  `install_encrypted_backup_at` after the database is replaced; if that clearing fails, the answer
+  is still ok and only the error is logged, so the restored file's own record can stay and count
+  for **Delete the old copy**. Rare (one settings row deleted right after a full restore that
+  worked), and accepted: confirmed by the owner on 2026-12-12.
 - No longer a limit (fixed on 2026-12-12): a JSON file can no longer set the last backup time, and
   a time in the future no longer keeps the reminder off (Changed, above).
 
