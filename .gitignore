@@ -95,3 +95,6 @@ auto-snapshot-before-import-*.json
 
 # scripts/phone-test.ps1 screenshots and results (may show ledger data)
 /docs/phone-test-evidence/
+
+# Records of the storage-move emulator tests E1 and E6 (scripts/emulator, docs/EMULATOR-TESTS.md)
+/emu-results/

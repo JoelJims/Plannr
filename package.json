@@ -39,6 +39,8 @@
     "test:remind-send": "node test-ui/ws4d-remind-send.js",
     "test:backup-shade": "node test-ui/ws5a-backup-shade.js",
     "test:recycle-bin-double": "node test-ui/ws6b-recycle-bin-double.js",
+    "emu:e1": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/emulator/e1-update-move.js",
+    "emu:e6": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/emulator/e6-way-back.js",
     "sync:public-modules": "node sync-public-modules.js",
     "android:sync": "node sync-public-modules.js && npx cap sync android",
     "release:android": "node release-android.js"
@@ -48,8 +50,8 @@
   },
   "dependencies": {
     "@capacitor-community/sqlite": "8.1.1",
-    "@capacitor/android": "^8.5.0",
-    "@capacitor/core": "^8.5.0",
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
     "@capacitor/filesystem": "^8.1.3",
     "@capacitor/local-notifications": "^8.3.1",
     "@capacitor/share": "^8.0.1",
@@ -59,7 +61,7 @@
     "scrypt-js": "^3.0.1"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.5.0",
+    "@capacitor/cli": "^8.7.1",
     "express": "^4.21.2",
     "playwright": "^1.61.1"
   }

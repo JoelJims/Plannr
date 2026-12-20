@@ -202,6 +202,48 @@ test('the way back and deleting the old copy on the phone host', async () => {
   await file2.close();
 });
 
+test('start-up finishes deleting an old copy the marker says was deleted (the leftover a kill brought back), and logs it', async () => {
+  const { moveToFile } = await load('core/storage-move.js');
+  const { chooseStorage, KVVFS_PREFIX } = await load('public/storage-native.js');
+  const phone = newPhone();
+  const host = await moveHost(phone);
+  await moveToFile(host);
+  await host.source.close();
+  const markerFile = path.join(phone.plugins.filesDir, 'plannr-storage.json');
+  const m = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
+  m.oldCopy = { ...m.oldCopy, kept: false, deletedAt: '2026-12-19T16:47:54.565Z' }; // as an earlier build left it
+  fs.writeFileSync(markerFile, JSON.stringify(m));
+  phone.ls.setItem('plannr-other-setting', 'kept');
+  assert.ok([...phone.ls.m.keys()].some((k) => k.startsWith(KVVFS_PREFIX)), 'the leftover');
+  const got = await chooseStorage({ plugins: phone.plugins, localStorage: phone.ls });
+  try {
+    assert.strictEqual(got.use, 'native');
+    assert.ok(![...phone.ls.m.keys()].some((k) => k.startsWith(KVVFS_PREFIX)), 'no kvvfs-local key left');
+    assert.strictEqual(phone.ls.getItem('plannr-other-setting'), 'kept', 'nothing else in localStorage touched');
+    const m2 = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
+    assert.strictEqual(m2.oldCopy.kept, false);
+    assert.strictEqual(m2.oldCopy.leftoverCleared.length, 1, 'logged in the marker');
+  } finally { if (got.adapter) await got.adapter.close(); }
+
+  // A kept old copy is never touched at start-up.
+  const p2 = newPhone();
+  const h2 = await moveHost(p2);
+  await moveToFile(h2);
+  await h2.source.close();
+  const got2 = await chooseStorage({ plugins: p2.plugins, localStorage: p2.ls });
+  try { assert.ok([...p2.ls.m.keys()].some((k) => k.startsWith(KVVFS_PREFIX)), 'the kept old copy stays'); } finally { if (got2.adapter) await got2.adapter.close(); }
+});
+
+test('the phone host gives the removal of the old copy time to reach the disk before it is checked', async () => {
+  const { makePhoneHost, OLD_COPY_SETTLE_MS } = await load('public/storage-native.js');
+  assert.ok(OLD_COPY_SETTLE_MS >= 8000, 'E6 2026-12-19: killed at once the removal came back 3 of 3 times, after 8 s 0 of 2');
+  const phone = newPhone();
+  const host = await makePhoneHost({ plugins: phone.plugins, localStorage: phone.ls, settleMs: 30 });
+  const t0 = Date.now();
+  await host.local.settle();
+  assert.ok(Date.now() - t0 >= 25, 'it waits');
+});
+
 test('the localStorage limit here is the one the storage meter uses', async () => {
   const api = fs.readFileSync(path.join(ROOT, 'public', 'local-api.js'), 'utf8');
   const native = fs.readFileSync(path.join(ROOT, 'public', 'storage-native.js'), 'utf8');

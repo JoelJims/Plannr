@@ -337,11 +337,19 @@ test('delete the old copy: needs an encrypted backup saved after the move, then 
 });
 
 test('delete the old copy: stopped after it is recorded, doing it again finishes; never on the copy in use', async () => {
-  const { deleteOldCopy, moveBack } = await load('core/storage-move.js');
+  const { deleteOldCopy, moveBack, useOldCopy } = await load('core/storage-move.js');
   const { dir, host } = await moved({ lastBackupAt: '2026-11-20 08:00:00', checkpoint: (name) => { if (name === 'delete-recorded') throw new Error('killed'); } });
   await assert.rejects(deleteOldCopy(host, { confirmed: true }), /killed/);
-  assert.strictEqual(marker(host).oldCopy.kept, false);
+  // Since 2026-12-20 the marker records the request, and says "deleted" only once the copy is gone.
+  assert.ok(marker(host).oldCopy.deleting, 'the request is recorded');
+  assert.notStrictEqual(marker(host).oldCopy.kept, false, 'not "deleted" yet');
   assert.ok(fs.existsSync(path.join(dir, 'local.db')), 'not deleted yet');
+  // A copy you asked to delete is never offered as data, not even by the emergency path.
+  await host.file.close();
+  fs.rmSync(host.files.main);
+  const refused = await useOldCopy(host, { confirmed: true }).catch((e) => e);
+  assert.strictEqual(refused.step, 'missing');
+  await host.openFile();
   const h2 = await makeHost(dir, { lastBackupAt: '2026-11-20 08:00:00' });
   await h2.source.close();
   await deleteOldCopy(h2, { confirmed: true });
@@ -362,6 +370,121 @@ test('delete the old copy: stopped after it is recorded, doing it again finishes
 // ---- Q12: confirming the move ------------------------------------------------------------------------
 // The move's safety copy is kept until the owner confirms the move in the app. The marker file (the
 // move's own record) says whether that happened; a move back resets it.
+
+// ---- Delete the old copy durably (the owner's decision of 2026-12-20) ---------------------------------
+// On the emulator (E6, 2026-12-19) the app killed right after "Delete the old copy" came back with
+// the old copy in localStorage (the WebView had not written the removal to disk yet) while the marker
+// already said it was deleted, so nothing ever deleted it again. Now: the request is recorded, the
+// keys are removed and left time to reach the disk, and only then does the marker say "deleted"; and
+// start-up finishes a delete that a kill cut short, or one an earlier build recorded too early.
+
+// Records each marker write as what it says about the old copy.
+function watchMarker(host) {
+  const write = host.marker.write.bind(host.marker);
+  host.marker.write = async (obj) => {
+    const c = (obj && obj.oldCopy) || {};
+    host.calls.push(`marker:${c.kept === false ? 'deleted' : c.deleting ? 'deleting' : 'kept'}`);
+    return write(obj);
+  };
+  host.local.settle = async () => { host.calls.push('local.settle'); };
+}
+
+test('delete the old copy: the request is recorded, the copy removed and settled, and only then the marker says "deleted"', async () => {
+  const { deleteOldCopy } = await load('core/storage-move.js');
+  const { dir, host } = await moved({ lastBackupAt: '2026-11-20 08:00:00' });
+  watchMarker(host);
+  await deleteOldCopy(host, { confirmed: true });
+  assert.deepStrictEqual(host.calls.filter((c) => /^(marker:|local\.)/.test(c)), ['marker:deleting', 'local.clear', 'local.settle', 'marker:deleted']);
+  const m = marker(host);
+  assert.strictEqual(m.oldCopy.kept, false);
+  assert.ok(m.oldCopy.deletedAt);
+  assert.strictEqual(m.oldCopy.deleting, undefined, 'the request is gone once it is done');
+  assert.ok(!fs.existsSync(path.join(dir, 'local.db')));
+  await host.file.close();
+});
+
+test('delete the old copy: if the copy is still there after settling, the marker never says "deleted"', async () => {
+  const { deleteOldCopy } = await load('core/storage-move.js');
+  const { dir, host } = await moved({ lastBackupAt: '2026-11-20 08:00:00' });
+  host.local.clear = async () => { host.calls.push('local.clear'); }; // a removal that did not take
+  host.local.settle = async () => {};
+  const err = await deleteOldCopy(host, { confirmed: true }).catch((e) => e);
+  assert.strictEqual(err.step, 'delete');
+  assert.match(err.message, /could not be deleted/);
+  assert.notStrictEqual(marker(host).oldCopy.kept, false);
+  assert.ok(fs.existsSync(path.join(dir, 'local.db')));
+  await host.file.close();
+});
+
+test('delete the old copy: killed after the removal but before it reached the disk, the copy comes back; the marker does not say "deleted", and start-up finishes it', async () => {
+  const { deleteOldCopy, finishOldCopyDelete } = await load('core/storage-move.js');
+  const { dir, host } = await moved({ lastBackupAt: '2026-11-20 08:00:00', checkpoint: (name) => { if (name === 'delete-cleared') throw new Error('killed'); } });
+  const before = fs.readFileSync(path.join(dir, 'local.db'));
+  await assert.rejects(deleteOldCopy(host, { confirmed: true }), /killed/);
+  fs.writeFileSync(path.join(dir, 'local.db'), before); // the WebView never wrote the removal to disk
+  const m = marker(host);
+  assert.notStrictEqual(m.oldCopy.kept, false, 'never "deleted" while the copy can come back');
+  assert.ok(m.oldCopy.deleting, 'the request is recorded');
+  await host.file.close();
+
+  const h2 = await makeHost(dir, { now: '2026-11-21T07:00:00.000Z' });
+  await h2.source.close();
+  const r = await finishOldCopyDelete(h2);
+  assert.strictEqual(r.cleared, true);
+  assert.ok(!fs.existsSync(path.join(dir, 'local.db')), 'the old copy is gone');
+  const m2 = marker(h2);
+  assert.strictEqual(m2.oldCopy.kept, false);
+  assert.strictEqual(m2.oldCopy.deletedAt, '2026-11-21T07:00:00.000Z');
+  assert.strictEqual(m2.oldCopy.deleting, undefined);
+  assert.deepStrictEqual(m2.oldCopy.leftoverCleared, ['2026-11-21T07:00:00.000Z']);
+});
+
+test('start-up self-heal: the marker says "deleted" but the old copy came back (an earlier build): it is deleted, and the marker logs it', async () => {
+  const { finishOldCopyDelete, useOldCopy } = await load('core/storage-move.js');
+  const { dir, host } = await moved({ now: '2026-12-20T08:00:00.000Z' });
+  const m = marker(host);
+  m.oldCopy = { ...m.oldCopy, kept: false, deletedAt: '2026-12-19T16:47:54.565Z' };
+  fs.writeFileSync(host.files.marker, JSON.stringify(m));
+  assert.ok(fs.existsSync(path.join(dir, 'local.db')), 'the leftover');
+  // Nothing reads it as data meanwhile: the emergency path refuses it.
+  const refused = await useOldCopy(host, { confirmed: true }).catch((e) => e);
+  assert.strictEqual(refused.step, 'state'); // the file is fine; and with kept: false it would be 'missing'
+  const r = await finishOldCopyDelete(host);
+  assert.strictEqual(r.cleared, true);
+  assert.ok(!fs.existsSync(path.join(dir, 'local.db')));
+  const m2 = marker(host);
+  assert.strictEqual(m2.oldCopy.kept, false);
+  assert.strictEqual(m2.oldCopy.deletedAt, '2026-12-19T16:47:54.565Z', 'the day it was deleted stays');
+  assert.deepStrictEqual(m2.oldCopy.leftoverCleared, ['2026-12-20T08:00:00.000Z']);
+  assert.strictEqual(await finishOldCopyDelete(host), null, 'nothing left to do');
+  await host.file.close();
+
+  // Never a kept copy, never the copy in use.
+  const b = await moved();
+  assert.strictEqual(await finishOldCopyDelete(b.host), null);
+  assert.ok(fs.existsSync(path.join(b.dir, 'local.db')));
+  const { moveBack } = await load('core/storage-move.js');
+  await moveBack(b.host, { confirmed: true });
+  await b.host.file.close();
+  assert.strictEqual(await finishOldCopyDelete(b.host), null);
+  assert.ok(fs.existsSync(path.join(b.dir, 'local.db')), 'after a move back it is the data in use');
+});
+
+test('move data back over a leftover of a deleted old copy: the leftover is deleted first, never saved as "the old copy"', async () => {
+  const { moveBack } = await load('core/storage-move.js');
+  const { dir, host } = await moved();
+  const m = marker(host);
+  m.oldCopy = { ...m.oldCopy, kept: false, deletedAt: '2026-11-19T11:00:00.000Z' };
+  fs.writeFileSync(host.files.marker, JSON.stringify(m));
+  await host.file.run("INSERT INTO settings (key, value) VALUES ('after_the_delete', 'yes')");
+  const res = await moveBack(host, { confirmed: true });
+  await host.file.close();
+  assert.strictEqual(res.marker.snapshots.oldCopy, undefined, 'no snapshot of the leftover');
+  assert.ok(!fs.readdirSync(host.files.snapshots).some((f) => f.includes('old-copy')), 'no old-copy snapshot file');
+  assert.ok(host.calls.indexOf('local.clear') >= 0 && host.calls.indexOf('local.clear') < host.calls.indexOf('local.replaceWith'), 'deleted before the write');
+  const back = new DatabaseSync(path.join(dir, 'local.db'), { readOnly: true });
+  try { assert.ok(back.prepare("SELECT 1 FROM settings WHERE key = 'after_the_delete'").get(), 'the current data went back'); } finally { back.close(); }
+});
 
 test('Q12: after a move the marker names the safety copy, unconfirmed; confirming asks first, then records it in the marker', async () => {
   const { confirmMove, moveConfirmed } = await load('core/storage-move.js');
