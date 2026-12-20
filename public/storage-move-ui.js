@@ -326,6 +326,8 @@ export async function initMovePanel(deps) {
         // What it frees is the size this section and the meter show for it, measured the same way
         // just before it goes.
         const freed = await oldCopyBytesNow();
+        // deleteOldCopy() waits for the removal to reach the phone's storage before it records it.
+        msg.show('Deleting the old copy… This takes about 10 seconds. Keep Plannr open.', 'info');
         await deleteOldCopy(host, { confirmed: true });
         msg.show(`The old copy was deleted${freed > 0 ? ` (${mbText(freed)} freed)` : ''}.`, 'success');
       }

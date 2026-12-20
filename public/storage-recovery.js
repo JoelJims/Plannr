@@ -52,7 +52,8 @@ export async function showRecoveryScreen(choice, { reload = () => location.reloa
   const { host, reason, marker } = choice;
   const plugins = await phonePlugins(window.__plannrTestPlugins);
   const since = (marker && marker.oldCopy && marker.oldCopy.since) || (marker && marker.movedAt);
-  const oldCopyKept = !(marker && marker.oldCopy && marker.oldCopy.kept === false) && (await host.local.exists());
+  // A copy deleted, or being deleted, is never offered (core/storage-move.js useOldCopy() refuses it too).
+  const oldCopyKept = !(marker && marker.oldCopy && (marker.oldCopy.kept === false || marker.oldCopy.deleting)) && (await host.local.exists());
 
   const status = el('p', { role: 'status', 'aria-live': 'polite', id: 'recovery-status' });
   const say = (text) => { status.textContent = text; };
