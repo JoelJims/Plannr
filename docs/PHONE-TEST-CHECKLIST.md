@@ -277,12 +277,17 @@ and has none of their changes.
 **Built for this round on 2026-12-19, ready to copy into the box** once you have checked the
 SHA-256 yourself (`Get-FileHash <file> -Algorithm SHA256`):
 
-| | Built 2026-12-19 |
+| | Built 2026-12-20 |
 |---|---|
-| File | `D:\Backups\plannr\plannr-main-058bd21-debug.apk` (15,187,886 bytes) |
-| SHA-256 | `85c9c2a290bcac9c1f555671269ae4e0daf0f5317c2827db079a1ba524f22645` |
-| Built from commit | `058bd21` on `main`, the merge of pull request #26 (#23 to #26 are in it). `com.plannr.app`, versionCode 1, versionName 1.0.0 |
+| File | `D:\Backups\plannr\plannr-main-4f606be-debug.apk` (15,195,352 bytes) |
+| SHA-256 | `f4758738bfc80ffbc2f3b2c9b45c9e7539102a794bad4d8b5e0083cede00271e` |
+| Built from commit | `4f606be` on `main`, the merge of pull request #32 (#30, #33, #35 and #32 are in it: the durable old-copy delete and Capacitor 8.7.1). `com.plannr.app`, versionCode 1, versionName 1.0.0 |
 | Signing certificate SHA-256 | `fd12f08172d278469d6cad14786f48e080bc0c308cb457d56ce0ecdae4b95629` (the laptop's Android debug key; `apksigner verify --print-certs`: verifies, v2 scheme, one signer, CN=Android Debug) |
+
+This replaces the `3b952ae` APK (SHA-256 `dd7eebcb…804d`) and the `058bd21` APK (SHA-256 `85c9c2a2…2645`),
+both kept in the same folder. Do not use them for the phone round: they lack the fix for deleting the old copy (#35).
+On the emulator, this APK passed the storage-move checks E1 (25/25) and E6 (39/39) (`docs/EMULATOR-TESTS.md`) and
+`scripts/phone-test.ps1` (no automated check failed).
 
 More about the old example:
 
