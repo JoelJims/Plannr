@@ -101,9 +101,10 @@ test('the storage move counts only an encrypted backup saved on this install: a 
   const clearTimes = () => H.db.prepare("DELETE FROM settings WHERE key IN ('install_encrypted_backup_at', 'last_encrypted_export_at', 'last_backup_at')").run();
   const status = async () => (await H.get('/api/backup/reminder')).json;
   let cleared = 0;
+  let present = true; // the old copy; the delete checks it is really gone before it says "deleted"
   const host = {
     marker: { read: async () => ({ storage: move.MARKER_NATIVE, movedAt: new Date(Date.now() - 3600000).toISOString() }), write: async () => {} },
-    local: { exists: async () => true, clear: async () => { cleared++; } },
+    local: { exists: async () => present, clear: async () => { cleared++; present = false; } },
     now: () => new Date(),
     // As public/storage-move-ui.js does.
     lastEncryptedBackupAt: async () => (await status()).installEncryptedBackupAt || null,
@@ -143,7 +144,9 @@ test('the storage move counts only an encrypted backup saved on this install: a 
   assert.strictEqual(cleared, 0, 'nothing deleted before you confirm');
   assert.strictEqual(await stepOf({ confirmed: true }), 'deleted');
   assert.strictEqual(cleared, 1);
-  // A JSON backup stamps only last_backup_at.
+  assert.strictEqual(present, false, 'the old copy is gone');
+  // A JSON backup stamps only last_backup_at (checked against a fresh old copy).
+  present = true;
   clearTimes();
   await H.post('/api/backup/mark-exported', { kind: 'json' });
   assert.strictEqual(setting('install_encrypted_backup_at'), undefined);
