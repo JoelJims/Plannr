@@ -1046,6 +1046,9 @@ is a release APK, and its certificate must be the release one, not `fd12f081…b
 
 ## Running these on an emulator (no phone needed)
 
+The storage-move tests E1 and E6 are scripts now: `npm run emu:e1` and `npm run emu:e6`, emulator
+only (see `docs/EMULATOR-TESTS.md`).
+
 The results table at the end was first filled in on an emulator. To do the same:
 
 1. Check the PC can run one: `"%LOCALAPPDATA%\Android\Sdk\emulator\emulator-check.exe" accel` must

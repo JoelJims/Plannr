@@ -314,6 +314,12 @@ export async function moveBack(host, { confirmed = false, onStep } = {}) {
   // Without `confirmed` this only checks: the size and the free space are refused before the
   // question is asked (the page asks only what can be done), and then the question itself.
 
+  // What is left in localStorage of an old copy the marker says was deleted (or was being deleted) is
+  // not data: delete it first, so it is neither counted nor saved as "the old copy" below.
+  if (marker.oldCopy && (marker.oldCopy.kept === false || marker.oldCopy.deleting) && (await host.local.exists())) {
+    await host.local.clear();
+  }
+
   await say('size');
   const bytes = await host.file.exportBytes();
   // Q4: count the old copy (kept until the commit, and journaled) and the other keys, not only the data.
@@ -384,7 +390,8 @@ export async function useOldCopy(host, { confirmed = false } = {}) {
   if (!marker || marker.storage !== MARKER_NATIVE) throw new MoveError('state', 'The app is not using the new storage, so there is nothing to switch back from.');
   const main = await host.main.exists();
   if (main && (await host.main.quickCheckOk())) throw new MoveError('state', 'The database file is fine. The old copy is only for when the file is missing or damaged.');
-  const kept = !(marker.oldCopy && marker.oldCopy.kept === false) && (await host.local.exists());
+  // A copy deleted, or being deleted (a kill cut it short), is never offered as data.
+  const kept = !(marker.oldCopy && (marker.oldCopy.kept === false || marker.oldCopy.deleting)) && (await host.local.exists());
   if (!kept) throw new MoveError('missing', 'There is no old copy to go back to. Restore an encrypted backup instead.');
   const since = (marker.oldCopy && marker.oldCopy.since) || marker.movedAt;
   if (confirmed !== true) throw new MoveError('confirm', `The old copy is your data as it was on ${dayText(since)}. Anything entered after that is not in it. Confirm to go on.`);
@@ -426,8 +433,15 @@ export async function confirmMove(host, { confirmed = false } = {}) {
 
 /**
  * "Delete the old copy" (plan §2.4): only after you confirm, and only with an encrypted backup saved
- * since the move. The marker records it first, then the localStorage copy is deleted; if the delete
- * is interrupted, doing it again finishes it. Nothing ever calls this on its own.
+ * since the move. Nothing ever calls this on its own. The order (the owner's decision of 2026-12-20):
+ *   1. the marker records the request (oldCopy.deleting), so a start-up after a kill finishes it;
+ *   2. the localStorage copy is removed, and given time to reach the disk (host.local.settle(): the
+ *      WebView writes localStorage a few seconds late and offers no way to force it); then it must
+ *      be gone;
+ *   3. only then does the marker say it is deleted (oldCopy.kept: false).
+ * Until 2026-12-20 the marker said "deleted" first: an app killed within seconds came back with the
+ * old copy in localStorage and a marker that hid it for good (E6 on the emulator, 2026-12-19).
+ * finishOldCopyDelete() repairs both at start-up.
  */
 export async function deleteOldCopy(host, { confirmed = false } = {}) {
   const marker = await readMarker(host);
@@ -444,11 +458,48 @@ export async function deleteOldCopy(host, { confirmed = false } = {}) {
     throw new MoveError('backup', `Save an encrypted backup first: none has been saved since the move on ${dayText(marker.movedAt)}.`, { lastBackupAt: last || null });
   }
   if (confirmed !== true) throw new MoveError('confirm', 'Deleting the old copy cannot be undone. Your encrypted backup stays your safety net. Confirm to go on.');
-  const at = host.now().toISOString();
   const bytes = (marker.oldCopy && marker.oldCopy.bytes) || null;
-  const next = { ...marker, oldCopy: { ...(marker.oldCopy || {}), kept: false, deletedAt: at } };
-  await host.marker.write(next);
+  await host.marker.write({ ...marker, oldCopy: { ...(marker.oldCopy || {}), deleting: host.now().toISOString() } });
   await point(host, 'delete-recorded');
   await host.local.clear();
+  await point(host, 'delete-cleared');
+  if (host.local.settle) await host.local.settle();
+  if (await host.local.exists()) {
+    throw new MoveError('delete', 'The old copy could not be deleted. Nothing else changed: open Data Backup again to finish it.');
+  }
+  const { deleting, ...was } = marker.oldCopy || {};
+  const next = { ...marker, oldCopy: { ...was, kept: false, deletedAt: host.now().toISOString() } };
+  await host.marker.write(next);
   return { marker: next, freedBytes: bytes };
+}
+
+/**
+ * At start-up (public/storage-native.js chooseStorage()): finishes deleting an old copy that the
+ * marker FILE says was deleted, or was being deleted, when its localStorage keys are still there
+ * (a kill cut the delete short, or an earlier build marked it deleted before the removal reached the
+ * disk). Logs each clean-up in the marker (oldCopy.leftoverCleared, the last 5 times). Never touches
+ * a kept old copy, nor the data in use (the marker must say native-v1). Returns null when there was
+ * nothing to do, else { cleared, marker }.
+ */
+export async function finishOldCopyDelete(host) {
+  const marker = await readMarker(host);
+  if (!marker || marker.storage !== MARKER_NATIVE || !marker.oldCopy) return null;
+  const c = marker.oldCopy;
+  if (!(c.kept === false || c.deleting)) return null;
+  const present = await host.local.exists();
+  if (!present && c.kept === false && !c.deleting) return null;
+  const at = host.now().toISOString();
+  if (present) await host.local.clear();
+  const { deleting, ...was } = c;
+  const next = {
+    ...marker,
+    oldCopy: {
+      ...was,
+      kept: false,
+      deletedAt: c.kept === false && c.deletedAt ? c.deletedAt : at,
+      ...(present ? { leftoverCleared: [...(Array.isArray(c.leftoverCleared) ? c.leftoverCleared : []), at].slice(-5) } : {}),
+    },
+  };
+  await host.marker.write(next);
+  return { cleared: present, marker: next };
 }

@@ -15,7 +15,7 @@
 // Without both plugins (the browser preview, the UI suites, an older APK) nothing here touches any
 // file: chooseStorage() answers "localstorage" at once, and the app runs exactly as before.
 
-import { decideAtStartup, moveConfirmed } from './core/storage-move.js';
+import { decideAtStartup, moveConfirmed, finishOldCopyDelete } from './core/storage-move.js';
 import { openCapacitorAdapter, nativePlugins } from './db-adapter-capacitor.js';
 
 export const MARKER_FILE = 'plannr-storage.json';
@@ -27,6 +27,12 @@ export const KVVFS_PREFIX = 'kvvfs-local';
 // A test-only slow-down for the emulator's kill test (plan §5.3 E3): milliseconds to wait at every
 // step boundary. Set only by the emulator script; nothing in the app sets it.
 export const TEST_DELAY_KEY = 'plannr-test-move-delay-ms';
+// "Delete the old copy" removes its localStorage keys, then waits this long before checking they are
+// gone and recording the delete (core/storage-move.js deleteOldCopy()). The WebView writes
+// localStorage to disk a few seconds after a change and has no call to force it: on the emulator
+// (E6, 2026-12-19) a removal killed at once came back 3 of 3 times, and after 8 s 0 of 2. A kill
+// inside the wait is finished at the next start (finishOldCopyDelete() in chooseStorage()).
+export const OLD_COPY_SETTLE_MS = 10000;
 
 const plain = (p) => String(p).replace(/^file:\/\//, '');
 const toBase64 = (bytes) => {
@@ -73,7 +79,9 @@ export async function phonePaths(storage) {
  *   lastEncryptedBackupAt   when an encrypted backup was last saved on this install
  *                           (settings.install_encrypted_backup_at, never a restored time)
  */
-export async function makePhoneHost({ plugins, localStorage: ls, backup, source = null, file = null, lastEncryptedBackupAt, kvvfs } = {}) {
+export async function makePhoneHost({ plugins, localStorage: ls, backup, source = null, file = null, lastEncryptedBackupAt, kvvfs, settleMs } = {}) {
+  // The UI suites' stand-in plugins have no WebView writing to disk: no wait there.
+  const settleFor = settleMs ?? (globalThis.__plannrTestPlugins ? 0 : OLD_COPY_SETTLE_MS);
   const { sqlite, storage } = plugins;
   const paths = await phonePaths(storage);
   const exists = async (p) => Number((await storage.sizes({ paths: [p] }))[p]) >= 0;
@@ -177,6 +185,8 @@ export async function makePhoneHost({ plugins, localStorage: ls, backup, source 
         for (let i = 0; i < ls.length; i++) if (String(ls.key(i)).startsWith(KVVFS_PREFIX)) keys.push(ls.key(i));
         for (const k of keys) ls.removeItem(k);
       },
+      // Time for the removal to reach the disk (OLD_COPY_SETTLE_MS).
+      async settle() { if (settleFor > 0) await new Promise((r) => setTimeout(r, settleFor)); },
     },
     async lastEncryptedBackupAt() { return lastEncryptedBackupAt ? lastEncryptedBackupAt() : null; },
   };
@@ -220,6 +230,15 @@ export async function chooseStorage({ plugins: override, localStorage: ls = glob
   const plugins = await phonePlugins(override);
   if (!plugins) return { use: 'localstorage', native: false };
   const host = await makePhoneHost({ plugins, localStorage: ls });
+  // An old copy the marker file says was deleted (or was being deleted) but whose localStorage keys
+  // are still there (a kill before the removal reached the disk): finish deleting it, logged in the
+  // marker. It is never data. A failure here must not stop the app from opening.
+  try {
+    const healed = await finishOldCopyDelete(host);
+    if (healed && healed.cleared) console.info('[plannr] start-up: finished deleting the old copy the marker says was deleted');
+  } catch (e) {
+    console.warn('[plannr] start-up: the leftover old copy could not be deleted yet:', e && e.message ? e.message : e);
+  }
   const facts = await startupFacts(host);
   const d = await decideAtStartup(facts);
   for (const w of d.remove) await (w === 'candidate' ? host.candidate.remove() : host.main.remove());

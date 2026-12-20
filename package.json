@@ -39,6 +39,8 @@
     "test:remind-send": "node test-ui/ws4d-remind-send.js",
     "test:backup-shade": "node test-ui/ws5a-backup-shade.js",
     "test:recycle-bin-double": "node test-ui/ws6b-recycle-bin-double.js",
+    "emu:e1": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/emulator/e1-update-move.js",
+    "emu:e6": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/emulator/e6-way-back.js",
     "sync:public-modules": "node sync-public-modules.js",
     "android:sync": "node sync-public-modules.js && npx cap sync android",
     "release:android": "node release-android.js"

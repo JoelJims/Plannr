@@ -189,7 +189,24 @@ starts it. The button appears only in the build that has the plugin. During the 
   - **"Delete the old copy".**
     - It works only after you confirm in a dialog.
     - It also needs an encrypted backup saved since the move.
-    - Nothing deletes the old copy automatically, ever.
+    - Nothing deletes the old copy automatically, ever. Start-up only finishes a delete you
+      confirmed that a kill cut short (below).
+    - **The order (the owner's decision of 2026-12-20).**
+      1. The marker records the request.
+      2. The `localStorage` keys are removed. The app then waits about 10 s for the removal to reach
+         the phone's storage (the WebView writes `localStorage` late and cannot be made to write
+         it now), and checks the keys are gone.
+      3. Only then does the marker say "deleted".
+
+      Before this, the marker said "deleted" first. On the emulator (E6, 2026-12-19) an app killed
+      within seconds of the delete came back with the old copy in `localStorage` while the marker
+      said it was deleted: the button was gone for good, and the meter and Android's backup kept
+      counting the copy. Nothing read it as data.
+    - **At start-up**, if the marker says the old copy was deleted, or was being deleted, but its
+      keys are still there, the app deletes them and logs it in the marker
+      (`oldCopy.leftoverCleared`). Such a leftover is never offered as data: not by the emergency
+      path, the recovery screen or "Move data back", which deletes it first instead of saving it as
+      the old copy's snapshot.
   - **"Move data back" (the way back).**
     - It runs the same steps in reverse, with your current data: snapshot, write into
       `localStorage`, check, then set the marker to `localstorage-v1`.
